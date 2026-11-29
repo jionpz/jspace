@@ -27,7 +27,7 @@ Thumbs.db
 .workbuddy/
 .mindfs/
 
-# Harness / platform config (Trellis-managed, regenerable)
+# Local harness / platform config
 .pi/
 .omp/
 .omc/
@@ -39,6 +39,67 @@ Thumbs.db
 .grok/
 .cursor/
 .dsh/
+
+# JStack project entries can be tracked alongside the local harness settings.
+!/.agents/
+/.agents/*
+!/.agents/agents/
+/.agents/agents/*
+!/.agents/agents/comment-sicko.md
+!/.agents/agents/poteto-agent.md
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/archive
+!/.agents/skills/grill-with-docs
+!/.agents/skills/handoff
+!/.agents/skills/poteto-mode
+!/.agents/skills/route
+!/.agents/skills/setup-matt-pocock-skills
+!/.agents/skills/to-spec
+!/.agents/skills/to-tickets
+!/.agents/skills/wayfinder
+!/.claude/
+/.claude/*
+!/.claude/agents/
+/.claude/agents/*
+!/.claude/agents/comment-sicko.md
+!/.claude/agents/poteto-agent.md
+!/.claude/rules/
+/.claude/rules/*
+!/.claude/rules/jstack-route.md
+!/.claude/settings.json
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/archive
+!/.claude/skills/grill-with-docs
+!/.claude/skills/handoff
+!/.claude/skills/poteto-mode
+!/.claude/skills/route
+!/.claude/skills/setup-matt-pocock-skills
+!/.claude/skills/to-spec
+!/.claude/skills/to-tickets
+!/.claude/skills/wayfinder
+!/.codex/
+/.codex/*
+!/.codex/agents/
+/.codex/agents/*
+!/.codex/agents/comment-sicko.toml
+!/.codex/agents/poteto-agent.toml
+!/.codex/hooks.json
+!/.omp/
+/.omp/*
+!/.omp/agents/
+/.omp/agents/*
+!/.omp/agents/comment-sicko.md
+!/.omp/agents/poteto-agent.md
+!/.omp/extensions/
+/.omp/extensions/*
+!/.omp/extensions/jstack-flow-gates.ts
+!/.pi/
+/.pi/*
+!/.pi/extensions/
+/.pi/extensions/*
+!/.pi/extensions/jstack-flow-gates.ts
 
 # But the workbench template ships real assets under harness config dirs —
 # these are seed templates (hooks / plugins) and must be committed, not ignored
@@ -62,13 +123,17 @@ Thumbs.db
 .cursor/*
 !.cursor/environment.json
 !.cursor/install.sh
+!/.cursor/agents/
+/.cursor/agents/*
+!/.cursor/agents/comment-sicko.md
+!/.cursor/agents/poteto-agent.md
+!/.cursor/hooks.json
 
-# Trellis — spec/, workflow.md and scripts/ are versioned development
-# infrastructure; tasks/ (including archives) and workspace/ are local-only.
-# Historical task artifacts contain process logs and machine paths and must not
-# be added to fresh clones. Runtime state remains excluded by nested .trellis/.gitignore.
+# Local migration data and legacy journals
 .trellis/tasks/
 .trellis/workspace/
+/.jstack-local/
+/.jstack-retired-trellis/
 
 # Temporary files
 tmp/

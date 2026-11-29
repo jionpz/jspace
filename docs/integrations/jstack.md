@@ -56,7 +56,7 @@ JSpace 会核对目标是**已注册资源的 Git 仓库根目录**，并验证�
 
 ### Trellis 项目特别注意
 
-目前 JSpace 的**开发仓库**仍具有 Trellis 规则。JSpace 不会在 attach 时自动移除它；先通过 JStack 自身的 `retire trellis` 预览、保护活跃任务并确认迁移，避免在同一个 Git 根目录长期加载两套阶段流程。
+JSpace 的开发仓库使用项目级 JStack。对仍使用 Trellis 的其他仓库，JSpace 保留原接线。先用 JStack 的 `retire trellis` 预览、保护活跃任务并完成迁移，再启用项目级入口。
 
 ## 任务路由与记忆写回
 

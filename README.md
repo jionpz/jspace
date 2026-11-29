@@ -13,7 +13,7 @@ JSpace 是**用户拥有的、可移植的个人 AI 工作底座**，目标是�
 
 ## 目录约定
 
-- `.trellis/` —— 本开发仓库使用的 **Trellis 开发工作流框架**（vendored，Claude Code 等 harness 的任务规划/执行/检查机制），**不是 jspace 运行时组件**，不影响 CLI 产物或 JWorkspace。
+- `.jstack/` —— 本开发仓库的 JStack 项目级工具、版本锁和工程验证配置。
 - `templates/workbench/` —— 工作台模板源（CLI 生成 JWorkspace 的种子资产，含各 harness 接线 seed `.claude/` `.grok/` `.opencode/` `.cursor/`）。
 - `skills/` —— 官方技能源码（7 个 workbench 技能：jspace-use / asset-ingest / memory-recall / memory-writeback / workbench-retro / weekly-report / memory-consolidate；另有 global 段的 `harness-config`（机器级 harness 治理）与 `jspace-adopt`（旧项目非破坏收编），manifest 合计 9 个）。workbench 技能物化进各自工作台的 `.jspace/skills/`，**不装用户级**；global 技能由 `jspace skills install` 安装到 `~/.agents/skills/`。两者都经 `scripts/gen-assets.ts` 嵌入二进制。
 - `core/` `application/` `adapters/` `scripts/` —— CLI 分层源码：契约 / 领域用例 / harness·scheduler·process·fs 适配 / 生成与校验脚本（gen-assets / check-skills / check-harness-consistency / check-manifest-integrity）。`adapters/harness/capabilities.yaml` 是 harness 支持集的单一事实源。
@@ -110,7 +110,7 @@ jspace integration status jstack --dir ~/jworkspace
 
 ## 开发模式
 
-本仓库默认就是开发模式。非平凡改动先走 Trellis；改完 CLI 后用临时目录做一次 `init` + `doctor` 验证。改模板/skills/capabilities 后必须重跑 `bun run scripts/gen-assets.ts`（嵌入二进制资产并提交 generated 文件）。PR/push 质量门禁见 `.github/workflows/verify.yml`：tsc、bun test、资产完整性（`check-manifest-integrity`）、skill 自检、harness 一致性、全链集成。
+本仓库默认就是开发模式。工程任务先走 JStack `route`，开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。改完 CLI 后用临时目录做一次 `init` 和 `doctor` 验证。改模板、skills 或 capabilities 后运行 `bun run scripts/gen-assets.ts`，一并提交生成文件。PR 和推送的验证门禁见 `.github/workflows/verify.yml`。
 
 ## Contributing / Security / License
 

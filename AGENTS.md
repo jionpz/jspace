@@ -1,3 +1,11 @@
+<!-- BEGIN jstack:route -->
+
+## JStack workflow
+
+Start every engineering task in this repository with the `route` skill and follow its stage table. Use `/route` in Claude Code and Cursor, `/skill:route` in Pi and OMP, or select `route` in Codex's `/skills` picker.
+
+<!-- END jstack:route -->
+
 # JSpace - 工作台开发仓库
 
 ## Core Positioning
@@ -35,7 +43,7 @@
 | Development | 默认；用户说 "开发模式" | 修改 CLI、模板、技能和本仓库文档 |
 | Workbench | 在生成的工作台目录 | 见该目录 `AGENTS.md` |
 
-**模式边界（开发 vs 工作）**：本仓库 AGENTS.md 属开发侧，包含 Product Vision、开发模式、Trellis 工作流等；这些内容**不会**随 `jspace init` 复制进生成的工作台。工作台模板（`templates/workbench/AGENTS.md`）只含工作模式的规则（域路由、资源治理、首次配置指引）；它是 **JSpace 受管块模板**——`jspace init` 将 `<!-- JSPACE:START -->…<!-- JSPACE:END -->` 块嵌入工作台的 `AGENTS.md`，块内由 upgrade 维护、块外归用户。**工作台放置原则：入口面在根（AGENTS/README/.gitignore/.claude 设置），其余官方资产一律在 `.jspace/`**（官方 skill 落 `.jspace/skills/`，根 `skills/` 归用户自建）。会话级工作流（harness 记忆注入/写回）由 jspace-use 使用指南指导的 harness 接线提供，不属于任何 AGENTS.md 的内容，也不随 init 生成。
+**模式边界（开发 vs 工作）**：本仓库 AGENTS.md 属开发侧，包含 Product Vision、开发模式和 JStack 工作流。这些内容**不会**随 `jspace init` 复制进生成的工作台。工作台模板（`templates/workbench/AGENTS.md`）只含工作模式的规则（域路由、资源治理、首次配置指引）；它是 **JSpace 受管块模板**——`jspace init` 将 `<!-- JSPACE:START -->…<!-- JSPACE:END -->` 块嵌入工作台的 `AGENTS.md`，块内由 upgrade 维护、块外归用户。**工作台放置原则：入口面在根（AGENTS/README/.gitignore/.claude 设置），其余官方资产一律在 `.jspace/`**（官方 skill 落 `.jspace/skills/`，根 `skills/` 归用户自建）。会话级工作流（harness 记忆注入/写回）由 jspace-use 使用指南指导的 harness 接线提供，不属于任何 AGENTS.md 的内容，也不随 init 生成。
 
 ## Language
 
@@ -43,7 +51,7 @@
 
 ## Development Workflow
 
-1. 非平凡改动先走 Trellis 工作流；用户明确要求不建任务时直接实施。
+1. 工程任务先走 JStack `route`，按阶段表推进。改代码前读[后端开发约定](docs/agents/conventions/backend/index.md)。
 2. 模板和技能是生成物来源：改 `templates/workbench/` 和 `skills/jspace-use/`，不要通过修改已生成的工作台来反推模板。
 3. CLI 每次改动后验证：
    - `bunx tsc --noEmit`
@@ -54,7 +62,7 @@
 5. 命名统一：项目、CLI、技能、模板、文档、domain 统一使用 `jspace`。
 6. 已上线分发（v1.0.14，M6+）：schema/CLI/模板演进走迁移与升级通道，不静默破坏；`jspace update` 一键安装/自更新。
 7. 真实工作台升级约定（未分发、本地自用）：模板/CLI 更新后，既有工作台优先 `jspace workspace upgrade`（非破坏——未修改的 seed/skill 随升级刷新、本地编辑保留为 `skip`）；仅在需要完全重建时才清空重 init（`rm -rf <workbench>` 再 `jspace init --dir <workbench>`，或清掉旧残留 `hub.json`/`.jspace.json` 后 `init --force`）。`init` 对已有工作台会拒绝（用 upgrade）；遇旧布局残留 init 会 fail 提示清除。
-8. Trellis 的 `.trellis/tasks/`（含 archive）与 `.trellis/workspace/`（开发者 journal、会话记录，含个人路径）都是**本地-only**（gitignored），由 trellis 命令按需生成；任务历史不随 clone 分发。仍具长期约束力的决策必须进入 `GOAL.md`、本文件或 `.trellis/spec/`。`.trellis/spec/`、`.trellis/workflow.md`、`.trellis/scripts/` 继续版本化。
+8. 公开工程任务使用 GitHub Issues。旧任务历史与本地跟踪条目继续保存在 Git 忽略的迁移目录，沿用原访问范围。长期有效的决策写入 `GOAL.md`、本文件或 `docs/agents/conventions/`。
 9. **使用验证期（2026-11-10 ~ 2026-12-07）**：只修阻塞真实工作的缺陷与本期任务（`11-09-usage-validation-hardening` 的 R1–R3）；不新增命令、schema、skill；修复可累积，验证期内发版不超过 2 次。到期复盘后删除本条或续期。
 
 ## Confirmation Rules
@@ -73,25 +81,3 @@ Ask before:
 - `GEN_ASSETS_ALLOW_MISSING` 只接受 `"1"`/`"true"`：仅当**故意删除**源文件（如弃用某 skill）时用于 regenerate-and-drop，CI 不设置。
 - 本仓库根目录没有残留 `hub.json` / `workspace/` 日常注册表。
 - 命名检查：项目、CLI、技能、模板、文档、domain 统一使用 `jspace`。
-
-<!-- TRELLIS:START -->
-# Trellis Instructions
-
-These instructions are for AI assistants working in this project.
-
-This project is managed by Trellis. The working knowledge you need lives under `.trellis/`:
-
-- `.trellis/workflow.md` — development phases, when to create tasks, skill routing
-- `.trellis/spec/` — package- and layer-scoped coding guidelines (read before writing code in a given layer)
-- `.trellis/workspace/` — per-developer journals and session traces
-- `.trellis/tasks/` — active and archived tasks (PRDs, research, jsonl context)
-
-If a Trellis command is available on your platform (e.g. `/trellis:finish-work`, `/trellis:continue`), prefer it over manual steps. Not every platform exposes every command.
-
-If you're using Codex or another agent-capable tool, additional project-scoped helpers may live in:
-- `.agents/skills/` — reusable Trellis skills
-- `.codex/agents/` — optional custom subagents
-
-Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
-
-<!-- TRELLIS:END -->
