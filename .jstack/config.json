@@ -1,0 +1,9 @@
+{
+  "tracker": {
+    "type": "github"
+  },
+  "verify": {
+    "command": "bunx tsc --noEmit && bun test",
+    "timeout_s": 600
+  }
+}

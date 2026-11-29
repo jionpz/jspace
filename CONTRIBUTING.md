@@ -59,12 +59,12 @@ GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts
 
 只接受 `"1"` 或 `"true"`。CI **不**设置此变量；日常开发勿滥用。
 
-## Trellis 与任务目录
+## 工程工作流与任务
 
-本仓库 vendored Trellis（`.trellis/workflow.md`、`.trellis/spec/` 等）用于开发侧任务规划。
+工程任务先调用 JStack `route`。项目级入口和锁文件随 Git 分发。用 `jstack doctor --repo .` 检查已安装的入口，用仓库级 `verify.command` 执行基础验证。
 
-- **版本化**：`.trellis/spec/`、`.trellis/workflow.md`、`.trellis/scripts/`
-- **本地-only（gitignored）**：`.trellis/tasks/`、`.trellis/workspace/` — 含个人路径、会话记录与执行过程，新克隆默认不存在，由 trellis 命令按需生成；长期有效决策应进入 `GOAL.md` 或 `.trellis/spec/`
+- 公开任务用 GitHub Issues，开发规则见[后端开发约定](docs/agents/conventions/backend/index.md)。
+- 旧的本地任务在 `.jstack-local/tickets/` 跟踪，原资料和映射在 `.jstack-retired-trellis/` 保留。同步前在旧 checkout 预览 `jstack retire trellis --repo . --task-map <映射文件>`，消除阻塞后加 `--apply`。新 clone 可直接使用 Git 中的项目级入口。
 
 请勿把个人任务笔记或机器路径提交进仓库。
 
@@ -72,7 +72,6 @@ GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts
 
 - 模板与技能以 `templates/workbench/` 和 `skills/` 为单一事实源；不要通过修改已生成的工作台反推模板。
 - Harness 接线只改 `adapters/harness/capabilities.yaml` 与对应 seed 模板，不散改 adapter。
-- 非平凡功能请先走 Trellis 工作流（或在与维护者沟通后实施）。
 - 命名统一使用 `jspace`（项目、CLI、技能、文档、domain）。
 
 ## Pull Request
