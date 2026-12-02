@@ -473,6 +473,17 @@ interface AssetPageMetadata {
   bundle?: Omit<IngestBundleGbrainEvidence, "verifiedAt" | "revision" | "contentHash" | "slug" | "ownerKind" | "ownerId" | "relPath" | "tags" | "sourceSha256">;
 }
 
+function expectedPageRelPath(
+  journal: IngestJournalV2 | IngestBundleJournalV3,
+  fh: string,
+): string {
+  if (journal.schema_version === 3) {
+    const rootRelPath = relative(fh, journal.target).replace(/\\/g, "/");
+    return `${rootRelPath}/${journal.relPath}`;
+  }
+  return journal.relPath;
+}
+
 function requireAssetMetadata(
   journal: IngestJournalV2 | IngestBundleJournalV3,
   content: string,
@@ -483,8 +494,9 @@ function requireAssetMetadata(
   if (fields.get("project") !== journal.ownerId) {
     fail(`gbrain page project must be ${journal.ownerId}`);
   }
-  if (fields.get("rel_path") !== journal.relPath) {
-    fail(`gbrain page rel_path must be ${journal.relPath}`);
+  const pageRelPath = expectedPageRelPath(journal, fh);
+  if (fields.get("rel_path") !== pageRelPath) {
+    fail(`gbrain page rel_path must be ${pageRelPath}`);
   }
   const declaredOwnerKind = fields.get("owner_kind");
   if (declaredOwnerKind !== undefined && declaredOwnerKind !== journal.ownerKind) {
@@ -565,11 +577,12 @@ async function verifyGbrainPage(
   if (provenance.length !== 1) {
     fail("gbrain metadata tags must include exactly one of source:session or source:cron");
   }
-  if (journal.ownerKind === "project" && !journal.relPath.startsWith("projects/")) {
-    fail(`project asset rel_path must begin with projects/: ${journal.relPath}`);
+  const pageRelPath = expectedPageRelPath(journal, fh);
+  if (journal.ownerKind === "project" && !pageRelPath.startsWith("projects/")) {
+    fail(`project asset rel_path must begin with projects/: ${pageRelPath}`);
   }
-  if (journal.ownerKind === "area" && !journal.relPath.startsWith(`areas/${journal.ownerId}/`)) {
-    fail(`area asset rel_path must begin with areas/${journal.ownerId}/: ${journal.relPath}`);
+  if (journal.ownerKind === "area" && !pageRelPath.startsWith(`areas/${journal.ownerId}/`)) {
+    fail(`area asset rel_path must begin with areas/${journal.ownerId}/: ${pageRelPath}`);
   }
   return {
     verifiedAt: localStamp(),
