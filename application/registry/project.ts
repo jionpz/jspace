@@ -10,7 +10,7 @@ import { decodeHub, type Project } from "../../core/contracts/hub.ts";
 import { writeHubAtomic } from "../../adapters/fs/workbench-state.ts";
 import { withWorkbenchMutationLock } from "../lock.ts";
 import { loadHub } from "../workspace/state.ts";
-import { listProjectStates, type ProjectOverview } from "../context/project-states.ts";
+import { listProjectStates, type ProjectOverview } from "../gbrain/project-state-cards.ts";
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 
 /** Default owning domain: `filehub init --register` creates this when missing. */

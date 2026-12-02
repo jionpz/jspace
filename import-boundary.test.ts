@@ -99,26 +99,28 @@ test("production imports respect the layer direction (no forbidden edges)", () =
   expect(violations).toEqual([]);
 });
 
-/** application business submodules (registry-driven state + use cases). The
- *  aggregator layers (context/, diagnostics/) are deliberately excluded: they
- *  read across the tree but are never imported by the business submodules, so
- *  they cannot participate in a cycle. */
+/** application business submodules (registry-driven state + use cases).
+ *  Aggregator context/ reads across business submodules and is included in
+ *  the cycle guard so business submodules can never import it back (enforced
+ *  both by Tarjan SCC and the explicit direction check below). diagnostics/
+ *  currently exposes diffDirs (diagnostics/checks/shared.ts) to workspace/. */
 const BUSINESS_SUBMODULES = ["automation", "workspace", "pending", "ingest", "registry", "skills", "gbrain"] as const;
+const CYCLE_GUARD_SUBMODULES = [...BUSINESS_SUBMODULES, "context"] as const;
 
-test("application business submodules form no import cycles (intra-layer ring guard)", () => {
+test("application business submodules and context/ form no import cycles (intra-layer ring guard)", () => {
   const graph = new Map<string, Set<string>>();
-  for (const s of BUSINESS_SUBMODULES) graph.set(s, new Set());
+  for (const s of CYCLE_GUARD_SUBMODULES) graph.set(s, new Set());
   for (const file of sourceFiles(join(ROOT, "application"))) {
     const parts = splitRelPath(relative(ROOT, file));
     if (parts.length < 3) continue; // application/x.ts shared files are not a submodule
     const imp = parts[1];
-    if (!(BUSINESS_SUBMODULES as readonly string[]).includes(imp)) continue;
+    if (!(CYCLE_GUARD_SUBMODULES as readonly string[]).includes(imp)) continue;
     for (const spec of importSpecifiers(file)) {
       if (!spec.startsWith(".")) continue;
       const tparts = splitRelPath(relative(ROOT, resolve(dirname(file), spec)));
       if (tparts.length < 3 || tparts[0] !== "application") continue;
       const tgt = tparts[1];
-      if (tgt !== imp && (BUSINESS_SUBMODULES as readonly string[]).includes(tgt)) graph.get(imp)!.add(tgt);
+      if (tgt !== imp && (CYCLE_GUARD_SUBMODULES as readonly string[]).includes(tgt)) graph.get(imp)!.add(tgt);
     }
   }
   // Tarjan SCC: any strongly connected component with >1 vertex is a cycle.
@@ -153,8 +155,26 @@ test("application business submodules form no import cycles (intra-layer ring gu
       if (comp.length > 1) cycles.push(comp.join(" <-> "));
     }
   };
-  for (const s of BUSINESS_SUBMODULES) if (!idx.has(s)) strongconnect(s);
+  for (const s of CYCLE_GUARD_SUBMODULES) if (!idx.has(s)) strongconnect(s);
   expect(cycles).toEqual([]);
+});
+
+test("application business submodules never import aggregator context/", () => {
+  const violations: string[] = [];
+  for (const file of sourceFiles(join(ROOT, "application"))) {
+    const parts = splitRelPath(relative(ROOT, file));
+    if (parts.length < 3) continue;
+    const imp = parts[1];
+    if (!(BUSINESS_SUBMODULES as readonly string[]).includes(imp)) continue;
+    for (const spec of importSpecifiers(file)) {
+      if (!spec.startsWith(".")) continue;
+      const tparts = splitRelPath(relative(ROOT, resolve(dirname(file), spec)));
+      if (tparts.length >= 3 && tparts[0] === "application" && tparts[1] === "context") {
+        violations.push(`${relative(ROOT, file)} -> ${relative(ROOT, resolve(dirname(file), spec))}`);
+      }
+    }
+  }
+  expect(violations).toEqual([]);
 });
 
 /** Portability regression (issue: Windows gate was silently vacuous).
