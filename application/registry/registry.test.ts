@@ -168,3 +168,35 @@ test("purge refuses while another process holds the lock, leaving hub and dir in
   expect(JSON.stringify(loadHub(root))).toBe(before);
   expect(existsSync(dir)).toBe(true);
 });
+
+test("domain remove --purge refuses when another registered domain nests inside or shares its directory", () => {
+  domainAdd(root, "design", "workspace/design", undefined, undefined, false);
+  domainAdd(root, "design-notes", "workspace/design/notes", undefined, undefined, false);
+  const noteFile = join(root, "workspace", "design", "notes", "keep.md");
+  writeFileSync(noteFile, "important notes\n", "utf-8");
+  const before = JSON.stringify(loadHub(root));
+
+  expect(() => domainRemove(root, "design", true, true)).toThrow(/design-notes \(workspace\/design\/notes\)/);
+  expect(() => domainRemove(root, "design", true, false)).toThrow(/design-notes \(workspace\/design\/notes\)/);
+  expect(JSON.stringify(loadHub(root))).toBe(before);
+  expect(existsSync(noteFile)).toBe(true);
+
+  // Removing without --purge still works and keeps the directory intact for the child domain.
+  const kept = domainRemove(root, "design", false, false);
+  expect(kept.lines[0]).toContain("removed domain: design");
+  expect(existsSync(noteFile)).toBe(true);
+  expect(loadHub(root).domains.map((d) => d.id)).toEqual(["design-notes"]);
+});
+
+test("domain remove --purge refuses when another domain shares the exact same path", () => {
+  domainAdd(root, "alpha", "workspace/shared", undefined, undefined, false);
+  domainAdd(root, "beta", "workspace/shared", undefined, undefined, false);
+  const sharedFile = join(root, "workspace", "shared", "data.txt");
+  writeFileSync(sharedFile, "shared\n", "utf-8");
+  const before = JSON.stringify(loadHub(root));
+
+  expect(() => domainRemove(root, "alpha", true, true)).toThrow(/beta \(workspace\/shared\)/);
+  expect(() => domainRemove(root, "alpha", true, false)).toThrow(/beta \(workspace\/shared\)/);
+  expect(JSON.stringify(loadHub(root))).toBe(before);
+  expect(existsSync(sharedFile)).toBe(true);
+});

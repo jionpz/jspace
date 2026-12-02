@@ -226,6 +226,32 @@ function domainRemoveImpl(root: string, id: string, purge: boolean, dryRun: bool
 
   const domain = hub.domains[index];
   const domainPath = domain.path;
+  let purgeTarget: { domainDir: string; realDir: string } | undefined;
+  if (purge) {
+    if (!domainPath) fail(`domain ${id} has no usable path to purge`);
+    const domainDir = resolve(resolve(root, domainPath));
+    const realRoot = realpathSync(root);
+    const realDir = confinedWithin(domainDir, root);
+    if (!realDir || realDir === realRoot) {
+      fail(`refusing to purge directory outside workbench root: ${domainPath}`);
+    }
+    const affected: string[] = [];
+    for (const other of hub.domains) {
+      if (other.id === id || !other.path) continue;
+      const otherDir = resolve(resolve(root, other.path));
+      const otherReal = confinedWithin(otherDir, root);
+      if (isWithin(otherDir, domainDir) || (otherReal !== null && isWithin(otherReal, realDir))) {
+        affected.push(`${other.id} (${other.path})`);
+      }
+    }
+    if (affected.length > 0) {
+      fail(
+        `refusing to purge domain ${id} (${domainPath}): would delete directory used by other domain(s): ${affected.join(", ")}`,
+      );
+    }
+    purgeTarget = { domainDir, realDir };
+  }
+
   const trash: string[] = [];
   if (dryRun) {
     let message = `would remove domain: ${id}`;
@@ -237,14 +263,8 @@ function domainRemoveImpl(root: string, id: string, purge: boolean, dryRun: bool
   assertHubValid(hub);
   writeHubAtomic(root, hub);
 
-  if (purge) {
-    if (!domainPath) fail(`domain ${id} has no usable path to purge`);
-    const domainDir = resolve(resolve(root, domainPath));
-    const realRoot = realpathSync(root);
-    const realDir = confinedWithin(domainDir, root);
-    if (!realDir || realDir === realRoot) {
-      fail(`refusing to purge directory outside workbench root: ${domainPath}`);
-    }
+  if (purgeTarget) {
+    const { domainDir, realDir } = purgeTarget;
     if (existsSync(domainDir)) {
       // Rename (same filesystem, O(1)) instead of recursing here: the caller
       // deletes the renamed tree after the lock is released.
