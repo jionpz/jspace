@@ -612,3 +612,120 @@ test("a page that drops source_sha256 after the gbrain checkpoint is rejected at
   ).rejects.toThrow(/dropped source_sha256/);
   expect(readJournals(workbench).records[0].status).toBe("index");
 });
+
+function bundlePage(opts: {
+  ownerId: string;
+  ownerKind: "project" | "area";
+  relPath: string;
+  bundleRoot: string;
+  bundleManifest: string;
+  bundleSha256: string;
+  bundleManifestSha256: string;
+  sourceSha256: string;
+}): string {
+  return [
+    "---",
+    "type: note",
+    "source: codex",
+    `project: ${opts.ownerId}`,
+    `owner_kind: ${opts.ownerKind}`,
+    "asset_kind: bundle",
+    "tags: [asset, source:session]",
+    `rel_path: ${opts.relPath}`,
+    `bundle_root: ${opts.bundleRoot}`,
+    `bundle_manifest: ${opts.bundleManifest}`,
+    `bundle_sha256: ${opts.bundleSha256}`,
+    `bundle_manifest_sha256: ${opts.bundleManifestSha256}`,
+    `source_sha256: ${opts.sourceSha256}`,
+    "---",
+    "# Bundle",
+  ].join("\n");
+}
+
+test("bundle ingest validates gbrain rel_path against bundle_root/entry and completes for project and area owners", async () => {
+  for (const owner of [
+    { kind: "project" as const, id: "foo", root: "projects/foo", indexDir: projectRoot },
+    { kind: "area" as const, id: "books", root: "areas/books", indexDir: join(filehub, "areas", "books") },
+  ]) {
+    const bundleDir = join(inbox, `${owner.id}-kit`);
+    mkdirSync(bundleDir, { recursive: true });
+    writeFileSync(join(bundleDir, "README.md"), `# ${owner.id} kit\n`, "utf-8");
+
+    const bundleRoot = `${owner.root}/kit`;
+    const entryRel = `${bundleRoot}/README.md`;
+    const indexLine = `| [[kit/README.md]] | bundle | 2026-10-24 | assets/${owner.id}/kit |`;
+    const began = ingestBegin(workbench, {
+      file: bundleDir,
+      bundle: true,
+      entry: "README.md",
+      target: bundleRoot,
+      slug: `assets/${owner.id}/kit`,
+      ownerKind: owner.kind,
+      ownerId: owner.id,
+      indexLine,
+    });
+    expect(began.lines[0]).toContain("bundle staged");
+
+    const journal = readJournals(workbench).records.find(
+      (j) => j.schema_version === 3 && j.ownerId === owner.id,
+    );
+    expect(journal?.schema_version).toBe(3);
+    if (!journal || journal.schema_version !== 3 || !journal.targetHash) return;
+    const targetHash = journal.targetHash;
+
+    // Bare entry rel_path (README.md instead of <bundle_root>/README.md) must be rejected.
+    await expect(
+      ingestAdvance(
+        workbench,
+        journal.id,
+        "gbrain",
+        fakeGbrain(async (slug) =>
+          pageFor(
+            slug,
+            bundlePage({
+              ownerId: owner.id,
+              ownerKind: owner.kind,
+              relPath: "README.md",
+              bundleRoot,
+              bundleManifest: journal.manifestRelPath,
+              bundleSha256: journal.aggregateSha256,
+              bundleManifestSha256: journal.manifestSha256,
+              sourceSha256: targetHash,
+            }),
+          ),
+        ),
+      ),
+    ).rejects.toThrow(new RegExp(`gbrain page rel_path must be ${entryRel}`));
+
+    const validContent = bundlePage({
+      ownerId: owner.id,
+      ownerKind: owner.kind,
+      relPath: entryRel,
+      bundleRoot,
+      bundleManifest: journal.manifestRelPath,
+      bundleSha256: journal.aggregateSha256,
+      bundleManifestSha256: journal.manifestSha256,
+      sourceSha256: targetHash,
+    });
+    const gbrainRes = await ingestAdvance(
+      workbench,
+      journal.id,
+      "gbrain",
+      fakeGbrain(async (slug) => pageFor(slug, validContent)),
+    );
+    expect(gbrainRes.lines[0]).toContain("-> gbrain");
+
+    writeFileSync(join(owner.indexDir, "index.md"), `# Index\n${indexLine}\n`);
+    const indexRes = await ingestAdvance(workbench, journal.id, "index");
+    expect(indexRes.lines[0]).toContain("-> index");
+
+    const done = await ingestAdvance(
+      workbench,
+      journal.id,
+      "committed",
+      fakeGbrain(async (slug) => pageFor(slug, validContent)),
+    );
+    expect(done.lines[0]).toContain("-> committed");
+    expect(existsSync(bundleDir)).toBe(true); // bundle retains inbox source
+  }
+});
