@@ -297,7 +297,7 @@ test("changed staged target is never deleted by fail or rollback", () => {
       target: join(filehub, "projects", "foo", "doc2.txt"),
       relPath: "projects/foo/doc2.txt",
       slug: "assets/foo/doc2",
-      indexEntry: "| projects/foo/2026-10-18-doc2.txt | document | 2026-10-18 | assets/foo/doc2 |",
+      indexEntry: "| projects/foo/doc2.txt | document | 2026-10-18 | assets/foo/doc2 |",
     }),
     track().ops,
   );
@@ -406,4 +406,77 @@ test("completion rejects refreshed evidence that drops the recorded source diges
     completeIngest(root, created.journal.id, track().ops, undefined, gbrainEvidence(journal)),
   ).toThrow(/recorded gbrain checkpoint/);
   expect(readJournal(root, created.journal.id).status).not.toBe("committed");
+});
+
+test("completeIngest blocks when indexEntry points to a different path than journal.relPath", async () => {
+  const source = sourceFile();
+  const wrongLine = "| projects/foo/older.txt | document | 2026-10-18 | assets/foo/doc |";
+  const created = beginIngest(root, plan(source, { indexEntry: wrongLine }), track().ops);
+  expect(created.kind).toBe("created");
+  if (created.kind !== "created") return;
+  await advanceIngest(root, created.journal.id, "gbrain", async (journal) => gbrainEvidence(journal));
+  indexText = `# Index\n${wrongLine}\n`;
+  writeFileSync(join(filehub, "projects", "foo", "index.md"), indexText);
+  await advanceIngest(root, created.journal.id, "index", async (current) => indexEvidence(current));
+  const result = completeIngest(root, created.journal.id, track().ops);
+  expect(result.kind).toBe("blocked");
+  expect(existsSync(source)).toBe(true);
+});
+
+test("cleanly rolled-back single-file ingest allows re-begin while keeping the rollback audit record", () => {
+  const source = sourceFile();
+  const p = plan(source);
+  const first = beginIngest(root, p, track().ops);
+  expect(first.kind).toBe("created");
+  if (first.kind !== "created") return;
+
+  const rolled = rollbackIngest(root, first.journal.id, track().ops);
+  expect(rolled.status).toBe("failed");
+  expect(rolled.failureReason).toBe("rolled back");
+  expect(existsSync(source)).toBe(true);
+  expect(existsSync(p.target)).toBe(false);
+
+  const retry = beginIngest(root, p, track().ops);
+  expect(retry.kind).toBe("created");
+  if (retry.kind !== "created") return;
+  expect(retry.journal.id).not.toBe(first.journal.id);
+  expect(existsSync(p.target)).toBe(true);
+  expect(readJournals(root).records).toHaveLength(2);
+  expect(readJournal(root, first.journal.id).failureReason).toBe("rolled back");
+});
+
+test("incomplete rollback or failIngest still blocks re-begin for the same source", () => {
+  const source = sourceFile("dirty.txt", "dirty\n");
+  const p = plan(source, {
+    target: join(filehub, "projects", "foo", "dirty.txt"),
+    relPath: "projects/foo/dirty.txt",
+    slug: "assets/foo/dirty",
+    indexEntry: "| projects/foo/dirty.txt | document | 2026-10-18 | assets/foo/dirty |",
+  });
+  const first = beginIngest(root, p, track().ops);
+  expect(first.kind).toBe("created");
+  if (first.kind !== "created") return;
+
+  writeFileSync(p.target, "mutated before rollback\n", "utf-8");
+  const rolled = rollbackIngest(root, first.journal.id, track().ops);
+  expect(rolled.failureReason).toContain("preserved");
+
+  const blocked = beginIngest(root, p, track().ops);
+  expect(blocked.kind).toBe("failed");
+  if (blocked.kind !== "failed") return;
+  expect(blocked.journal.id).toBe(first.journal.id);
+
+  const source2 = sourceFile("failed.txt", "failed\n");
+  const p2 = plan(source2, {
+    target: join(filehub, "projects", "foo", "failed.txt"),
+    relPath: "projects/foo/failed.txt",
+    slug: "assets/foo/failed",
+    indexEntry: "| projects/foo/failed.txt | document | 2026-10-18 | assets/foo/failed |",
+  });
+  const second = beginIngest(root, p2, track().ops);
+  expect(second.kind).toBe("created");
+  if (second.kind !== "created") return;
+  failIngest(root, second.journal.id, "manual failure", track().ops);
+  const blocked2 = beginIngest(root, p2, track().ops);
+  expect(blocked2.kind).toBe("failed");
 });

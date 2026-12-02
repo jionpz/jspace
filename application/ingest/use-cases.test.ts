@@ -173,7 +173,7 @@ test("area owner uses an existing area and its derived index", () => {
       ownerId: "books",
       target: "areas/books/topics/doc.txt",
       slug: "assets/books/doc",
-      indexLine: "| areas/books/2026-10-18-doc.txt | document | 2026-10-18 | assets/books/doc |",
+      indexLine: "| areas/books/topics/doc.txt | document | 2026-10-18 | assets/books/doc |",
     }),
   );
   expect(result.lines.some((line) => line.includes("owner=area:books"))).toBe(true);
@@ -206,7 +206,7 @@ test("area without an index is rejected before any target or journal exists", ()
         ownerId: "books",
         target: "areas/books/topics/doc.txt",
         slug: "assets/books/doc",
-        indexLine: "| areas/books/2026-10-18-doc.txt | document | 2026-10-18 | assets/books/doc |",
+        indexLine: "| areas/books/topics/doc.txt | document | 2026-10-18 | assets/books/doc |",
       }),
     ),
   ).toThrow(/area index is missing/);
@@ -228,7 +228,7 @@ test("area index must be a regular file, not a symlink", () => {
         ownerId: "books",
         target: "areas/books/topics/doc.txt",
         slug: "assets/books/doc",
-        indexLine: "| areas/books/2026-10-18-doc.txt | document | 2026-10-18 | assets/books/doc |",
+        indexLine: "| areas/books/topics/doc.txt | document | 2026-10-18 | assets/books/doc |",
       }),
     ),
   ).toThrow(/area index must not be a symlink/);
@@ -245,7 +245,7 @@ test("area index metadata must agree with the area id", () => {
         ownerId: "books",
         target: "areas/books/topics/doc.txt",
         slug: "assets/books/doc",
-        indexLine: "| areas/books/2026-10-18-doc.txt | document | 2026-10-18 | assets/books/doc |",
+        indexLine: "| areas/books/topics/doc.txt | document | 2026-10-18 | assets/books/doc |",
       }),
     );
   writeFileSync(index, "---\ntype: area-index\nowner: other\n---\n");
@@ -295,6 +295,65 @@ test("index line must identify both the asset and slug", () => {
   expect(() =>
     ingestBegin(workbench, args(source, { indexLine: "unrelated line" })),
   ).toThrow(/must contain the exact gbrain slug/);
+  expect(() =>
+    ingestBegin(workbench, args(source, { indexLine: "not a table assets/foo/doc" })),
+  ).toThrow(/4-column current ownership/);
+  expect(() =>
+    ingestBegin(
+      workbench,
+      args(source, { indexLine: "| projects/foo/older.txt | document | 2026-10-18 | assets/foo/doc |" }),
+    ),
+  ).toThrow(/row path resolves to/);
+  expect(() =>
+    ingestBegin(
+      workbench,
+      args(source, { indexLine: "| projects/foo/2026-10-18-doc.txt | document | 2026-10-18 | assets/foo/doc-extra |" }),
+    ),
+  ).toThrow(/row slug/);
+  expect(existsSync(join(projectRoot, "2026-10-18-doc.txt"))).toBe(false);
+  expect(readJournals(workbench).records).toHaveLength(0);
+});
+
+test("bundle ingest begin rejects an index line pointing to a non-matching entry path", () => {
+  const bundleDir = join(filehub, "_inbox", "kit");
+  mkdirSync(bundleDir, { recursive: true });
+  writeFileSync(join(bundleDir, "README.md"), "# Kit\n", "utf-8");
+  expect(() =>
+    ingestBegin(workbench, {
+      file: bundleDir,
+      bundle: true,
+      entry: "README.md",
+      target: "projects/foo/kit",
+      slug: "assets/foo/kit",
+      ownerKind: "project",
+      ownerId: "foo",
+      indexLine: "| [[other/README.md]] | bundle | 2026-10-18 | assets/foo/kit |",
+    }),
+  ).toThrow(/row path resolves to/);
+  expect(existsSync(join(projectRoot, "kit"))).toBe(false);
+  expect(readJournals(workbench).records).toHaveLength(0);
+});
+
+test("ingestAdvance --index rejects a journal whose indexEntry points to a wrong path even if index.md contains it", async () => {
+  const source = sourceFile();
+  ingestBegin(workbench, args(source));
+  const id = journalId();
+  await ingestAdvance(
+    workbench,
+    id,
+    "gbrain",
+    fakeGbrain(async (slug) => pageFor(slug, assetPage("projects/foo/2026-10-18-doc.txt"))),
+  );
+  // Tamper the journal's planned indexEntry to point at older.txt and write that line to index.md.
+  const wrongLine = "| projects/foo/older.txt | document | 2026-10-18 | assets/foo/doc |";
+  const journalPath = join(workbench, ".jspace", "state", "ingest", `${id}.json`);
+  const parsed = JSON.parse(readFileSync(journalPath, "utf-8"));
+  parsed.indexEntry = wrongLine;
+  writeFileSync(journalPath, JSON.stringify(parsed, null, 2) + "\n", "utf-8");
+  writeFileSync(join(projectRoot, "index.md"), `# Index\n${wrongLine}\n`, "utf-8");
+
+  await expect(ingestAdvance(workbench, id, "index")).rejects.toThrow(/does not contain/);
+  expect(readJournals(workbench).records[0].status).toBe("gbrain");
 });
 
 test("gbrain checkpoint requires a real page readback and metadata match", async () => {
@@ -471,13 +530,25 @@ test("fail at staged compensates, while rollback is restricted to staged", () =>
     args(source2, {
       target: "projects/foo/doc2.txt",
       slug: "assets/foo/doc2",
-      indexLine: "| projects/foo/2026-10-18-doc2.txt | document | 2026-10-18 | assets/foo/doc2 |",
+      indexLine: "| projects/foo/doc2.txt | document | 2026-10-18 | assets/foo/doc2 |",
     }),
   );
   const secondId = readJournals(workbench).records.find((journal) => journal.relPath.endsWith("doc2.txt"))!.id;
   const rolled = ingestRollback(workbench, secondId);
   expect(rolled.lines[0]).toContain("rolled back");
   expect(existsSync(join(projectRoot, "doc2.txt"))).toBe(false);
+
+  // Re-beginning the same inbox source after a clean rollback succeeds.
+  const restarted = ingestBegin(
+    workbench,
+    args(source2, {
+      target: "projects/foo/doc2.txt",
+      slug: "assets/foo/doc2",
+      indexLine: "| projects/foo/doc2.txt | document | 2026-10-18 | assets/foo/doc2 |",
+    }),
+  );
+  expect(restarted.lines[0]).toContain("ingest staged");
+  expect(existsSync(join(projectRoot, "doc2.txt"))).toBe(true);
 });
 
 test("status/list expose schema-2 owner and checkpoint evidence", () => {

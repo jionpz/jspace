@@ -8,7 +8,7 @@
 // - compensation removes a staged target only when its bytes still match the
 //   exact copy this journal created.
 import { createHash } from "node:crypto";
-import { isCurrentOwnershipLine } from "../filehub/index-parse.ts";
+import { isCurrentOwnershipLine, ownerRootFromIndexPath } from "../filehub/index-parse.ts";
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
@@ -118,6 +118,16 @@ export function readJournalV2(root: string, id: string): IngestJournalV2 {
   return journal;
 }
 
+function isCleanlyRolledBack(journal: IngestJournalV2): boolean {
+  return (
+    journal.status === "failed" &&
+    journal.failedStep === "staged" &&
+    journal.failureReason === "rolled back" &&
+    journal.gbrainEvidence === undefined &&
+    journal.indexEvidence === undefined
+  );
+}
+
 export function isCleanupPending(journal: IngestJournal): boolean {
   return journal.schema_version === 2 && journal.status === "failed" && journal.failedStep === "committed";
 }
@@ -194,6 +204,7 @@ function beginIngestImpl(root: string, plan: IngestPlan, ops: IngestFileOps): Be
     (journal) =>
       journal.status === "failed" &&
       !isCleanupPending(journal) &&
+      !isCleanlyRolledBack(journal) &&
       journal.source === plan.source &&
       journal.sourceHash === sourceHash,
   );
@@ -307,9 +318,14 @@ function verifyIndexLine(journal: IngestJournalV2, ops: IngestFileOps): { conten
   } catch (error) {
     throw new Error(`index ${journal.indexPath} is not readable: ${(error as Error).message}`);
   }
-  if (!isCurrentOwnershipLine(content, journal.indexEntry)) {
+  const expected = {
+    ownerRoot: ownerRootFromIndexPath(journal.indexPath),
+    relPath: journal.relPath,
+    slug: journal.slug,
+  };
+  if (!isCurrentOwnershipLine(content, journal.indexEntry, expected)) {
     throw new Error(
-      `index ${journal.indexPath} does not contain the exact planned line as a current ownership row: ${journal.indexEntry}`,
+      `index ${journal.indexPath} does not contain the exact planned line as a valid current ownership row for ${journal.relPath} (${journal.slug}): ${journal.indexEntry}`,
     );
   }
   return { contentHash: createHash("sha256").update(content).digest("hex") };

@@ -9,7 +9,13 @@
 import { createHash } from "node:crypto";
 import { bundleMemberPathIssue } from "../../core/contracts/asset-bundle.ts";
 import { isBundleMetadataPath, isRestrictedPath } from "../filehub/path-policy.ts";
-import { isCurrentOwnershipLine } from "../filehub/index-parse.ts";
+import {
+  isCurrentOwnershipLine,
+  ownerRootFromIndexPath,
+  ownershipRowMatchIssue,
+  parseCurrentOwnershipLine,
+  type ExpectedOwnershipRow,
+} from "../filehub/index-parse.ts";
 import {
   constants as fsConstants,
   copyFileSync,
@@ -197,12 +203,20 @@ function validateSlug(slug: string, ownerId: string, bundle: boolean): void {
   }
 }
 
-function validateIndexLine(indexLine: string, slug: string): void {
+function validateIndexLine(indexLine: string, expected: ExpectedOwnershipRow): void {
   if (/[\r\n]/.test(indexLine) || indexLine.trim() === "") {
     fail("--index-line must be one non-empty physical line");
   }
-  if (!indexLine.includes(slug)) {
-    fail(`--index-line must contain the exact gbrain slug ${slug}`);
+  if (!indexLine.includes(expected.slug)) {
+    fail(`--index-line must contain the exact gbrain slug ${expected.slug}`);
+  }
+  const row = parseCurrentOwnershipLine(indexLine);
+  if (row === null) {
+    fail("--index-line must be a valid 4-column current ownership table row");
+  }
+  const issue = ownershipRowMatchIssue(row, expected);
+  if (issue !== null) {
+    fail(`--index-line ${issue}`);
   }
 }
 
@@ -323,7 +337,6 @@ export function ingestBegin(root: string, args: IngestBeginArgs): CmdResult {
     if (isBundleMetadataPath(entry)) fail("--entry must not point into .jspace/bundles");
 
     validateSlug(args.slug, args.ownerId, true);
-    validateIndexLine(args.indexLine, args.slug);
 
     const targetCandidate = isAbsolute(args.target) ? args.target : join(fh, args.target);
     const target = confinedWithin(targetCandidate, fh);
@@ -339,6 +352,11 @@ export function ingestBegin(root: string, args: IngestBeginArgs): CmdResult {
     if (rootRelPath.includes("/.jspace/") || rootRelPath.endsWith("/.jspace")) {
       fail("bundle root must not overlap the managed .jspace metadata directory");
     }
+    validateIndexLine(args.indexLine, {
+      ownerRoot: owner.ownerRootRel,
+      relPath: `${rootRelPath}/${entry}`,
+      slug: args.slug,
+    });
     const plan = prepareBundlePlan({
       source,
       target,
@@ -368,12 +386,11 @@ export function ingestBegin(root: string, args: IngestBeginArgs): CmdResult {
   if (!args.slug.startsWith(`assets/${args.ownerId}/`) || args.slug.split("/").some((part) => part === "" || part === "." || part === "..")) {
     fail(`slug must begin with assets/${args.ownerId}/ and name a semantic page: ${args.slug}`);
   }
-  if (/[\r\n]/.test(args.indexLine) || args.indexLine.trim() === "") {
-    fail("--index-line must be one non-empty physical line");
-  }
-  if (!args.indexLine.includes(args.slug)) {
-    fail(`--index-line must contain the exact gbrain slug ${args.slug}`);
-  }
+  validateIndexLine(args.indexLine, {
+    ownerRoot: owner.ownerRootRel,
+    relPath,
+    slug: args.slug,
+  });
   const result = beginIngest(
     root,
     {
@@ -588,6 +605,7 @@ async function verifyGbrainPage(
 function verifyIndex(
   journal: IngestJournalV2 | IngestBundleJournalV3,
   ops: IngestFileOps,
+  fh: string,
 ): IngestIndexEvidence {
   let content: string;
   try {
@@ -595,9 +613,18 @@ function verifyIndex(
   } catch (error) {
     fail(`index readback failed for ${journal.indexPath}: ${(error as Error).message}`);
   }
-  if (!isCurrentOwnershipLine(content, journal.indexEntry)) {
+  const expectedRelPath =
+    journal.schema_version === 3
+      ? `${relative(fh, journal.target).replace(/\\/g, "/")}/${journal.relPath}`
+      : journal.relPath;
+  const expected = {
+    ownerRoot: ownerRootFromIndexPath(journal.indexPath),
+    relPath: expectedRelPath,
+    slug: journal.slug,
+  };
+  if (!isCurrentOwnershipLine(content, journal.indexEntry, expected)) {
     fail(
-      `index ${journal.indexPath} does not contain the exact planned line as a current ownership row: ${journal.indexEntry}`,
+      `index ${journal.indexPath} does not contain the exact planned line as a valid current ownership row for ${expectedRelPath} (${journal.slug}): ${journal.indexEntry}`,
     );
   }
   return {
@@ -689,7 +716,7 @@ export async function ingestAdvance(
       if (journal.status !== "gbrain") {
         fail(`ingest ${id}: cannot advance to index from ${journal.status}`);
       }
-      recordBundleIndexCheckpoint(root, id, verifyIndex(journal, filehubOps(root)));
+      recordBundleIndexCheckpoint(root, id, verifyIndex(journal, filehubOps(root), fh));
     }
     return {
       lines: [
@@ -732,7 +759,7 @@ export async function ingestAdvance(
   if (step === "gbrain") {
     await advanceIngest(root, id, "gbrain", (record) => verifyGbrainPage(record, gbrain, fh));
   } else {
-    await advanceIngest(root, id, "index", (record) => Promise.resolve(verifyIndex(record, filehubOps(root))));
+    await advanceIngest(root, id, "index", (record) => Promise.resolve(verifyIndex(record, filehubOps(root), fh)));
   }
   return { lines: [`jspace: ok: ingest ${id} -> ${step}`] };
 }

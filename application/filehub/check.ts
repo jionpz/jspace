@@ -38,7 +38,9 @@ import { portabilityIssues } from "../../core/contracts/paths.ts";
 import { mapLimit } from "../concurrency.ts";
 import { listPageInventory } from "../gbrain/page-inventory.ts";
 import {
+  normalizeIndexRelPath,
   parseOwnerIndex,
+  resolveOwnerIndexPath,
   type CurrentRow,
   type HistoryRow,
   type IndexIssue,
@@ -302,7 +304,7 @@ interface ScanResult {
 }
 
 function normalizeRel(value: string): string {
-  return value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/{2,}/g, "/");
+  return normalizeIndexRelPath(value);
 }
 
 function within(child: string, parent: string): boolean {
@@ -315,16 +317,7 @@ function shortError(error: { code: string; message: string }): string {
 }
 
 function resolvedIndexPath(index: IndexDocument, row: { path: string }): string {
-  const rawPath = normalizeRel(row.path);
-  if (
-    rawPath.startsWith(`${index.ownerRoot}/`) ||
-    rawPath.startsWith("projects/") ||
-    rawPath.startsWith("areas/") ||
-    rawPath.startsWith("archive/")
-  ) {
-    return rawPath;
-  }
-  return normalizeRel(`${index.ownerRoot}/${rawPath}`);
+  return resolveOwnerIndexPath(index.ownerRoot, row.path);
 }
 
 function isCompanion(relPath: string): boolean {
