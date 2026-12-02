@@ -95,7 +95,7 @@ test("ingest requires a registered project instead of deriving a fallback owner"
       slug: "assets/zeta/sample",
       ownerKind: "project",
       ownerId: "zeta",
-      indexLine: "2026-10-18 | sample | assets/zeta/sample",
+      indexLine: "| projects/zeta/sample.txt | document | 2026-10-18 | assets/zeta/sample |",
     }),
   ).toThrow(/no registered project/);
 
@@ -106,7 +106,7 @@ test("ingest requires a registered project instead of deriving a fallback owner"
     slug: "assets/books/sample",
     ownerKind: "project",
     ownerId: "books",
-    indexLine: "2026-10-18 | sample | assets/books/sample",
+    indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
   });
   expect(registered.lines.some((l) => l.includes("ingest staged"))).toBe(true);
 });
@@ -394,7 +394,7 @@ test("archived project refuses ingest; restoring allows it again", () => {
       slug: "assets/books/sample",
       ownerKind: "project",
       ownerId: "books",
-      indexLine: "2026-10-18 | sample | assets/books/sample",
+      indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
     }),
   ).toThrow(/is archived/);
 
@@ -405,7 +405,7 @@ test("archived project refuses ingest; restoring allows it again", () => {
     slug: "assets/books/sample",
     ownerKind: "project",
     ownerId: "books",
-    indexLine: "2026-10-18 | sample | assets/books/sample",
+    indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
   });
   expect(restored.lines.some((line) => line.includes("ingest staged"))).toBe(true);
 });

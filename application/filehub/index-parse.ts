@@ -17,6 +17,7 @@
 // The parser is deliberately section-aware and example-safe: fenced code,
 // block quotes and HTML comments (other than the marker lines themselves) are
 // skipped, so a template shown in a fence can never become a real row.
+import { portabilityIssues } from "../../core/contracts/paths.ts";
 
 export const ASSET_HISTORY_START = "<!-- JSPACE:ASSET-HISTORY:START -->";
 export const ASSET_HISTORY_END = "<!-- JSPACE:ASSET-HISTORY:END -->";
@@ -355,14 +356,81 @@ export function parseOwnerIndex(raw: string): ParsedOwnerIndex {
   return { current, history, references, issues, unmarkedLinks };
 }
 
+export interface ExpectedOwnershipRow {
+  ownerRoot: string;
+  relPath: string;
+  slug: string;
+}
+
+export function normalizeIndexRelPath(value: string): string {
+  return value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/{2,}/g, "/");
+}
+
+export function resolveOwnerIndexPath(ownerRoot: string, rawPath: string): string {
+  const root = normalizeIndexRelPath(ownerRoot).replace(/\/+$/, "");
+  const normalized = normalizeIndexRelPath(rawPath);
+  if (
+    normalized.startsWith(`${root}/`) ||
+    normalized.startsWith("projects/") ||
+    normalized.startsWith("areas/") ||
+    normalized.startsWith("archive/")
+  ) {
+    return normalized;
+  }
+  return normalizeIndexRelPath(`${root}/${normalized}`);
+}
+
+export function ownerRootFromIndexPath(indexPath: string): string {
+  const normalized = normalizeIndexRelPath(indexPath);
+  if (normalized.endsWith("/index.md")) {
+    return normalized.slice(0, -"/index.md".length);
+  }
+  const slash = normalized.lastIndexOf("/");
+  return slash >= 0 ? normalized.slice(0, slash) : "";
+}
+
+export function parseCurrentOwnershipLine(lineText: string): CurrentRow | null {
+  if (/[\r\n]/.test(lineText)) return null;
+  return parseCurrentRow(lineText, 1);
+}
+
+export function ownershipRowMatchIssue(row: CurrentRow, expected: ExpectedOwnershipRow): string | null {
+  if (row.slug !== expected.slug) {
+    return `row slug ${row.slug} does not match expected ${expected.slug}`;
+  }
+  const rawNorm = normalizeIndexRelPath(row.path);
+  const pathIssues = portabilityIssues(rawNorm);
+  if (pathIssues.length > 0) {
+    return `row path ${row.path} is invalid: ${pathIssues.join("; ")}`;
+  }
+  const resolved = resolveOwnerIndexPath(expected.ownerRoot, row.path);
+  const expectedRel = normalizeIndexRelPath(expected.relPath);
+  if (resolved !== expectedRel) {
+    return `row path resolves to ${resolved}, expected ${expectedRel}`;
+  }
+  return null;
+}
+
 /** True when `lineText` occurs on a physical line that the same parser classifies
- *  as a current ownership row. Ingest uses this after writing: an identical line
- *  inside a fence, the history block or the references block proves nothing. */
-export function isCurrentOwnershipLine(content: string, lineText: string): boolean {
+ *  as a current ownership row (and matches `expected` when supplied). Ingest
+ *  uses this after writing: an identical line inside a fence, the history
+ *  block or the references block proves nothing. */
+export function isCurrentOwnershipLine(
+  content: string,
+  lineText: string,
+  expected?: ExpectedOwnershipRow,
+): boolean {
   const parsed = parseOwnerIndex(content);
   if (parsed.current.length === 0) return false;
-  const currentLines = new Set(parsed.current.map((row) => row.line));
-  return content
-    .split(/\r?\n/)
-    .some((line, index) => line === lineText && currentLines.has(index + 1));
+  const currentByLine = new Map<number, CurrentRow>(parsed.current.map((row) => [row.line, row]));
+  const lines = content.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    if (lines[index] !== lineText) continue;
+    const row = currentByLine.get(index + 1);
+    if (!row) continue;
+    if (expected === undefined || ownershipRowMatchIssue(row, expected) === null) {
+      return true;
+    }
+  }
+  return false;
 }

@@ -251,5 +251,65 @@ describe("bundle rollback", () => {
     expect(existsSync(join(fh, "projects", "acme", "bundle"))).toBe(false);
     expect(existsSync(join(fh, journal.manifestRelPath))).toBe(false);
     expect(existsSync(source)).toBe(true);
+
+    // Cleanly rolled-back bundle can be re-staged (same or updated target/plan).
+    const restarted = beginBundleIngest(root, prepare(), fh);
+    expect(restarted.kind).toBe("created");
+    expect(restarted.journal?.id).not.toBe(journal.id);
+  });
+
+  test("incomplete bundle rollback still blocks re-ingest", () => {
+    const journal = beginPlan();
+    runCreatedBundleCopy(root, journal, fh);
+    writeFileSync(join(fh, "projects", "acme", "bundle", "notes", "a.txt"), "user edit\n");
+    const rolled = rollbackBundleIngest(root, journal.id, fh);
+    expect(rolled.retained).toBeGreaterThan(0);
+
+    const retry = beginBundleIngest(root, prepare(), fh);
+    expect(retry.kind).toBe("failed");
+  });
+});
+
+describe("bundle completion index validation", () => {
+  test("blocks completion when indexEntry points to a wrong file path", () => {
+    const wrongLine = "| [[other/README.md]] | bundle | 2026-10-24 | assets/acme/bundle |";
+    const plan = prepareBundlePlan({
+      source,
+      target: join(fh, "projects", "acme", "bundle"),
+      ownerRootRel: "projects/acme",
+      rootRelPath: "projects/acme/bundle",
+      entry: "README.md",
+      ownerKind: "project",
+      ownerId: "acme",
+      slug: SLUG,
+      indexPath: INDEX_PATH,
+      indexEntry: wrongLine,
+    });
+    const began = beginBundleIngest(root, plan, fh);
+    expect(began.kind).toBe("created");
+    if (began.kind !== "created" || !began.journal) return;
+    const copied = runCreatedBundleCopy(root, began.journal, fh);
+    const staged = copied.journal;
+    const evidence = gbrainEvidence(staged);
+    recordBundleGbrainCheckpoint(root, staged.id, evidence);
+    recordBundleIndexCheckpoint(root, staged.id, {
+      verifiedAt: "2026-10-24T120100",
+      path: INDEX_PATH,
+      contentHash: "d".repeat(64),
+      line: wrongLine,
+    });
+    writeFileSync(
+      join(fh, INDEX_PATH),
+      `# Index\n\n| 文件 | 类型 | 日期 | gbrain slug |\n|---|---|---|---|\n${wrongLine}\n`,
+    );
+    const completed = completeBundleIngest(
+      root,
+      staged.id,
+      fh,
+      (rel) => readFileSync(join(fh, rel), "utf-8"),
+      evidence,
+    );
+    expect(completed.kind).toBe("blocked");
+    expect(existsSync(source)).toBe(true);
   });
 });

@@ -61,8 +61,9 @@ export async function pendingApply(
   id: string | undefined,
   gbrain: GbrainDeps = realGbrain(),
 ): Promise<CmdResult> {
-  const damaged = readEnvelopes(root).issues;
-  const res = await applyPending(root, gbrain, id);
+  const scan = readEnvelopes(root);
+  const damaged = scan.issues;
+  const res = await applyPending(root, gbrain, id, id === undefined ? scan : undefined);
   const attention = res.failed.length + res.terminal.length + damaged.length;
   const lines = [
     `jspace: ${attention > 0 ? "error" : "ok"}: pending apply: applied ${res.applied.length}, recovered ${res.recovered.length}, ` +

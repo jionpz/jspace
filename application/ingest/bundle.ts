@@ -31,7 +31,7 @@ import type {
   IngestBundleJournalV3,
   IngestIndexEvidence,
 } from "../../core/contracts/ingest.ts";
-import { isCurrentOwnershipLine } from "../filehub/index-parse.ts";
+import { isCurrentOwnershipLine, ownerRootFromIndexPath } from "../filehub/index-parse.ts";
 import {
   compareBundleTree,
   entryMember,
@@ -248,6 +248,16 @@ function failEmptyTarget(target: string): void {
   }
 }
 
+function isCleanlyRolledBackBundle(journal: IngestBundleJournalV3): boolean {
+  return (
+    journal.status === "failed" &&
+    (journal.failedStep === "staged" || journal.failedStep === "copying") &&
+    journal.failureReason === "rolled back" &&
+    journal.gbrainEvidence === undefined &&
+    journal.indexEvidence === undefined
+  );
+}
+
 export function beginBundleIngest(
   root: string,
   plan: BundleIngestPlan,
@@ -256,6 +266,7 @@ export function beginBundleIngest(
   return withIngestMutationLock(root, () => {
     const journals = bundleJournals(root);
     for (const journal of journals) {
+      if (isCleanlyRolledBackBundle(journal)) continue;
       if (sameBundleIdentity(journal, plan.journal)) {
         if (journal.status === "committed") return { kind: "duplicate", journal };
         if (journal.status === "copying") {
@@ -778,8 +789,17 @@ export function completeBundleIngest(
   } catch (error) {
     return block(`index ${journal.indexPath} is not readable: ${(error as Error).message}`);
   }
-  if (!isCurrentOwnershipLine(indexContent, journal.indexEntry)) {
-    return block(`index ${journal.indexPath} does not contain the exact planned line as a current ownership row`);
+  const rootRelPath = relative(filehubRoot, journal.target).replace(/\\/g, "/");
+  const expectedRelPath = `${rootRelPath}/${journal.relPath}`;
+  const expected = {
+    ownerRoot: ownerRootFromIndexPath(journal.indexPath),
+    relPath: expectedRelPath,
+    slug: journal.slug,
+  };
+  if (!isCurrentOwnershipLine(indexContent, journal.indexEntry, expected)) {
+    return block(
+      `index ${journal.indexPath} does not contain the exact planned line as a valid current ownership row for ${expectedRelPath} (${journal.slug})`,
+    );
   }
 
   return withIngestMutationLock(root, () => {

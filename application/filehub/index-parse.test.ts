@@ -5,7 +5,11 @@ import {
   ASSET_REFERENCES_END,
   ASSET_REFERENCES_START,
   isCurrentOwnershipLine,
+  ownerRootFromIndexPath,
+  ownershipRowMatchIssue,
+  parseCurrentOwnershipLine,
   parseOwnerIndex,
+  resolveOwnerIndexPath,
 } from "./index-parse.ts";
 
 const CURRENT = "| [[report.md]] | document | 2026-10-18 | assets/acme/report |";
@@ -208,5 +212,38 @@ describe("isCurrentOwnershipLine", () => {
   test("an identical line with an unsupported slug is not ownership", () => {
     const line = "| report.md | document | 2026-10-18 | assets/acme/report/v2 |";
     expect(isCurrentOwnershipLine(`# Acme\n${line}\n`, line)).toBe(false);
+  });
+
+  test("validates expected owner path and slug when supplied", () => {
+    const expected = {
+      ownerRoot: "projects/acme",
+      relPath: "projects/acme/2026-10-18-report.md",
+      slug: "assets/acme/report",
+    };
+    const relOwnerLine = "| [[2026-10-18-report.md]] | document | 2026-10-18 | assets/acme/report |";
+    const dotRelLine = "| ./2026-10-18-report.md | document | 2026-10-18 | assets/acme/report |";
+    const fullPathLine = "| projects/acme/2026-10-18-report.md | document | 2026-10-18 | assets/acme/report |";
+    const wrongPathLine = "| older.txt | document | 2026-10-18 | assets/acme/report |";
+    const traversalLine = "| ../other/2026-10-18-report.md | document | 2026-10-18 | assets/acme/report |";
+    const wrongSlugLine = "| [[2026-10-18-report.md]] | document | 2026-10-18 | assets/acme/other |";
+
+    expect(isCurrentOwnershipLine(`# Acme\n${relOwnerLine}\n`, relOwnerLine, expected)).toBe(true);
+    expect(isCurrentOwnershipLine(`# Acme\n${dotRelLine}\n`, dotRelLine, expected)).toBe(true);
+    expect(isCurrentOwnershipLine(`# Acme\n${fullPathLine}\n`, fullPathLine, expected)).toBe(true);
+    expect(isCurrentOwnershipLine(`# Acme\n${wrongPathLine}\n`, wrongPathLine, expected)).toBe(false);
+    expect(isCurrentOwnershipLine(`# Acme\n${traversalLine}\n`, traversalLine, expected)).toBe(false);
+    expect(isCurrentOwnershipLine(`# Acme\n${wrongSlugLine}\n`, wrongSlugLine, expected)).toBe(false);
+
+    expect(ownerRootFromIndexPath("projects/acme/index.md")).toBe("projects/acme");
+    expect(resolveOwnerIndexPath("projects/acme", "bundle/README.md")).toBe("projects/acme/bundle/README.md");
+    const parsedBundle = parseCurrentOwnershipLine("| [[bundle/README.md]] | bundle | 2026-10-24 | assets/acme/bundle |");
+    expect(parsedBundle).not.toBeNull();
+    expect(
+      ownershipRowMatchIssue(parsedBundle!, {
+        ownerRoot: "projects/acme",
+        relPath: "projects/acme/bundle/README.md",
+        slug: "assets/acme/bundle",
+      }),
+    ).toBeNull();
   });
 });
