@@ -1,7 +1,7 @@
 // application/pending/envelope.ts — pending write repository. Envelopes live
 // under the owning workbench at `.jspace/state/pending/<id>.APPLY.json`; a
 // shared filehub is not a valid ownership boundary for deferred writes.
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import { CONFIG_DIR } from "../../core/contracts/files.ts";
@@ -39,9 +39,25 @@ export function readEnvelopes(root: string): {
 }
 
 export function readEnvelope(root: string, id: string): PendingWriteEnvelopeV2 {
-  const env = readEnvelopes(root).records.find((e) => e.id === id);
-  if (!env) throw new Error(`no pending envelope: ${id}`);
-  return env;
+  if (id.trim() === "" || /[/\\]/.test(id) || id === "." || id === "..") {
+    throw new Error(`no pending envelope: ${id}`);
+  }
+  const path = envelopePath(root, id);
+  if (!existsSync(path)) throw new Error(`no pending envelope: ${id}`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf-8"));
+  } catch (error) {
+    throw new Error(`pending envelope damaged (${path}): ${(error as Error).message}`);
+  }
+  const decoded = decodePendingEnvelope(raw);
+  if (!decoded.ok) {
+    throw new Error(`pending envelope damaged (${path}): ${decoded.issues.map((i) => i.message).join("; ")}`);
+  }
+  if (decoded.value.id !== id) {
+    throw new Error(`pending envelope damaged (${path}): id mismatch (${decoded.value.id} !== ${id})`);
+  }
+  return decoded.value;
 }
 
 export function writeEnvelope(root: string, env: PendingWriteEnvelopeV2): void {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GbrainDeps, GbrainPage } from "../../core/contracts/gbrain.ts";
 import { pendingMutationLockPath } from "../lock.ts";
-import { readEnvelopes, writeEnvelope } from "./envelope.ts";
+import { readEnvelope, readEnvelopes, stageEnvelope, writeEnvelope } from "./envelope.ts";
 import { pendingAck, pendingApply, pendingList, pendingStage } from "./use-cases.ts";
 
 let wb: string;
@@ -180,4 +180,31 @@ test("ack fails fast while another process holds the pending lock; status unchan
 
   expect(() => pendingAck(wb, envId)).toThrow(/modifying this workbench pending state/);
   expect(readEnvelopes(wb).records[0]!.status).toBe("terminal_failed");
+});
+
+test("pendingApply skips historical envelopes, applies staged ones, and keeps damaged warnings", async () => {
+  for (let i = 0; i < 19; i++) {
+    const env = stageEnvelope(wb, {
+      producer: "asset-ingest",
+      slug: `assets/foo/old-${i}`,
+      content: `old-${i}`,
+      intent: "create",
+      contentOrigin: "tool_output",
+    });
+    writeEnvelope(wb, { ...env, status: "applied", committedRevision: "revision-1" });
+  }
+  const staged = stageEnvelope(wb, {
+    producer: "asset-ingest",
+    slug: "assets/foo/fresh",
+    content: "fresh",
+    intent: "create",
+    contentOrigin: "tool_output",
+  });
+  writeFileSync(join(wb, ".jspace", "state", "pending", "dead.APPLY.json"), "{broken", "utf-8");
+
+  const res = await pendingApply(wb, undefined, stub());
+  expect(res.lines[0]).toContain("applied 1, recovered 0, failed(retryable) 0, terminal 0, skipped 19");
+  expect(res.warnings?.some((w) => w.includes("damaged"))).toBe(true);
+  expect(res.exitCode).toBe(1);
+  expect(readEnvelope(wb, staged.id).status).toBe("applied");
 });

@@ -17,7 +17,7 @@ import type {
 import { CliError } from "../../core/shared/errors.ts";
 import { pendingMutationLockPath } from "../lock.ts";
 import { applyPending } from "./apply.ts";
-import { readEnvelopes, stageEnvelope, writeEnvelope } from "./envelope.ts";
+import { readEnvelope, readEnvelopes, stageEnvelope, writeEnvelope } from "./envelope.ts";
 
 let root: string;
 beforeEach(() => {
@@ -447,4 +447,97 @@ test("terminal envelopes stay terminal until acked", async () => {
   writeEnvelope(root, { ...env, status: "terminal_failed", error: "needs decision" });
   const res = await applyPending(root, stub().deps);
   expect(res.skipped).toEqual([env.id]);
+});
+
+test("committed receipt with transient readback timeout retries and recovers without re-writing", async () => {
+  const slug = "project/acme/state";
+  const env = stageEnvelope(root, {
+    producer: "memory-writeback",
+    slug,
+    content: "replacement",
+    intent: "replace",
+    expectedRevision: "revision-2",
+    contentOrigin: "user_said",
+  });
+  let reads = 0;
+  const s = stub({
+    getPage: async () => {
+      reads += 1;
+      return reads === 1
+        ? fail("timeout", "readback timed out")
+        : { ok: true, page: page(slug, "revision-3") };
+    },
+  });
+  s.receipts.set(env.requestId, { requestId: env.requestId, state: "committed", revision: "revision-3" });
+
+  const first = await applyPending(root, s.deps);
+  expect(first.failed).toEqual([env.id]);
+  expect(first.terminal).toEqual([]);
+  expect(s.puts).toHaveLength(0);
+  expect(readEnvelope(root, env.id).status).toBe("staged");
+  expect(readEnvelope(root, env.id).retryCount).toBe(1);
+
+  const second = await applyPending(root, s.deps);
+  expect(second.recovered).toEqual([env.id]);
+  expect(s.puts).toHaveLength(0);
+  expect(readEnvelope(root, env.id).status).toBe("applied");
+  expect(readEnvelope(root, env.id).committedRevision).toBe("revision-3");
+});
+
+test("committed receipt readback timeout exhausts MAX_RETRY into terminal_failed", async () => {
+  const slug = "project/acme/state";
+  const env = stageEnvelope(root, {
+    producer: "memory-writeback",
+    slug,
+    content: "replacement",
+    intent: "replace",
+    expectedRevision: "revision-2",
+    contentOrigin: "user_said",
+  });
+  const s = stub({ getPage: async () => fail("timeout", "readback timed out") });
+  s.receipts.set(env.requestId, { requestId: env.requestId, state: "committed", revision: "revision-3" });
+
+  await applyPending(root, s.deps);
+  await applyPending(root, s.deps);
+  const third = await applyPending(root, s.deps);
+  expect(third.terminal).toEqual([env.id]);
+  expect(s.puts).toHaveLength(0);
+  expect(readEnvelope(root, env.id).status).toBe("terminal_failed");
+  expect(readEnvelope(root, env.id).retryCount).toBe(3);
+});
+
+test("batch with only historical applied envelopes skips them without locking or hitting gbrain", async () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    const env = stageEnvelope(root, {
+      producer: "asset-ingest",
+      slug: `assets/foo/doc-${i}`,
+      content: `content-${i}`,
+      intent: "create",
+      contentOrigin: "tool_output",
+    });
+    writeEnvelope(root, { ...env, status: "applied", committedRevision: "revision-1" });
+    ids.push(env.id);
+  }
+  plantForeignPendingLock();
+  const s = stub();
+  const res = await applyPending(root, s.deps);
+  expect(res.skipped).toHaveLength(20);
+  expect(new Set(res.skipped)).toEqual(new Set(ids));
+  expect(s.puts).toEqual([]);
+  expect(s.pageReads).toEqual([]);
+});
+
+test("readEnvelope rejects path-traversal ids and reads single files directly", () => {
+  const env = stageEnvelope(root, {
+    producer: "asset-ingest",
+    slug: "assets/foo/direct",
+    content: "direct",
+    intent: "create",
+    contentOrigin: "tool_output",
+  });
+  expect(readEnvelope(root, env.id).slug).toBe("assets/foo/direct");
+  expect(() => readEnvelope(root, "../escape")).toThrow(/no pending envelope/);
+  expect(() => readEnvelope(root, "sub/id")).toThrow(/no pending envelope/);
+  expect(() => readEnvelope(root, "..")).toThrow(/no pending envelope/);
 });

@@ -113,13 +113,23 @@ export async function applyPending(
   root: string,
   gbrain: GbrainDeps,
   targetId?: string,
+  initial?: ReturnType<typeof readEnvelopes>,
 ): Promise<ApplyResult> {
   const res: ApplyResult = { applied: [], recovered: [], failed: [], terminal: [], skipped: [] };
-  const ids =
-    targetId !== undefined
-      ? [targetId]
-      : readEnvelopes(root).records.map((e) => e.id);
-  for (const id of ids) {
+  if (targetId !== undefined) {
+    await withPendingMutationLockAsync(root, () => applyOne(root, gbrain, targetId, res));
+    return res;
+  }
+  const records = (initial ?? readEnvelopes(root)).records;
+  const stagedIds: string[] = [];
+  for (const env of records) {
+    if (env.status !== "staged") {
+      res.skipped.push(env.id);
+    } else {
+      stagedIds.push(env.id);
+    }
+  }
+  for (const id of stagedIds) {
     await withPendingMutationLockAsync(root, () => applyOne(root, gbrain, id, res));
   }
   return res;
@@ -153,8 +163,13 @@ async function applyOne(root: string, gbrain: GbrainDeps, id: string, res: Apply
       res.recovered.push(env.id);
       return;
     }
-    terminal(root, env, `committed receipt could not be verified: ${verified.error}`);
-    res.terminal.push(env.id);
+    failOrRetry(
+      root,
+      env,
+      !verified.terminal,
+      `committed receipt could not be verified: ${verified.error}`,
+      res,
+    );
     return;
   }
   if (!receipt.ok && receipt.code !== "not_found") {
