@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "bundle_version": "1.0.43",
+  "bundle_version": "1.0.44",
   "files": [
     {
       "path": "templates/workbench/.claude/settings.json",
