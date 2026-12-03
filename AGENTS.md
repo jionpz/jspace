@@ -63,7 +63,6 @@ Start every engineering task in this repository with the `route` skill and follo
 6. 已上线分发（v1.0.14，M6+）：schema/CLI/模板演进走迁移与升级通道，不静默破坏；`jspace update` 一键安装/自更新。
 7. 真实工作台升级约定（未分发、本地自用）：模板/CLI 更新后，既有工作台优先 `jspace workspace upgrade`（非破坏——未修改的 seed/skill 随升级刷新、本地编辑保留为 `skip`）；仅在需要完全重建时才清空重 init（`rm -rf <workbench>` 再 `jspace init --dir <workbench>`，或清掉旧残留 `hub.json`/`.jspace.json` 后 `init --force`）。`init` 对已有工作台会拒绝（用 upgrade）；遇旧布局残留 init 会 fail 提示清除。
 8. 公开工程任务使用 GitHub Issues。旧任务历史与本地跟踪条目继续保存在 Git 忽略的迁移目录，沿用原访问范围。长期有效的决策写入 `GOAL.md`、本文件或 `docs/agents/conventions/`。
-9. **使用验证期（2026-11-10 ~ 2026-12-07）**：只修阻塞真实工作的缺陷与本期任务（`11-09-usage-validation-hardening` 的 R1–R3）；不新增命令、schema、skill；修复可累积，验证期内发版不超过 2 次。到期复盘后删除本条或续期。
 
 ## Confirmation Rules
 
