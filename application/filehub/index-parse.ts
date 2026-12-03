@@ -434,3 +434,154 @@ export function isCurrentOwnershipLine(
   }
   return false;
 }
+
+function isFourColumnSeparatorRow(line: string): boolean {
+  const cells = tableCells(line);
+  if (cells === null || cells.length !== 4) return false;
+  return cells.every((cell) => /^:?-{3,}:?$/.test(cell.trim()));
+}
+
+function findIndexTableAnchors(lines: string[]): {
+  separatorLine: number | null;
+  firstMarkerLine: number | null;
+} {
+  let fence: { char: string; len: number } | null = null;
+  let inComment = false;
+  let region: Region = null;
+  let separatorLine: number | null = null;
+  let firstMarkerLine: number | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i] ?? "";
+    const lineNo = i + 1;
+    const trimmed = rawLine.trim();
+
+    if (fence === null && !inComment) {
+      const isMarker =
+        trimmed === ASSET_HISTORY_START ||
+        trimmed === ASSET_HISTORY_END ||
+        trimmed === ASSET_REFERENCES_START ||
+        trimmed === ASSET_REFERENCES_END;
+      if (isMarker) {
+        if (firstMarkerLine === null) firstMarkerLine = lineNo;
+        if (trimmed === ASSET_HISTORY_START) region = "history";
+        else if (trimmed === ASSET_REFERENCES_START) region = "references";
+        else region = null;
+        continue;
+      }
+    }
+
+    if (fence !== null) {
+      if (fenceCloses(rawLine, fence)) fence = null;
+      continue;
+    }
+    if (inComment) {
+      if (rawLine.includes("-->")) inComment = false;
+      continue;
+    }
+    const open = fenceOpens(rawLine);
+    if (open !== null) {
+      fence = open;
+      continue;
+    }
+    const commentAt = rawLine.indexOf("<!--");
+    if (commentAt >= 0) {
+      if (!rawLine.slice(commentAt).includes("-->")) inComment = true;
+      continue;
+    }
+    if (trimmed.startsWith(">") || region !== null) continue;
+
+    if (separatorLine === null && isFourColumnSeparatorRow(rawLine)) {
+      separatorLine = lineNo;
+    }
+  }
+
+  return { separatorLine, firstMarkerLine };
+}
+
+/** Deterministically register `indexLine` as a current ownership row in an
+ *  owner `index.md`, rejecting structural index issues or conflicting rows. */
+export function ensureCurrentIndexRow(
+  rawContent: string,
+  indexLine: string,
+  expected: ExpectedOwnershipRow,
+): { content: string; changed: boolean } {
+  if (/[\r\n]/.test(indexLine) || indexLine.trim() === "") {
+    throw new Error("index line must be one non-empty physical line");
+  }
+  const candidate = parseCurrentOwnershipLine(indexLine);
+  if (candidate === null) {
+    throw new Error("index line must be a valid 4-column current ownership table row");
+  }
+  const matchIssue = ownershipRowMatchIssue(candidate, expected);
+  if (matchIssue !== null) {
+    throw new Error(`index line ${matchIssue}`);
+  }
+  if (isCurrentOwnershipLine(rawContent, indexLine, expected)) {
+    return { content: rawContent, changed: false };
+  }
+
+  const parsed = parseOwnerIndex(rawContent);
+  if (parsed.issues.length > 0) {
+    throw new Error(
+      `refusing to update index with structural issue(s): ${parsed.issues.map((i) => i.message).join("; ")}`,
+    );
+  }
+  const expectedNorm = normalizeIndexRelPath(expected.relPath);
+  for (const row of parsed.current) {
+    const rowPath = resolveOwnerIndexPath(expected.ownerRoot, row.path);
+    if (rowPath === expectedNorm || row.slug === expected.slug) {
+      throw new Error(
+        `index already contains a conflicting current ownership row at line ${row.line} (${row.path}, ${row.slug})`,
+      );
+    }
+  }
+  for (const h of parsed.history) {
+    const hPath = resolveOwnerIndexPath(expected.ownerRoot, h.path);
+    if (h.slug === expected.slug || hPath === expectedNorm) {
+      throw new Error(
+        `index history block already records ${h.slug} (${hPath}) at line ${h.line}; cannot also register in current table`,
+      );
+    }
+  }
+
+  const eol = rawContent.includes("\r\n") ? "\r\n" : "\n";
+  const stripped = rawContent.endsWith("\r\n")
+    ? rawContent.slice(0, -2)
+    : rawContent.endsWith("\n")
+      ? rawContent.slice(0, -1)
+      : rawContent;
+  const lines = rawContent === "" ? [] : stripped.split(/\r?\n/);
+
+  if (parsed.current.length > 0) {
+    const insertAfter = parsed.current[parsed.current.length - 1]!.line;
+    lines.splice(insertAfter, 0, indexLine);
+  } else {
+    const { separatorLine, firstMarkerLine } = findIndexTableAnchors(lines);
+    if (separatorLine !== null) {
+      lines.splice(separatorLine, 0, indexLine);
+    } else {
+      const tableBlock = [
+        "| Path | Type | Date | Asset Slug |",
+        "| --- | --- | --- | --- |",
+        indexLine,
+      ];
+      if (firstMarkerLine !== null) {
+        const idx = firstMarkerLine - 1;
+        const insert: string[] = [];
+        if (idx > 0 && lines[idx - 1] !== "") insert.push("");
+        insert.push(...tableBlock, "");
+        lines.splice(idx, 0, ...insert);
+      } else {
+        if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
+        lines.push(...tableBlock);
+      }
+    }
+  }
+
+  const nextContent = lines.join(eol) + eol;
+  if (!isCurrentOwnershipLine(nextContent, indexLine, expected) || parseOwnerIndex(nextContent).issues.length > 0) {
+    throw new Error("failed to splice a valid current ownership row into owner index");
+  }
+  return { content: nextContent, changed: true };
+}

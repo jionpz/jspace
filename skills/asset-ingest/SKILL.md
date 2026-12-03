@@ -76,58 +76,44 @@ jspace inbox block <entry> --reason source_unverified --missing "<为什么无�
 1. **读上下文**:读 owner `index.md`、`areas/*/index.md`、`gbrain` 中的 `profile/filing-prefs`（如存在）和既有目录。用 `jspace filehub check --json` 获取机械缺口。
 2. **判 owner 与目录**:先定归属，再按真实浏览需要选根目录或稳定语义子目录；同一层级只用一种组织轴。格式只进类型元数据，不按格式起名。area 必须有可读的 `index.md`（`type: area-index`，`owner` 与 area id 一致）才能接收入库；project 必须已注册且 `active`。
 3. **定身份**:语义名稳定、可扫读；同内容先查重；不同内容不覆盖。明确版本关系才使用 `-vN` 和新 slug，无法确认则 conflict。
-4. **暂存本体**:source 留在 inbox，CLI 独占复制并生成 journal。
+4. **准备资产页并一键入库**：按 `references/gbrain-write.md` 生成 `page.md`（frontmatter 含 `project: <owner-id>`、`owner_kind: <project|area>`、`tags: [asset, source:session|cron]`、`rel_path: <filehub 相对路径>`、`source: <harness>`；正文含 Summary、Key Facts、Pointer）。`source_sha256` 若未手写，CLI 会在建完 journal 后自动从 `targetHash` 写入；若已填写则必须等于 `targetHash`。执行单命令原子管道：
 
 ```bash
-jspace ingest begin "<filehub>/_inbox/<file>" \
+jspace ingest run "<filehub>/_inbox/<file>" \
   --target "<owner-root>/<稳定目录或根>/<YYYY-MM-DD-语义名-vN.ext>" \
   --slug "assets/<owner-id>/<语义名[-vN]>" \
   --owner-kind <project|area> \
   --owner-id "<owner-id>" \
-  --index-line "| <rel_path> | <document|deck|sheet|data|note> | <YYYY-MM-DD> | assets/<owner-id>/<语义名[-vN]> |"
+  --index-line "| <rel_path> | <document|deck|sheet|data|note> | <YYYY-MM-DD> | assets/<owner-id>/<语义名[-vN]> |" \
+  --page-file page.md \
+  --origin inferred
 ```
 
-5. **写 asset 页并读回**:按 `gbrain-write.md` 生成完整页，frontmatter 至少含 `project: <owner-id>`、`tags: [asset, source:session|cron]`、`rel_path: <filehub 相对路径>`、`source: <harness>`、`source_sha256: <journal targetHash>`（从 `jspace ingest status <journal-id> --json` 读，写 64 位小写 hex；不要带尖括号、注释或命令）；正文含 Summary、Key Facts、Pointer。调用 `put_page` 后必须 `get_page(include_content:true)` 读回；tags 是合并语义，若新旧来源 tag 同时存在，用 `remove_tag` CAS 清掉旧来源并再次读回。
-6. **标 gbrain checkpoint**:只有真实页已读回且 slug/project/rel_path/tags 与 journal 一致，页含 `source_sha256` 时也等于 journal `targetHash`，才运行 `jspace ingest advance <journal-id> --gbrain`。
-7. **登记索引**:编辑 owner `index.md`，加入与 `--index-line` 逐字相同的行；然后 `jspace ingest advance <journal-id> --index`。该命令会真实读取 index，不是登记声明。
-8. **提交与清理**:`jspace ingest advance <journal-id> --complete` 会重新读 gbrain、重算 target/source hash、核对 index line，最后才移除 source；页 `source_sha256` 与 journal `targetHash` 或已记录 checkpoint 不一致时命令失败（exit 1），journal 停在 `index`，修页后重跑 `--complete`。
-9. **验收**:`jspace ingest status <journal-id> --json` 为 committed；`jspace filehub check --json` 的 status 为 `ok` 且对本资产无新增 finding（含 warning：`source_digest_changed` / `source_digest_invalid` / `source_digest_unreadable`）；`memory-recall` 能按关键词命中。
-
-### gbrain 写入最小请求
-
-```bash
-request_id="<fresh-uuid>"
-jq -n \
-  --arg slug "assets/<owner-id>/<语义名>" \
-  --rawfile content page.md \
-  --arg request_id "$request_id" \
-  --arg content_origin inferred \
-  '{slug:$slug,content:$content,request_id:$request_id,content_origin:$content_origin}' \
-  > request.json
-gbrain call put_page "$(cat request.json)"
-gbrain call get_page "$(jq -cn --arg slug "assets/<owner-id>/<语义名>" '{slug:$slug,include_content:true}')"
-```
-
-`content_origin` 按事实选择 `user_said` / `tool_output` / `inferred`；摘要推断不能标成 `user_said`。
+   - CLI 自动完成：preflight 校验 → 独占复制与 journal 暂存 → 写入/读回 gbrain（瞬时锁/超时自动短退避重试；耗尽则自动落 `pending` 且 journal 停在 `staged`，返回 exit 1 不虚报成功）→ 自动把精确行写入 owner `index.md` → 核对哈希后移除 single-file `source`。
+   - 需要更新既有页指针时加 `--expected-revision <rev>`；`put_page` 合并语义导致读回同时存在 `source:session` 与 `source:cron` 时，用 `remove_tag` 清掉多余来源 tag 后再继续。
+   - **底层分段恢复原语**（仅在中断排查或分步恢复时使用）：`jspace ingest begin`、`jspace ingest advance <journal-id> --gbrain|--index|--complete|--resume-copy`、`jspace ingest fail`、`jspace ingest rollback`。
+5. **验收**:`jspace ingest status <journal-id> --json` 为 committed；`jspace filehub check --json` 的 status 为 `ok` 且对本资产无新增 finding（含 warning：`source_digest_changed` / `source_digest_invalid` / `source_digest_unreadable`）；`memory-recall` 能按关键词命中。
 
 ### 资料包 (bundle) 入库
 
 目录本身是一份资料(工程套件、图表集合、带内部相对引用的资料集)时走 bundle,不拆成员:
 
 ```bash
-jspace ingest begin "<filehub>/_inbox/<dir>" --bundle --entry "<包内入口文件>" \
+jspace ingest run "<filehub>/_inbox/<dir>" --bundle --entry "<包内入口文件>" \
   --target "<owner-root>/<稳定目录>" \
   --slug "assets/<owner-id>/<语义名>" \
   --owner-kind <project|area> \
   --owner-id "<owner-id>" \
-  --index-line "| <rel_path,指向入口文件> | bundle | <YYYY-MM-DD> | assets/<owner-id>/<语义名> |"
+  --index-line "| <rel_path,指向入口文件> | bundle | <YYYY-MM-DD> | assets/<owner-id>/<语义名> |" \
+  --page-file page.md \
+  --origin inferred
 ```
 
 - `--entry` 必须是包内常规文件;index 行、页 `rel_path` 与 manifest entry 三者指向同一入口。
-- 页 frontmatter 额外写 `asset_kind: bundle`、`bundle_root`、`bundle_manifest`(journal 的包外受管路径)、`bundle_sha256`(=journal `aggregateSha256`)、`bundle_manifest_sha256`;`source_sha256` 仍是 journal `targetHash`(入口摘要)。
-- 复制和整树校验在 ingest 长锁外;`--gbrain` / `--index` checkpoint 仍以真实读回为准。
+- `asset_kind: bundle`、`bundle_root`、`bundle_manifest`、`bundle_sha256`、`bundle_manifest_sha256` 与 `source_sha256` 在运行 `ingest run` 时可省略，CLI 会从经校验的 journal 自动补全到页 frontmatter（若手写则必须完全一致）。
+- 复制和整树校验在 ingest 长锁外;分段恢复时可用 `jspace ingest advance <id> --gbrain|--index|--complete`。
 - 复制中断:journal 停在 failed/copying 且 copier 已退出时,用 `jspace ingest advance <id> --resume-copy`;不要重新 `begin`。
-- `--complete` 会重验 manifest、整树、index 当前行;成功后 journal 为 committed,但 **source 按 retain 保留在 inbox**。`jspace inbox status` 会把它标为 `archived/source_retained`：业务副本已提交，inbox 原件待清理，不是待归位项。报告里不能写"原件已清理"或"再次 filed"；`block` / `retry` 会拒绝它并提示 cleanup。
+- 完成校验会重验 manifest、整树、index 当前行;成功后 journal 为 committed,但 **source 按 retain 保留在 inbox**。`jspace inbox status` 会把它标为 `archived/source_retained`：业务副本已提交，inbox 原件待清理，不是待归位项。报告里不能写"原件已清理"或"再次 filed"；`block` / `retry` 会拒绝它并提示 cleanup。
 - `jspace ingest rollback` 只删除 journal 能证明且字节未变的包文件;用户改动或额外文件保留并报告。已写 gbrain/index 之后不能伪称原子回滚。
 - 受限路径、符号链接、特殊文件或超预算(10,000 成员 / 2 GiB / 深度 32)整包拒绝;不得跳过成员继续入库。
 - 验收:`jspace filehub check --json` 的 `verified_bundles` 计入该包,成员不产生 unindexed/duplicate;任一成员增删改都会报 `filehub.bundle.tree_mismatch`。
@@ -164,7 +150,9 @@ owner `index.md` 只有当前表提供 ownership;另外两类必须放进独立�
 
 ## pending 交接
 
-gbrain 锁冲突、超时或响应丢失时，不得让 journal 越过 `staged`:
+gbrain 锁冲突、超时或响应丢失时，不得让 journal 越过 `staged`。使用 `jspace ingest run` 时，CLI 会在短暂退避重试仍失败后自动创建带原 `request_id` 的 pending envelope 并停在 `staged`（exit 1）；待锁空闲后直接重跑同一条 `jspace ingest run` 命令即可自动排空 pending 并继续后续 `index` 与 `complete`。
+
+分步/手工写入场景仍可用显式暂存命令：
 
 ```bash
 jspace pending stage "assets/<owner-id>/<语义名>" \
@@ -177,7 +165,7 @@ jspace pending apply
 
 - 只有 `pending apply` 输出 committed、且 `get_page` 读回一致后，才继续 `ingest advance --gbrain`。
 - `staged`、`terminal_failed`、applied 但未读回都不等于完成。
-- 已有页更新使用 `--intent replace --expected-revision <stage-时 revision>`；绝不实时重取 revision 冒充基线。
+- 已有页更新使用 `--expected-revision <stage-时 revision>`（`ingest run` 与 `pending stage --intent replace` 均支持）；绝不实时重取 revision 冒充基线。
 
 ## 完成证据
 

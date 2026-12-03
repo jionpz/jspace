@@ -233,3 +233,58 @@ test("resource add --tag lands tags in hub (issue #8 #2)", () => {
   const hub = loadHub(wb);
   expect(hub.resources.find((r) => r.id === "proj")?.tags).toEqual(["x"]);
 });
+
+test("ingest run flags reach the parser with expected defaults and validation", () => {
+  const parsed = parse(
+    [
+      "ingest",
+      "run",
+      "_inbox/doc.txt",
+      "--target",
+      "projects/acme/2026-10-18-doc.txt",
+      "--slug",
+      "assets/acme/doc",
+      "--owner-kind",
+      "project",
+      "--owner-id",
+      "acme",
+      "--index-line",
+      "| projects/acme/2026-10-18-doc.txt | document | 2026-10-18 | assets/acme/doc |",
+      "--page-file",
+      "/tmp/page.md",
+      "--expected-revision",
+      "rev-1",
+      "--json",
+    ],
+    ROOT,
+  );
+  if (parsed.kind !== "run") throw new Error("expected run");
+  expect(parsed.spec.name).toBe("run");
+  expect(parsed.args.page_file).toBe("/tmp/page.md");
+  expect(parsed.args.expectedRevision).toBe("rev-1");
+  expect(parsed.args.json).toBe(true);
+  expect(() =>
+    parse(
+      [
+        "ingest",
+        "run",
+        "_inbox/doc.txt",
+        "--target",
+        "projects/acme/2026-10-18-doc.txt",
+        "--slug",
+        "assets/acme/doc",
+        "--owner-kind",
+        "project",
+        "--owner-id",
+        "acme",
+        "--index-line",
+        "| projects/acme/2026-10-18-doc.txt | document | 2026-10-18 | assets/acme/doc |",
+        "--page-file",
+        "/tmp/page.md",
+        "--origin",
+        "bogus",
+      ],
+      ROOT,
+    ),
+  ).toThrow(/--origin must be/);
+});

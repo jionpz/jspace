@@ -96,7 +96,7 @@ jspace integration status jstack --dir ~/jworkspace
 
 ### 技能与 Hook 协议命令（通常由官方 Skill 或宿主 Hook 调用）
 
-- `jspace ingest` — 资料入库 journal:`ingest begin`(暂存副本+journal)→ `advance --gbrain` → `advance --index` → `advance --complete`(移除 source);gbrain/index 由写侧完成后报告 checkpoint。已记录步骤失败时用 `ingest fail <id> --reason <原因>` 按状态补偿,中断后用 `ingest list` 查看续跑入口。commit 的 source 移除未证明完成时 journal 保持 `failed/failedStep=committed`(`list` 标注 `failed/cleanup-pending`)——用同一 `advance <id> --complete` 幂等收尾,不虚报 source 已删。
+- `jspace ingest` — 资料入库管道:推荐单命令 `ingest run <file> --target ... --slug ... --owner-kind ... --owner-id ... --index-line ... --page-file <md>` 原子完成暂存、写 gbrain（瞬时锁自动退避重试并在耗尽时落 `pending`）、自动写入 owner `index.md` 与校验清理;底层分步原语 `ingest begin` → `advance --gbrain` → `advance --index` → `advance --complete`、`ingest fail`、`ingest rollback` 与 `ingest list` 用于中断恢复与 `failed/cleanup-pending` 幂等收尾。
 - `jspace pending` — gbrain 写暂存:`pending stage` 保存锁冲突时的待写正文、`pending apply` 幂等应用、`pending ack` 确认 terminal_failed。暂存成功不等于已落库;已有不同正文的冲突和重试耗尽会显式报告。
 - `jspace context` — harness hook 上下文注入:`context session-start|turn|pre-compact|session-end`(默认 hook JSON envelope;`--plain` 纯文本;session-start 另支持 `--envelope cursor`)。被 `.claude/settings.json` / `.grok/hooks/` / `.cursor/hooks.json` 等消费。
 - `jspace memory` — 统一周期时钟与只读审计:`memory period --json`(本地周一、半开窗口、observed_through;补跑 `--week`,取刚结束的周 `--last-complete`,固定取证 `--now`)、`memory check --json`(结构、来源、生命周期、指针与 coverage)。
