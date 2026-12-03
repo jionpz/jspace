@@ -1353,13 +1353,38 @@ test("briefing missing/old -> briefing.stale; recent -> none (issue #13)", () =>
     join(root, ".claude", "settings.json"),
     JSON.stringify({ hooks: { SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "jspace context session-start", timeout: 10 }] }] } }),
   );
-  expect(codes(doctorWorkbench(root, stubDeps()))).toContain("briefing.stale");
+  const missingReport = doctorWorkbench(root, stubDeps());
+  expect(codes(missingReport)).toContain("briefing.stale");
+  const missingMsg = messageOf(missingReport, "briefing.stale");
+  expect(missingMsg).toContain("/hooks-trust");
+  expect(missingMsg).toContain("PATH");
+
   mkdirSync(join(root, ".jspace", "state"), { recursive: true });
+  writeFileSync(
+    join(root, ".jspace", "state", "briefing.json"),
+    JSON.stringify({ schema_version: 1, last_session_start_at: "2020-01-01T00:00:00.000Z", session_count: 1 }),
+  );
+  const oldReport = doctorWorkbench(root, stubDeps());
+  expect(codes(oldReport)).toContain("briefing.stale");
+  const oldMsg = messageOf(oldReport, "briefing.stale");
+  expect(oldMsg).toContain("/hooks-trust");
+  expect(oldMsg).toContain("PATH");
+
   writeFileSync(
     join(root, ".jspace", "state", "briefing.json"),
     JSON.stringify({ schema_version: 1, last_session_start_at: new Date().toISOString(), session_count: 1 }),
   );
   expect(codes(doctorWorkbench(root, stubDeps()))).not.toContain("briefing.stale");
+});
+
+test("unwired seed -> briefing.stale points to wiring/seed repair instead of trust hint", () => {
+  mkdirSync(join(root, ".cursor"), { recursive: true });
+  writeFileSync(join(root, ".cursor", "hooks.json"), JSON.stringify({ hooks: {} }));
+  const report = doctorWorkbench(root, stubDeps());
+  expect(codes(report)).toContain("briefing.stale");
+  const msg = messageOf(report, "briefing.stale");
+  expect(msg).toContain("jspace harness wire");
+  expect(msg).not.toContain("/hooks-trust");
 });
 
 // Write-back habit gate (E). Fixtures are briefing state only: no gbrain page
