@@ -196,3 +196,24 @@ test("--dry-run feature resolves to args.dryRun (dest mapping)", async () => {
   expect(r.args.dryRun).toBe(true);
   expect(r.dir).toBe("/wb");
 });
+
+test("sectioned children group help output while keeping usage and choices unchanged", () => {
+  const groupedRoot: CommandSpec = {
+    name: "",
+    summary: "",
+    children: [
+      { ...helloSpec, section: "workbench commands" },
+      { ...cronSpec, section: "protocol commands" },
+      { ...resourceSpec, section: "workbench commands" },
+    ],
+  };
+  const out = parse(["--help"], groupedRoot);
+  expect(out.kind).toBe("help");
+  const text = (out as { text: string }).text;
+  expect(text).toContain("usage: jspace [-h] [--version] {hello,cron,resource} ...");
+  expect(text).toContain("\nworkbench commands:\n    hello     greet a name\n    resource  manage resources");
+  expect(text).toContain("\nprotocol commands:\n    cron      manage scheduled tasks");
+  expect(text).not.toContain("positional arguments:");
+  const bad = errText(() => parse(["nope"], groupedRoot));
+  expect(bad.message).toBe("argument command: invalid choice: 'nope' (choose from 'hello', 'cron', 'resource')");
+});

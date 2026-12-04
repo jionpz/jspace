@@ -51,7 +51,7 @@ source_sha256: <journal targetHash>             # 入口文件摘要
 ## source_sha256(入库字节身份,Phase B)
 
 - **值**:`jspace ingest status <journal-id> --json` 输出的 `targetHash`(归档目标字节的 sha256;
-  journal 已核对 source/target 一致)。
+  journal 已核对 source/target 一致)。使用 `jspace ingest run --page-file` 时可省略该字段，由 CLI 从已校验的 journal 自动写入；走分步 `ingest begin/advance` 时须手写 64 位小写 hex。
 - **写**:新页 frontmatter 写 `source_sha256`;普通移动不改变它;明确新版写新页并用 `Supersedes`
   指旧页,不覆盖旧页。
 - **读**:`jspace filehub check` 会把该值与当前 `rel_path` 文件的字节摘要比较;不一致时报

@@ -63,6 +63,8 @@ export interface CommandSpec<T = Record<string, unknown>> {
   commandArgName?: string;
   /** full help text override; the engine does not generate for this spec */
   customHelp?: string;
+  /** Optional help section heading for grouping child subcommands in --help. */
+  section?: string;
   handler?: (ctx: CmdContext, args: T) => CmdResult | Promise<CmdResult>;
 }
 
@@ -235,10 +237,27 @@ export function buildHelp(spec: CommandSpec, prog: string, isRoot: boolean): str
 
   const children = spec.children ?? [];
   if (children.length > 0) {
-    lines.push("", "positional arguments:");
-    lines.push(`  {${children.map((c) => c.name).join(",")}}`);
     const nameW = Math.max(...children.map((c) => c.name.length));
-    for (const c of children) lines.push(`    ${c.name.padEnd(nameW + 2)}${c.summary}`);
+    if (children.some((c) => c.section !== undefined)) {
+      const grouped = new Map<string, CommandSpec[]>();
+      for (const c of children) {
+        const sectionName = c.section ?? "commands";
+        let bucket = grouped.get(sectionName);
+        if (!bucket) {
+          bucket = [];
+          grouped.set(sectionName, bucket);
+        }
+        bucket.push(c);
+      }
+      for (const [sectionName, items] of grouped) {
+        lines.push("", `${sectionName}:`);
+        for (const c of items) lines.push(`    ${c.name.padEnd(nameW + 2)}${c.summary}`);
+      }
+    } else {
+      lines.push("", "positional arguments:");
+      lines.push(`  {${children.map((c) => c.name).join(",")}}`);
+      for (const c of children) lines.push(`    ${c.name.padEnd(nameW + 2)}${c.summary}`);
+    }
   } else if ((spec.positionals?.length ?? 0) > 0) {
     lines.push("", "positional arguments:");
     const pos = spec.positionals as PositionalSpec[];

@@ -23,6 +23,8 @@ export function checkSessionStartHooks(root: string, cron: SessionHooksDeps): Re
   // range harness.ts already applied to its own checks.
   const active = activeHarnesses(root, cron);
   let anySessionStartSignal = false;
+  let anyWiredSessionStart = false;
+  let hasUnwiredActiveSessionStart = false;
 
   for (const [name, cap] of Object.entries(caps.harnesses)) {
     const ss = cap.session_start;
@@ -47,34 +49,41 @@ export function checkSessionStartHooks(root: string, cron: SessionHooksDeps): Re
       }
     }
     if (raw !== null) anySessionStartSignal = true;
-    if (raw !== null && raw.includes("jspace context session-start")) continue;
+    if (raw !== null && raw.includes("jspace context session-start")) {
+      anyWiredSessionStart = true;
+      continue;
+    }
 
+    const severity = harnessFindingSeverity(name, active);
     if (isMachine) {
       if (name === "pi") {
         const piSettings = join(home, ".pi", "agent", "settings.json");
         const piInstalled = cron.readHarnessConfig?.(piSettings) !== null;
         if (piInstalled && active.has("pi")) {
+          hasUnwiredActiveSessionStart = true;
           diags.push({
-            severity: harnessFindingSeverity(name, active),
+            severity,
             code: "harness.session_start_not_wired",
             path: `harness.${name}`,
             message: `Pi is installed and active for this workbench, but the jspace session-start extension is missing or stale at ${abs}; run 'jspace harness wire --harness pi' to enable automatic briefing`,
           });
         }
       } else if (raw !== null) {
+        if (severity === "warning") hasUnwiredActiveSessionStart = true;
         diags.push({
-          severity: harnessFindingSeverity(name, active),
+          severity,
           code: "harness.session_start_not_wired",
           path: `harness.${name}`,
           message: `${name} session-start hook exists but is missing 'jspace context session-start' at ${abs}; run 'jspace harness wire --harness ${name}' to repair it`,
         });
       }
     } else if (raw !== null) {
+      if (severity === "warning") hasUnwiredActiveSessionStart = true;
       // A workbench seed is user data once edited: upgrade preserves it (skip),
       // so the repair instruction must not claim that upgrade restores the hook
       // (issue #52). Both seed checks share the sentence verbatim.
       diags.push({
-        severity: harnessFindingSeverity(name, active),
+        severity,
         code: "harness.session_start_not_wired",
         path: `harness.${name}`,
         message: `${name} session-start seed exists but is missing 'jspace context session-start' at ${abs}; ${SEED_HOOK_REPAIR}`,
@@ -85,13 +94,19 @@ export function checkSessionStartHooks(root: string, cron: SessionHooksDeps): Re
   if (anySessionStartSignal) {
     const briefing = readBriefing(root);
     if (isBriefingStale(briefing.state)) {
+      const wiredTrustHint = anyWiredSessionStart && !hasUnwiredActiveSessionStart;
+      const message = wiredTrustHint
+        ? briefing.state === null
+          ? "no session-start briefing recorded yet (session-start hook config is present, but no session has run it — start a session from this workbench root, check host folder/hook trust such as Grok '/hooks-trust' or Claude/Cursor hook approval, and ensure 'jspace' is on PATH; for Pi run 'jspace harness wire --harness pi')"
+          : `last session-start briefing is stale (${briefing.state.last_session_start_at}) despite session-start hook config being present; hooks may be skipped by host folder/hook trust (check Grok '/hooks-trust', Claude/Cursor hook approval, and 'jspace' on PATH)`
+        : briefing.state === null
+          ? "no session-start briefing recorded yet; automatic briefing may not be running (restore the session-start hook seed or run 'jspace harness wire --harness <your-harness>')"
+          : `last session-start briefing is stale (${briefing.state.last_session_start_at}); session-start hooks may not be running (restore the session-start hook seed or run 'jspace harness wire --harness <your-harness>')`;
       diags.push({
         severity: "warning",
         code: "briefing.stale",
         path: "briefing",
-        message: briefing.state === null
-          ? "no session-start briefing recorded yet; automatic briefing may not be running (run 'jspace harness wire --harness <your-harness>')"
-          : `last session-start briefing is stale (${briefing.state.last_session_start_at}); session-start hooks may not be running (run 'jspace harness wire --harness <your-harness>')`,
+        message,
       });
     }
   }

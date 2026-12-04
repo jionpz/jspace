@@ -208,3 +208,28 @@ test("pendingApply skips historical envelopes, applies staged ones, and keeps da
   expect(res.exitCode).toBe(1);
   expect(readEnvelope(wb, staged.id).status).toBe("applied");
 });
+
+test("stageEnvelope preserves caller-supplied requestId for receipt recovery", () => {
+  const fixedId = "11111111-2222-4333-8444-555555555555";
+  const env = stageEnvelope(wb, {
+    requestId: fixedId,
+    producer: "asset-ingest",
+    slug: "assets/foo/recovered",
+    content: "recovered",
+    intent: "create",
+    contentOrigin: "inferred",
+  });
+  expect(env.id).toBe(fixedId);
+  expect(env.requestId).toBe(fixedId);
+  expect(readEnvelope(wb, fixedId).requestId).toBe(fixedId);
+  expect(() =>
+    stageEnvelope(wb, {
+      requestId: "../bad",
+      producer: "asset-ingest",
+      slug: "assets/foo/bad",
+      content: "bad",
+      intent: "create",
+      contentOrigin: "inferred",
+    }),
+  ).toThrow(/invalid pending requestId/);
+});

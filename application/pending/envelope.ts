@@ -66,6 +66,7 @@ export function writeEnvelope(root: string, env: PendingWriteEnvelopeV2): void {
 }
 
 export interface StageEnvelopeInput {
+  requestId?: string;
   producer: string;
   slug: string;
   content: string;
@@ -83,7 +84,18 @@ export function stageEnvelope(root: string, input: StageEnvelopeInput): PendingW
   if (input.intent === "create" && input.expectedRevision !== undefined) {
     throw new Error("pending create must not carry expectedRevision");
   }
-  const requestId = crypto.randomUUID();
+  if (input.requestId !== undefined) {
+    if (
+      input.requestId.trim() === "" ||
+      input.requestId !== input.requestId.trim() ||
+      /[/\\]/.test(input.requestId) ||
+      input.requestId === "." ||
+      input.requestId === ".."
+    ) {
+      throw new Error(`invalid pending requestId: ${input.requestId}`);
+    }
+  }
+  const requestId = input.requestId ?? crypto.randomUUID();
   const env: PendingWriteEnvelopeV2 = {
     schema_version: 2,
     id: requestId,

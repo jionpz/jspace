@@ -4,6 +4,7 @@ import {
   ASSET_HISTORY_START,
   ASSET_REFERENCES_END,
   ASSET_REFERENCES_START,
+  ensureCurrentIndexRow,
   isCurrentOwnershipLine,
   ownerRootFromIndexPath,
   ownershipRowMatchIssue,
@@ -245,5 +246,100 @@ describe("isCurrentOwnershipLine", () => {
         slug: "assets/acme/bundle",
       }),
     ).toBeNull();
+  });
+});
+
+describe("ensureCurrentIndexRow", () => {
+  const expected = {
+    ownerRoot: "projects/acme",
+    relPath: "projects/acme/2026-10-18-report.md",
+    slug: "assets/acme/report",
+  };
+  const rowLine = "| projects/acme/2026-10-18-report.md | document | 2026-10-18 | assets/acme/report |";
+
+  test("appends after the last existing current row and is idempotent", () => {
+    const existing = [
+      "# Acme",
+      "",
+      "| Path | Type | Date | Asset Slug |",
+      "| --- | --- | --- | --- |",
+      "| projects/acme/2026-10-01-kickoff.pdf | document | 2026-10-01 | assets/acme/kickoff |",
+      "",
+      ASSET_HISTORY_START,
+      `- [old.pdf](old.pdf) — \`assets/acme/old\``,
+      ASSET_HISTORY_END,
+      "",
+    ].join("\n");
+
+    const added = ensureCurrentIndexRow(existing, rowLine, expected);
+    expect(added.changed).toBe(true);
+    expect(isCurrentOwnershipLine(added.content, rowLine, expected)).toBe(true);
+    const parsed = parseOwnerIndex(added.content);
+    expect(parsed.current.map((r) => r.slug)).toEqual(["assets/acme/kickoff", "assets/acme/report"]);
+    expect(parsed.history).toHaveLength(1);
+
+    const repeat = ensureCurrentIndexRow(added.content, rowLine, expected);
+    expect(repeat.changed).toBe(false);
+    expect(repeat.content).toBe(added.content);
+  });
+
+  test("inserts after an empty 4-column table separator and ignores fenced example tables", () => {
+    const doc = [
+      "# Acme",
+      "",
+      "```md",
+      "| Path | Type | Date | Asset Slug |",
+      "| --- | --- | --- | --- |",
+      "```",
+      "",
+      "| Path | Type | Date | Asset Slug |",
+      "| :--- | :--- | :--- | :--- |",
+      "",
+    ].join("\n");
+
+    const updated = ensureCurrentIndexRow(doc, rowLine, expected);
+    expect(updated.changed).toBe(true);
+    expect(isCurrentOwnershipLine(updated.content, rowLine, expected)).toBe(true);
+    expect(updated.content.indexOf(rowLine)).toBeGreaterThan(updated.content.indexOf("| :--- |"));
+  });
+
+  test("creates a new table before history/references markers or at EOF, preserving CRLF", () => {
+    const bare = "# Index\r\n";
+    const bareRes = ensureCurrentIndexRow(bare, rowLine, expected);
+    expect(bareRes.changed).toBe(true);
+    expect(bareRes.content).toContain("\r\n");
+    expect(isCurrentOwnershipLine(bareRes.content, rowLine, expected)).toBe(true);
+
+    const withMarkers = [
+      "# Acme",
+      ASSET_REFERENCES_START,
+      `- [other.pdf](../other/other.pdf) — \`assets/other/doc\``,
+      ASSET_REFERENCES_END,
+      "",
+    ].join("\n");
+    const markerRes = ensureCurrentIndexRow(withMarkers, rowLine, expected);
+    expect(markerRes.changed).toBe(true);
+    expect(markerRes.content.indexOf(rowLine)).toBeLessThan(markerRes.content.indexOf(ASSET_REFERENCES_START));
+    expect(isCurrentOwnershipLine(markerRes.content, rowLine, expected)).toBe(true);
+  });
+
+  test("rejects conflicting current rows, history collisions, and structural issues", () => {
+    const conflictingSlug = [
+      "| Path | Type | Date | Asset Slug |",
+      "| --- | --- | --- | --- |",
+      "| projects/acme/other.md | document | 2026-10-01 | assets/acme/report |",
+    ].join("\n");
+    expect(() => ensureCurrentIndexRow(conflictingSlug, rowLine, expected)).toThrow(/conflicting current ownership/);
+
+    const historyCollision = [
+      "# Acme",
+      ASSET_HISTORY_START,
+      `- [2026-10-18-report.md](2026-10-18-report.md) — \`assets/acme/report\``,
+      ASSET_HISTORY_END,
+    ].join("\n");
+    expect(() => ensureCurrentIndexRow(historyCollision, rowLine, expected)).toThrow(/history block/);
+
+    const damaged = `# Acme\n${ASSET_HISTORY_START}\n`;
+    expect(() => ensureCurrentIndexRow(damaged, rowLine, expected)).toThrow(/structural issue/);
   });
 });
