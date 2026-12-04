@@ -35,7 +35,7 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "skills/jspace-use/references/usage-mileage-ledger-template.md", sha256: "9c649be63875cc8b0c47ada2f4ef1af326b63d9c750d8be733a20dbf5b949ed6", ownership: "seed" },
   { path: "skills/jspace-use/references/usage-mileage.md", sha256: "41f2a9af09c28116d66dafcc49bdfdb6203aac1c2d21b781babc199bfdb85100", ownership: "seed" },
   { path: "skills/asset-ingest/SKILL.md", sha256: "e665df9880ecf20bdd49e0e874af79fe6302453468f8ff4abd1502296f739b4b", ownership: "seed" },
-  { path: "skills/asset-ingest/references/batch.md", sha256: "842ef60538e8fc2cae4e9c5f86ccbba300010ab68aef102d7de580558d4b00c8", ownership: "seed" },
+  { path: "skills/asset-ingest/references/batch.md", sha256: "d83a20a56a653b8c739afa111b793a040945287b627c94430c6212405ac4dde3", ownership: "seed" },
   { path: "skills/asset-ingest/references/deep-extract.md", sha256: "570643ab54af8ae52c2ad290cc3129fe369807472e625b0358b0b78bd9593eb5", ownership: "seed" },
   { path: "skills/asset-ingest/references/example-ingest.md", sha256: "cffe1bc8f344839c9a08f0777a8211f57ab742e1ed1dd587464b30c3fbcddbea", ownership: "seed" },
   { path: "skills/asset-ingest/references/filing.md", sha256: "045782b2c582fc8fe9144e1488cde43757cd238cc5bf4b3623b0bc732b2ca313", ownership: "seed" },
