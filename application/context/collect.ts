@@ -30,6 +30,8 @@ export interface WorkbenchState {
   domainsDetail: { id: string; path: string; summary: string }[];
   /** Actionable pending gbrain writes (staged / terminal_failed). */
   pendingCount: number;
+  /** Subset of actionable pending writes that are terminal_failed (retryable=false). */
+  pendingTerminalCount?: number;
   /** Producer names of actionable pending writes (for the next-action hint). */
   pendingProducers: string[];
   /** Damaged pending envelope files (unreadable .APPLY.json) — surfaced like
@@ -120,6 +122,7 @@ export function collectWorkbenchState(root: string, deps: CollectDeps = realDeps
     domains: [],
     domainsDetail: [],
     pendingCount: 0,
+    pendingTerminalCount: 0,
     pendingProducers: [],
     pendingDamaged: 0,
     ingestDamaged: 0,
@@ -153,6 +156,7 @@ export function collectWorkbenchState(root: string, deps: CollectDeps = realDeps
     const { records, issues } = deps.readEnvelopes(root);
     const actionable = records.filter((e) => e.status === "staged" || e.status === "terminal_failed");
     state.pendingCount = actionable.length;
+    state.pendingTerminalCount = actionable.filter((e) => e.status === "terminal_failed").length;
     state.pendingProducers = [...new Set(actionable.map((e) => e.producer))];
     state.pendingDamaged = issues.length;
   } catch {

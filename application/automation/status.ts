@@ -71,7 +71,23 @@ export function cronFailures(root: string): CmdResult {
   const { records: incidents, issues: incidentIssues } = readIncidents(root);
   const open = incidents.filter((i) => i.status === "open");
   const acknowledged = incidents.filter((i) => i.status === "acknowledged");
-  const pending = findPendingApplies(root);
+  const { records: envRecords, issues: envIssues } = readEnvelopes(root);
+  const actionableEnvs = envRecords.filter((e) => e.status === "staged" || e.status === "terminal_failed");
+  const pendingPaths = actionableEnvs.map((e) => envelopePath(root, e.id));
+  const pendingDetails = actionableEnvs.map((e) => ({
+    id: e.id,
+    path: envelopePath(root, e.id),
+    slug: e.slug,
+    status: e.status,
+    retryable: e.status === "staged",
+    ...(e.error !== undefined ? { error: e.error } : {}),
+    action:
+      e.status === "staged"
+        ? "jspace pending apply"
+        : `manual repair required (do not retry); jspace pending ack ${e.id}`,
+  }));
+  const pendingRetryable = pendingDetails.filter((d) => d.retryable).length;
+  const pendingTerminal = pendingDetails.filter((d) => !d.retryable).length;
   const runIssues: ContractIssue[] = [];
   const crons = ids.map((id) => {
     const runs = readRuns(root, id);
@@ -91,10 +107,10 @@ export function cronFailures(root: string): CmdResult {
   // damaged state records are attention-worthy, never silently dropped. ingest
   // journal decode issues aggregate here too (symmetric with run/incident/pending).
   const ingestIssues = readJournals(root).issues;
-  const stateIssues = [...runIssues, ...incidentIssues, ...pending.issues, ...ingestIssues];
+  const stateIssues = [...runIssues, ...incidentIssues, ...envIssues, ...ingestIssues];
   // alert only on open (unacknowledged) incidents, actionable pending writes,
   // or damaged machine-state records
-  const needsAttention = open.length + pending.paths.length + stateIssues.length;
+  const needsAttention = open.length + pendingPaths.length + stateIssues.length;
 
   const data = {
     incidents: incidents.map((i) => ({
@@ -108,14 +124,17 @@ export function cronFailures(root: string): CmdResult {
     })),
     open_incidents: open.length,
     acknowledged_incidents: acknowledged.length,
-    pending_applies: pending.paths,
+    pending_applies: pendingPaths,
+    pending_details: pendingDetails,
     damaged_state: stateIssues.map((s) => ({ code: s.code, file: s.path, message: s.message })),
     crons,
     summary: {
       failures: failed,
       suspect,
       never_run: neverRun,
-      pending_applies: pending.paths.length,
+      pending_applies: pendingPaths.length,
+      pending_retryable: pendingRetryable,
+      pending_terminal: pendingTerminal,
       open_incidents: open.length,
       damaged_state: stateIssues.length,
       needs_attention: needsAttention,
@@ -125,8 +144,12 @@ export function cronFailures(root: string): CmdResult {
     "jspace: cron failures",
     `open incidents: (${open.length})`,
     ...open.map((i) => `  ${i.cronId} [${i.failureClass}] ${i.openedAt} evidence: ${i.evidence.join(", ")}`),
-    `pending gbrain writes: (${pending.paths.length})`,
-    ...pending.paths.map((p) => `  ${p}`),
+    `pending gbrain writes: (${pendingDetails.length})`,
+    ...pendingDetails.map((d) =>
+      d.retryable
+        ? `  ${d.path} [staged, retryable=true -> jspace pending apply]`
+        : `  ${d.path} [terminal_failed, retryable=false — 需人工修复而非重试${d.error ? `: ${d.error}` : ""} -> jspace pending ack ${d.id}]`,
+    ),
     ...(stateIssues.length > 0
       ? [`damaged state records: (${stateIssues.length})`, ...stateIssues.map((s) => `  ${s.path}: ${s.message}`)]
       : []),

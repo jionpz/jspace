@@ -233,3 +233,41 @@ test("stageEnvelope preserves caller-supplied requestId for receipt recovery", (
     }),
   ).toThrow(/invalid pending requestId/);
 });
+
+test("pendingList marks staged retryable=true and terminal_failed retryable=false with manual-repair guidance", () => {
+  const staged = stageEnvelope(wb, {
+    producer: "asset-ingest",
+    slug: "assets/foo/staged",
+    content: "staged",
+    intent: "create",
+    contentOrigin: "tool_output",
+  });
+  const term = stageEnvelope(wb, {
+    producer: "memory-writeback",
+    slug: "project/acme/state",
+    content: "term",
+    intent: "replace",
+    contentOrigin: "user_said",
+    expectedRevision: "rev-1",
+  });
+  writeEnvelope(wb, { ...term, status: "terminal_failed", error: "revision_conflict" });
+
+  const human = pendingList(wb, false);
+  expect(human.lines.some((l) => l.includes(staged.id) && l.includes("retryable=true"))).toBe(true);
+  const termLine = human.lines.find((l) => l.includes(term.id)) ?? "";
+  expect(termLine).toContain("retryable=false");
+  expect(termLine).toContain("需人工修复而非重试");
+  expect(termLine).toContain(`jspace pending ack ${term.id}`);
+
+  const json = pendingList(wb, true);
+  const actionable = (
+    json.data as {
+      actionable: Array<{ id: string; retryable: boolean; action: string }>;
+    }
+  ).actionable;
+  expect(actionable).toHaveLength(2);
+  expect(actionable.find((a) => a.id === staged.id)?.retryable).toBe(true);
+  const termAction = actionable.find((a) => a.id === term.id);
+  expect(termAction?.retryable).toBe(false);
+  expect(termAction?.action).toContain(`jspace pending ack ${term.id}`);
+});

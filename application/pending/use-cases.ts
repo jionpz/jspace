@@ -42,17 +42,40 @@ export function pendingStage(root: string, args: PendingStageArgs): CmdResult {
 export function pendingList(root: string, json: boolean): CmdResult {
   const { records: envs, issues } = readEnvelopes(root);
   const warnings = issues.map((i) => `pending envelope damaged (${i.path}): ${i.message}`);
+  const actionable = envs
+    .filter((e) => e.status === "staged" || e.status === "terminal_failed")
+    .map((e) => ({
+      id: e.id,
+      slug: e.slug,
+      status: e.status,
+      retryable: e.status === "staged",
+      ...(e.error !== undefined ? { error: e.error } : {}),
+      action:
+        e.status === "staged"
+          ? "jspace pending apply"
+          : `manual repair required (retry will not fix); ack with: jspace pending ack ${e.id}`,
+    }));
   if (json) {
-    return { lines: [], data: { envelopes: envs, issues }, warnings: warnings.length > 0 ? warnings : undefined };
+    return {
+      lines: [],
+      data: { envelopes: envs, actionable, issues },
+      warnings: warnings.length > 0 ? warnings : undefined,
+    };
   }
   if (envs.length === 0 && issues.length === 0) return { lines: ["jspace: ok: no pending envelopes"] };
   const lines =
     envs.length === 0
       ? ["jspace: warn: no valid pending envelopes"]
-      : envs.map(
-          (e) =>
-            `${e.id}  ${e.status}  ${e.intent}  retry=${e.retryCount}  ${e.slug}  (${e.producer})`,
-        );
+      : envs.map((e) => {
+          if (e.status === "staged") {
+            return `${e.id}  staged  retryable=true  ${e.intent}  retry=${e.retryCount}  ${e.slug}  (${e.producer})`;
+          }
+          if (e.status === "terminal_failed") {
+            const errSuffix = e.error ? ` (${e.error})` : "";
+            return `${e.id}  terminal_failed  retryable=false  ${e.intent}  retry=${e.retryCount}  ${e.slug}  (${e.producer}) — 需人工修复而非重试${errSuffix}; ack: jspace pending ack ${e.id}`;
+          }
+          return `${e.id}  ${e.status}  ${e.intent}  retry=${e.retryCount}  ${e.slug}  (${e.producer})`;
+        });
   return { lines, warnings: warnings.length > 0 ? warnings : undefined };
 }
 

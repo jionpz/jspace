@@ -80,11 +80,25 @@ export interface TurnOptions {
 export function renderTurn(state: WorkbenchState, opts: TurnOptions = {}): string {
   if (state.hubBroken) return `<jspace-state>hub.json 缺失或损坏（jspace doctor --dir .）</jspace-state>`;
   if (state.pendingCount > 0 || state.pendingDamaged > 0) {
+    const terminalCount = state.pendingTerminalCount ?? 0;
+    const retryableCount = Math.max(0, state.pendingCount - terminalCount);
     if (state.pendingCount > 0 && state.pendingDamaged > 0) {
+      if (terminalCount > 0 && retryableCount === 0) {
+        return `<jspace-state>pending: ${terminalCount} 笔暂存写需人工修复而非重试；${state.pendingDamaged} 份损坏（jspace pending list / pending ack）</jspace-state>`;
+      }
+      if (terminalCount > 0) {
+        return `<jspace-state>pending: ${retryableCount} 笔待 apply，${terminalCount} 笔需人工修复/ack；${state.pendingDamaged} 份损坏（jspace pending apply / pending list）</jspace-state>`;
+      }
       return `<jspace-state>pending: ${state.pendingCount} 笔暂存写待落盘；${state.pendingDamaged} 份损坏（jspace pending apply）</jspace-state>`;
     }
     if (state.pendingDamaged > 0) {
       return `<jspace-state>pending: ${state.pendingDamaged} 份暂存损坏（jspace doctor --dir .）</jspace-state>`;
+    }
+    if (terminalCount > 0 && retryableCount === 0) {
+      return `<jspace-state>pending: ${terminalCount} 笔暂存写需人工修复而非重试（jspace pending list / pending ack）</jspace-state>`;
+    }
+    if (terminalCount > 0) {
+      return `<jspace-state>pending: ${retryableCount} 笔待 apply，${terminalCount} 笔需人工修复/ack（jspace pending apply / pending list）</jspace-state>`;
     }
     return `<jspace-state>pending: ${state.pendingCount} 笔暂存写待落盘（jspace pending apply）</jspace-state>`;
   }
@@ -169,8 +183,16 @@ function stateLines(state: WorkbenchState): string[] {
     lines.push(`域: ${state.domains.length} 个 — ${shown}${more}`);
   }
   if (state.pendingCount > 0) {
+    const terminalCount = state.pendingTerminalCount ?? 0;
+    const retryableCount = Math.max(0, state.pendingCount - terminalCount);
     const producers = state.pendingProducers.length > 0 ? `（${state.pendingProducers.join(", ")}）` : "";
-    lines.push(`pending: ${state.pendingCount} 笔 gbrain 暂存写待落盘${producers}`);
+    if (terminalCount > 0 && retryableCount === 0) {
+      lines.push(`pending: ${terminalCount} 笔 gbrain 暂存写需人工修复（retryable=false，重试无效）${producers}`);
+    } else if (terminalCount > 0) {
+      lines.push(`pending: ${retryableCount} 笔待落盘，${terminalCount} 笔需人工修复（retryable=false）${producers}`);
+    } else {
+      lines.push(`pending: ${state.pendingCount} 笔 gbrain 暂存写待落盘${producers}`);
+    }
   }
   if (state.pendingDamaged > 0) {
     lines.push(`告警: ${state.pendingDamaged} 份 pending 暂存损坏（jspace doctor --dir .）`);
@@ -271,7 +293,19 @@ function nextAction(state: WorkbenchState, mode: "start" | "closing" = "start"):
   if (state.pendingDamaged > 0 || state.ingestDamaged > 0) {
     actions.push("先跑 jspace doctor --dir . 查看损坏的 pending/ingest 记录");
   }
-  if (state.pendingCount > 0) actions.push(`先跑 jspace pending apply 落盘 ${state.pendingCount} 笔暂存写`);
+  if (state.pendingCount > 0) {
+    const terminalCount = state.pendingTerminalCount ?? 0;
+    const retryableCount = Math.max(0, state.pendingCount - terminalCount);
+    if (terminalCount > 0 && retryableCount === 0) {
+      actions.push(`先跑 jspace pending list 人工处理并 ack ${terminalCount} 笔不可重试暂存写（重试无效）`);
+    } else if (terminalCount > 0) {
+      actions.push(
+        `先跑 jspace pending apply 落盘 ${retryableCount} 笔暂存写，并用 jspace pending list 人工处理/ack ${terminalCount} 笔不可重试项`,
+      );
+    } else {
+      actions.push(`先跑 jspace pending apply 落盘 ${state.pendingCount} 笔暂存写`);
+    }
+  }
   if (state.cronIncidents.length > 0) {
     const inc = state.cronIncidents[0];
     actions.push(`处理 cron 失败: ${truncateId(inc.cronId)}[${inc.failureClass}]（jspace cron failures）`);
