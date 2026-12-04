@@ -92,6 +92,7 @@ test("3 domains + 2 pending + 1 open incident + inbox -> all populated", () => {
   expect(s.domainsDetail[0]).toEqual({ id: "acme", path: "workspace/acme", summary: "客户交付" });
   expect(s.domainsDetail[2]).toEqual({ id: "ops", path: "workspace/ops", summary: "" });
   expect(s.pendingCount).toBe(2);
+  expect(s.pendingTerminalCount).toBe(1);
   expect(s.pendingProducers.sort()).toEqual(["asset-ingest", "memory-writeback"]);
   expect(s.cronIncidents).toEqual([{ cronId: "inbox-tidy", failureClass: "failed" }]);
   expect(s.inboxCount).toBe(4);

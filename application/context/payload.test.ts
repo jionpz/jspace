@@ -385,3 +385,28 @@ test("memoryRead: a failed read uses 读取失败 and keeps the typed code", () 
   expect(lines[0]).toContain("lock");
   expect(lines[0]).toContain("项目"); // the failed dimension is named
 });
+
+test("terminal pending envelopes surface manual-repair guidance instead of pending apply", () => {
+  const terminalOnly: WorkbenchState = {
+    ...empty,
+    pendingCount: 1,
+    pendingTerminalCount: 1,
+    pendingProducers: ["memory-writeback"],
+  };
+  expect(renderTurn(terminalOnly)).toContain("需人工修复而非重试");
+  expect(renderTurn(terminalOnly)).not.toContain("jspace pending apply");
+  const startOnly = renderSessionStart(terminalOnly, "/wb");
+  expect(startOnly).toContain("retryable=false，重试无效");
+  expect(startOnly).toContain("先跑 jspace pending list 人工处理并 ack 1 笔不可重试暂存写");
+
+  const mixed: WorkbenchState = {
+    ...empty,
+    pendingCount: 3,
+    pendingTerminalCount: 1,
+    pendingProducers: ["asset-ingest", "memory-writeback"],
+  };
+  expect(renderTurn(mixed)).toContain("2 笔待 apply，1 笔需人工修复/ack");
+  const startMixed = renderSessionStart(mixed, "/wb");
+  expect(startMixed).toContain("2 笔待落盘，1 笔需人工修复（retryable=false）");
+  expect(startMixed).toContain("先跑 jspace pending apply 落盘 2 笔暂存写，并用 jspace pending list 人工处理/ack 1 笔不可重试项");
+});

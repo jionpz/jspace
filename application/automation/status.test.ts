@@ -286,3 +286,45 @@ test("cronStatus: legacy record without reason/duration keeps the old shape", ()
   expect(line).not.toContain(" over ");
   rmSync(wb, { recursive: true, force: true });
 });
+
+test("cronFailures distinguishes retryable staged vs terminal_failed envelopes", () => {
+  const wb = makeWorkbench({ crons: ["a"], applies: [APPLY_A, APPLY_B] });
+  const termPath = join(wb, ".jspace", "state", "pending", `${APPLY_B}.APPLY.json`);
+  writeFileSync(
+    termPath,
+    JSON.stringify({
+      schema_version: 2,
+      id: APPLY_B,
+      requestId: APPLY_B,
+      intent: "replace",
+      expectedRevision: "rev-1",
+      contentHash: "a".repeat(64),
+      contentOrigin: "user_said",
+      sourceId: `test:${APPLY_B}`,
+      producer: "memory-writeback",
+      slug: "project/acme/state",
+      content: "content",
+      status: "terminal_failed",
+      retryCount: 3,
+      createdAt: "2026-08-04T100000",
+      error: "revision_conflict",
+    }),
+  );
+
+  const r = cronFailures(wb);
+  expect(r.exitCode).toBe(1);
+  const data = r.data as {
+    pending_details: Array<{ id: string; status: string; retryable: boolean; action: string }>;
+    summary: { pending_applies: number; pending_retryable: number; pending_terminal: number };
+  };
+  expect(data.summary.pending_applies).toBe(2);
+  expect(data.summary.pending_retryable).toBe(1);
+  expect(data.summary.pending_terminal).toBe(1);
+  expect(data.pending_details.find((d) => d.id === APPLY_A)?.retryable).toBe(true);
+  expect(data.pending_details.find((d) => d.id === APPLY_B)?.retryable).toBe(false);
+  expect(data.pending_details.find((d) => d.id === APPLY_B)?.action).toContain(`jspace pending ack ${APPLY_B}`);
+  const out = r.lines.join("\n");
+  expect(out).toContain("retryable=true -> jspace pending apply");
+  expect(out).toContain(`retryable=false — 需人工修复而非重试: revision_conflict -> jspace pending ack ${APPLY_B}`);
+  rmSync(wb, { recursive: true, force: true });
+});

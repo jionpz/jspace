@@ -6,7 +6,7 @@
 
 - 正式:读 `.jspace/hub.json` 中 `type: filehub` resource 的 `primary: true` path → `<根>/_inbox/`。
 - 降级:未注册 → 工作台外 `../<workbench>-inbox/`(或用户指定),提示"待注册 filehub 后正式归位"。
-- 预检:`jspace inbox status [--json]` 列出文件/计数;空 inbox → 无事可做。
+- 预检:`jspace inbox status [--json]` 列出文件/计数。注意：**批量/无头模式下，写追加批次日志（`<filehub>/.jspace-logs/inbox-batch.md`，未注册 filehub 时 `.jspace/logs/inbox-batch.md`）是无条件必做步**——即使 `_inbox/` 为空，或全部为常驻/豁免/`current` 阻塞/`archived(source_retained)` 项而实际 0 份可入库，也必须追加一条 `input=0` / `no-op` 记录再退出；直接空退会被 `cron run` 的 `batch_log_changed` 守卫判为 `batch_stale` 失败。
 - 每个条目还带 `blockers`、`freshness`(`current` / `stale` / `unknown`)和 `archived`(`source_retained`)。只有 `current` 才表示上次未决结论仍可复用；`stale` 是内容或路由证据已变，`unknown` 是证据不可验证——两者都必须重判，不能沿用旧结论。
 - `archived/source_retained` 是已提交 bundle 按 `sourcePolicy: retain` 保留的原件，不是待归位载荷；不得再 `begin` / `block` / `retry`，详见下文「已归档原件保留」。
 
@@ -38,7 +38,7 @@ jspace inbox block <entry> --reason source_unverified --missing "<为什么无�
 - 阻塞项与原件保留项都**不算 filed**；它们不进入成功计数，也不阻止其余文件继续。
 - 若旧的 `freshness` 为 `stale` / `unknown`，先按当前证据重新判断；旧 blocker 不是免检通行证。
 
-**单文件原子性(journal 驱动)**:每份走 `jspace ingest begin → advance --gbrain → advance --index → advance --complete`;任一份失败 → `jspace ingest fail <id> --reason <原因>`(gbrain 前失败移除暂存副本、source 留 inbox,无孤儿);**其余文件继续,不整批回滚**。
+**单文件原子性(journal 驱动)**:每份准备 `page.md` 后走单命令 `jspace ingest run "<file>" --target "<target>" --slug "<slug>" --owner-kind <project|area> --owner-id "<id>" --index-line "<line>" --page-file page.md --origin <origin>`；瞬时 gbrain 锁冲突会自动短退避重试并在耗尽后落 `pending`（journal 留 `staged`、exit 1）；若需标记无法恢复的失败用 `jspace ingest fail <id> --reason <原因>`（gbrain 前失败移除暂存副本、source 留 inbox，无孤儿）；中断遗留的旧 journal 仍可用 `jspace ingest begin / advance / rollback` 续接；**其余文件继续，不整批回滚**。
 
 **幂等 / 断点续跑(journal 为机器 truth)**:每份的进度在 `.jspace/state/ingest/` journal(不是 `.processing` 点文件)。`begin` 前查重:同内容同目标已 committed → duplicate 跳过;in-progress → resume 续跑(从记录步骤继续,已完成步骤不重做)。
 - 中断续跑:下轮 `jspace ingest list` 列出 in-progress journal;source 仍在 inbox → 继续。
@@ -84,9 +84,10 @@ jspace inbox retry <entry>          # 只清缓存裁决，可加 --dry-run / --
 
 ## 无头模式(cron / `claude -p`)
 
+- **无条件第一步/必做保障（防 `batch_stale` 假失败）**：无论 `_inbox/` 是否为空、或全部条目均被跳过/阻塞/`archived(source_retained)`，每次无头运行都**必须**向 `<filehub>/.jspace-logs/inbox-batch.md`（未注册 filehub 时写 `.jspace/logs/inbox-batch.md`）追加一条带时间戳的批次记录（空跑也写 `input=0, filed=0, status=no-op`），再退出。不要因“无文件可入库”直接退出，否则 `cron run` 的 `batch_log_changed` 检查会判为 `batch_stale`。
 - 只跑第一遍(确定性),不提问、不等待;模糊项留清单。
-- 每份走 journal(`jspace ingest begin → advance --gbrain → advance --index → advance --complete`);gbrain 锁冲突/超时/响应丢失 → 用 `jspace pending stage` 保存完整页、`--intent create|replace`、真实 `--origin` 和 replace 所需的 stage-time `--expected-revision`，不失败也不越过 checkpoint。
-- 写执行日志到 `<filehub>/.jspace-logs/inbox-batch.md`(追加):时间、输入计数、成功/阻塞/跳过/失败、逐文件结果(路径 → 目标或阻塞原因/缺口)、`archived/source_retained` 清单。日志永远追加，重复跑不覆盖旧证据。未注册 filehub 时:写工作台 `.jspace/logs/inbox-batch.md`(工作台侧日志槽位)。
+- 每份确定性文件先生成 `page.md` 再走单命令 `jspace ingest run ... --page-file page.md --origin inferred`；gbrain 锁冲突/超时/响应丢失时 CLI 会短重试并自动落 `pending`（保持 journal `staged`、返回 exit 1），不越过 checkpoint。手工/分步补偿仍可用 `jspace ingest advance` / `jspace pending stage --intent create|replace`。
+- 批次执行日志（永远追加，不覆盖旧证据）须含：时间、输入计数、成功/阻塞/跳过/失败、逐文件结果（路径 → 目标或阻塞原因/缺口）、`archived/source_retained` 清单。
 - 失败可见性:journal + 日志落固定路径,供下次会话检查(`jspace ingest list` / `jspace pending list` / `jspace cron failures`);不做静默吞错。
 
 ## 边界
