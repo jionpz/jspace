@@ -1,0 +1,194 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { GbrainDeps, GbrainPage } from "../../core/contracts/gbrain.ts";
+import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
+import { filehubInit } from "../registry/filehub.ts";
+import { projectAdd } from "../registry/project.ts";
+import { initWorkbench } from "../workspace/init.ts";
+import { devRoot, filehubReadme, isCompiled, materializeTree } from "../../cli/embed.ts";
+import { BUNDLE_MANIFEST } from "../../cli/manifest.generated.ts";
+import { resolvePath } from "../../cli/paths.ts";
+import { sha256Of } from "../workspace/manifest.ts";
+import { addAsset } from "./add.ts";
+
+let root: string;
+let wb: string;
+let fh: string;
+
+function fakeGbrain(overrides: Partial<GbrainDeps> = {}): {
+  deps: GbrainDeps;
+  pages: Map<string, GbrainPage>;
+} {
+  const pages = new Map<string, GbrainPage>();
+  let rev = 0;
+  const deps: GbrainDeps = {
+    async getPage(slug) {
+      const page = pages.get(slug);
+      return page ? { ok: true, page } : { ok: false, code: "not_found", message: "missing" };
+    },
+    async putPage(args) {
+      rev += 1;
+      const revision = `rev-${rev}`;
+      const tags = parseMarkdown(args.content).tags;
+      const page: GbrainPage = {
+        slug: args.slug,
+        title: args.slug,
+        content: args.content,
+        contentHash: sha256Of(args.content),
+        tags,
+        revision,
+        updatedAt: "2026-12-07",
+      };
+      pages.set(args.slug, page);
+      return { ok: true, requestId: args.requestId, state: "committed", revision };
+    },
+    async listPages() {
+      return { ok: true, rows: [], total: 0 };
+    },
+    async getBacklinks() {
+      return { ok: false, code: "not_found", message: "missing" };
+    },
+    async getWriteRequest() {
+      return { ok: false, code: "not_found", message: "missing" };
+    },
+    ...overrides,
+  };
+  return { deps, pages };
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "jspace-add-"));
+  wb = join(root, "wb");
+  fh = join(root, "fh");
+  initWorkbench(wb, false, {
+    resolvePath,
+    expandTilde: (p) => p,
+    isCompiled,
+    devRoot,
+    materialize: materializeTree,
+    manifest: BUNDLE_MANIFEST,
+  });
+  filehubInit(fh, true, undefined, {
+    resolvePath,
+    expandTilde: (p) => p,
+    filehubReadme,
+    devRoot,
+    wbRoot: wb,
+  }, false);
+  projectAdd(wb, "alpha", undefined, undefined, false);
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("jspace add archives an inbox file, auto-bootstraps index.md, stamps sha256, and removes inbox source", async () => {
+  const src = join(fh, "_inbox", "Quote Report.pdf");
+  writeFileSync(src, "pdf-bytes");
+  const { deps, pages } = fakeGbrain();
+
+  const r = await addAsset(wb, { source: src, to: "alpha", summary: "Vendor quote", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(r.exitCode).toBeUndefined();
+  expect((r.data as { outcome: string; sourceRemoved: boolean }).outcome).toBe("committed");
+  expect((r.data as { sourceRemoved: boolean }).sourceRemoved).toBe(true);
+  expect(existsSync(src)).toBe(false);
+
+  const index = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  expect(index).toContain("Quote Report.pdf");
+  expect(index).toContain("`assets/alpha/quote-report`");
+
+  const page = pages.get("assets/alpha/quote-report");
+  expect(page).toBeDefined();
+  const parsed = parseMarkdown(page!.content);
+  expect(parsed.fields.project).toBe("alpha");
+  expect(parsed.fields.source_sha256).toMatch(/^[0-9a-f]{64}$/);
+  expect(parsed.tags).toEqual(["asset", "source:session"]);
+  expect(parsed.body).toContain("Vendor quote");
+});
+
+test("jspace add archives an external file while keeping the original source intact", async () => {
+  const ext = join(root, "outside-spec.md");
+  writeFileSync(ext, "# Spec\n");
+  const { deps } = fakeGbrain();
+
+  const r = await addAsset(wb, { source: ext, to: "alpha", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(r.exitCode).toBeUndefined();
+  expect((r.data as { sourceRemoved: boolean }).sourceRemoved).toBe(false);
+  expect(existsSync(ext)).toBe(true);
+});
+
+test("jspace add auto-detects directory bundle + README.md entry and retains directory source", async () => {
+  const dirSrc = join(fh, "_inbox", "design-kit");
+  mkdirSync(join(dirSrc, "assets"), { recursive: true });
+  writeFileSync(join(dirSrc, "README.md"), "# Kit\n");
+  writeFileSync(join(dirSrc, "assets", "logo.txt"), "svg");
+  const { deps, pages } = fakeGbrain();
+
+  const r = await addAsset(wb, { source: dirSrc, to: "alpha", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(r.exitCode).toBeUndefined();
+  expect((r.data as { outcome: string }).outcome).toBe("committed");
+  expect(existsSync(dirSrc)).toBe(true);
+  expect(pages.get("assets/alpha/design-kit")?.content).toContain("asset_kind: bundle");
+});
+
+test("jspace add skips duplicate content idempotently and refuses conflicting content at same target", async () => {
+  const src1 = join(fh, "_inbox", "same.txt");
+  writeFileSync(src1, "identical-bytes");
+  const { deps } = fakeGbrain();
+  await addAsset(wb, { source: src1, to: "alpha", target: "notes.txt", slug: "notes", json: true }, { gbrain: deps, sleepMs: async () => {} });
+
+  const srcDup = join(fh, "_inbox", "same-copy.txt");
+  writeFileSync(srcDup, "identical-bytes");
+  const dup = await addAsset(wb, { source: srcDup, to: "alpha", target: "notes2.txt", slug: "notes2", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((dup.data as { outcome: string }).outcome).toBe("duplicate");
+
+  const srcDiff = join(fh, "_inbox", "different.txt");
+  writeFileSync(srcDiff, "different-bytes");
+  await expect(
+    addAsset(wb, { source: srcDiff, to: "alpha", target: "notes.txt", slug: "notes-diff", json: true }, { gbrain: deps, sleepMs: async () => {} }),
+  ).rejects.toThrow(/conflicting current ownership row/);
+  expect(readFileSync(join(fh, "projects", "alpha", "notes.txt"), "utf-8")).toBe("identical-bytes");
+
+  // Unindexed pre-existing file at target also triggers target_exists without overwriting.
+  writeFileSync(join(fh, "projects", "alpha", "existing.txt"), "keep-me");
+  const srcExisting = join(fh, "_inbox", "new-existing.txt");
+  writeFileSync(srcExisting, "overwrite-attempt");
+  const conflict = await addAsset(wb, { source: srcExisting, to: "alpha", target: "existing.txt", slug: "existing", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(conflict.exitCode).toBe(1);
+  expect((conflict.data as { outcome: string }).outcome).toBe("target_exists");
+  expect(readFileSync(join(fh, "projects", "alpha", "existing.txt"), "utf-8")).toBe("keep-me");
+});
+
+test("jspace add stages to pending when gbrain stays locked across retries", async () => {
+  const src = join(fh, "_inbox", "locked.txt");
+  writeFileSync(src, "locked-content");
+  const { deps } = fakeGbrain({
+    async putPage() {
+      return { ok: false, code: "lock", message: "db busy" };
+    },
+  });
+
+  const r = await addAsset(wb, { source: src, to: "alpha", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(r.exitCode).toBe(1);
+  expect((r.data as { outcome: string }).outcome).toBe("staged_pending");
+  expect(existsSync(src)).toBe(true);
+});
+
+test("jspace add resolves existing area owners and rejects unknown owners", async () => {
+  mkdirSync(join(fh, "areas", "finance"), { recursive: true });
+  const src = join(fh, "_inbox", "tax.csv");
+  writeFileSync(src, "a,b\n1,2\n");
+  const { deps } = fakeGbrain();
+
+  const ok = await addAsset(wb, { source: src, to: "finance", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(ok.exitCode).toBeUndefined();
+  expect(existsSync(join(fh, "areas", "finance", "index.md"))).toBe(true);
+
+  const missing = join(fh, "_inbox", "other.txt");
+  writeFileSync(missing, "x");
+  await expect(addAsset(wb, { source: missing, to: "nobody" }, { gbrain: deps, sleepMs: async () => {} })).rejects.toThrow(
+    /unknown asset owner/,
+  );
+});

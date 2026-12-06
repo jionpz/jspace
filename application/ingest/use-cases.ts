@@ -91,7 +91,7 @@ function filehubRoot(root: string): string {
 
 /** File operations are confined to the real filehub root. Target parents may be
  *  created for a semantic subdirectory, but the copy itself is exclusive. */
-function filehubOps(root: string): IngestFileOps {
+function filehubOps(root: string, allowExternalSource = false): IngestFileOps {
   const fh = filehubRoot(root);
   const confined = (path: string, verb: string): string => {
     const absolute = isAbsolute(path) ? path : resolve(path);
@@ -101,12 +101,16 @@ function filehubOps(root: string): IngestFileOps {
   };
   return {
     copyFileExclusive: (source, target) => {
-      const realSource = confined(source, "copy");
+      const realSource = allowExternalSource ? resolveRealPath(source) : confined(source, "copy");
       const realTarget = confined(target, "copy");
       mkdirSync(dirname(realTarget), { recursive: true });
       copyFileSync(realSource, realTarget, fsConstants.COPYFILE_EXCL);
     },
-    unlink: (path) => unlinkSync(confined(path, "remove")),
+    unlink: (path) => {
+      // External sources outside filehub are never deleted.
+      if (allowExternalSource && !confinedWithin(isAbsolute(path) ? path : resolve(path), fh)) return;
+      unlinkSync(confined(path, "remove"));
+    },
     readIndex: (relPath) => readFileSync(confined(join(fh, relPath), "read"), "utf-8"),
   };
 }
@@ -123,7 +127,9 @@ export interface IngestBeginArgs {
 }
 
 export interface IngestRunArgs extends IngestBeginArgs {
-  pageFile: string;
+  pageFile?: string;
+  pageContent?: string;
+  allowExternalSource?: boolean;
   origin?: GbrainContentOrigin;
   expectedRevision?: string;
   json?: boolean;
@@ -359,11 +365,30 @@ type ValidatedPlan =
       expectedRow: ExpectedOwnershipRow;
     };
 
-function prepareValidatedPlan(root: string, fh: string, args: IngestBeginArgs): ValidatedPlan {
-  const inbox = confinedWithin(join(fh, "_inbox"), fh);
-  if (!inbox) fail(`filehub inbox is missing or escapes the filehub: ${join(fh, "_inbox")}`);
-  const source = confinedWithin(resolve(args.file), inbox);
-  if (!source) fail(`source must be inside the filehub inbox (${join(fh, "_inbox")}): ${args.file}`);
+function prepareValidatedPlan(
+  root: string,
+  fh: string,
+  args: IngestBeginArgs,
+  allowExternalSource = false,
+): ValidatedPlan {
+  let source: string;
+  if (allowExternalSource) {
+    const abs = isAbsolute(args.file) ? args.file : resolve(args.file);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(abs);
+    } catch {
+      fail(`source does not exist: ${args.file}`);
+    }
+    if (st.isSymbolicLink()) fail(`source must not be a symlink: ${args.file}`);
+    source = resolveRealPath(abs);
+  } else {
+    const inbox = confinedWithin(join(fh, "_inbox"), fh);
+    if (!inbox) fail(`filehub inbox is missing or escapes the filehub: ${join(fh, "_inbox")}`);
+    const confinedSource = confinedWithin(resolve(args.file), inbox);
+    if (!confinedSource) fail(`source must be inside the filehub inbox (${join(fh, "_inbox")}): ${args.file}`);
+    source = confinedSource;
+  }
 
   const owner = resolveOwner(root, fh, args.ownerKind, args.ownerId);
 
@@ -1142,7 +1167,11 @@ export async function ingestRun(
   const gbrain = deps.gbrain ?? realGbrain();
   const sleepMs = deps.sleepMs ?? defaultSleep;
   const fh = filehubRoot(root);
-  const plan = prepareValidatedPlan(root, fh, args);
+  const allowExternal = args.allowExternalSource === true;
+  const inbox = confinedWithin(join(fh, "_inbox"), fh);
+  const plan = prepareValidatedPlan(root, fh, args, allowExternal);
+  const sourceInsideInbox = inbox !== null && confinedWithin(plan.source, inbox) !== null;
+  const ops = filehubOps(root, allowExternal && !sourceInsideInbox);
   const json = args.json === true;
 
   // Step A: preflight owner index & page file BEFORE copying files or creating a journal.
@@ -1152,8 +1181,15 @@ export async function ingestRun(
   } catch (error) {
     fail(`owner index preflight failed for ${plan.owner.indexPath}: ${(error as Error).message}`);
   }
-  if (!existsSync(args.pageFile)) fail(`page-file not found: ${args.pageFile}`);
-  const rawPage = readFileSync(args.pageFile, "utf-8");
+  let rawPage: string;
+  if (args.pageContent !== undefined) {
+    rawPage = args.pageContent;
+  } else if (args.pageFile !== undefined) {
+    if (!existsSync(args.pageFile)) fail(`page-file not found: ${args.pageFile}`);
+    rawPage = readFileSync(args.pageFile, "utf-8");
+  } else {
+    fail("ingest run requires --page-file or generated pageContent");
+  }
   preflightPageContent(rawPage, plan, args);
 
   // Step B: stage or resume the ingest journal.
@@ -1225,7 +1261,7 @@ export async function ingestRun(
         indexPath: plan.owner.indexPath,
         indexEntry: args.indexLine,
       },
-      filehubOps(root),
+      ops,
     );
     if (begin.kind === "target-exists") {
       return {
@@ -1267,21 +1303,21 @@ export async function ingestRun(
   if (journal.status === "gbrain") {
     writeConfinedOwnerIndex(fh, journal.indexPath, journal.indexEntry, plan.expectedRow);
     if (journal.schema_version === 3) {
-      recordBundleIndexCheckpoint(root, journal.id, verifyIndex(journal, filehubOps(root), fh));
+      recordBundleIndexCheckpoint(root, journal.id, verifyIndex(journal, ops, fh));
     } else {
-      await advanceIngest(root, journal.id, "index", (record) => Promise.resolve(verifyIndex(record, filehubOps(root), fh)));
+      await advanceIngest(root, journal.id, "index", (record) => Promise.resolve(verifyIndex(record, ops, fh)));
     }
     journal = readJournal(root, journal.id);
   }
 
-  // Step E: verify gbrain/index/hashes & complete (removing single-file inbox source; retaining bundle source).
+  // Step E: verify gbrain/index/hashes & complete (removing single-file inbox source; retaining external/bundle source).
   if (journal.status === "index" || isCleanupPending(journal)) {
     if (journal.schema_version === 3) {
       const refreshed = await verifyGbrainPage(journal, gbrain, fh);
       if (!("assetKind" in refreshed) || refreshed.assetKind !== "bundle") {
         fail(`ingest ${journal.id}: internal error: bundle readback lost its bundle fields`);
       }
-      const complete = completeBundleIngest(root, journal.id, fh, filehubOps(root).readIndex, refreshed);
+      const complete = completeBundleIngest(root, journal.id, fh, ops.readIndex, refreshed);
       if (complete.kind === "blocked") {
         if (json) {
           return {
@@ -1322,7 +1358,7 @@ export async function ingestRun(
 
     const refreshed = await verifyGbrainPage(journal, gbrain, fh);
     if ("assetKind" in refreshed) fail(`ingest ${journal.id}: a schema-2 journal cannot carry bundle evidence`);
-    const complete = completeIngest(root, journal.id, filehubOps(root), undefined, refreshed);
+    const complete = completeIngest(root, journal.id, ops, undefined, refreshed);
     if (complete.kind === "blocked") {
       return {
         exitCode: 1,
@@ -1349,6 +1385,7 @@ export async function ingestRun(
         ...(json ? { data: { outcome: "cleanup_pending", journalId: journal.id, retry: completeRetryCommand(journal.id) } } : {}),
       };
     }
+    const sourceRemoved = sourceInsideInbox;
     const data = {
       outcome: "committed",
       journalId: journal.id,
@@ -1357,13 +1394,13 @@ export async function ingestRun(
       slug: journal.slug,
       indexPath: journal.indexPath,
       target: journal.target,
-      sourceRemoved: true,
+      sourceRemoved,
     };
     return {
       lines: json
         ? []
         : [
-            `jspace: ok: ingest ${journal.id} -> committed (source removed)`,
+            `jspace: ok: ingest ${journal.id} -> committed (${sourceRemoved ? "source removed" : "external source retained"})`,
             `  slug=${journal.slug} index=${journal.indexPath} target=${journal.relPath}`,
           ],
       ...(json ? { data } : {}),
