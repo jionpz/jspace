@@ -117,7 +117,6 @@ harnesses:
     sessions:
       - { name: SessionStart, source: hook }
       - { name: UserPromptSubmit, source: hook }
-      - { name: SessionEnd, source: hook }
     session_start: { path: ".claude/settings.json", format: json, key: "hooks.SessionStart" }
     global_context: { kind: symlink-or-import, path: "~/.claude/CLAUDE.md" }
     mcp: { native: true }
@@ -128,11 +127,9 @@ harnesses:
     native_memory: none
     lifecycle:
       session_start: best_effort
-      # B4: SessionEnd hook wired in the seed (docs/session-end-hooks.md). Stays
-      # best_effort, never automated — Claude discards SessionEnd output, so the
-      # reminder never reaches the session; the in-session surface is the
-      # once-per-session `jspace context turn` write-back nudge.
-      session_end: best_effort
+      # Claude discards SessionEnd output, so no dead SessionEnd hook is wired;
+      # the in-session surface is the once-per-session `jspace context turn` nudge.
+      session_end: manual
       fallback: manual
       crash_recovery: best_effort
     cron_harness_enum_value: claude
@@ -214,7 +211,6 @@ harnesses:
       allow_keys: []
     sessions:
       - { name: sessionStart, source: hook }
-      - { name: sessionEnd, source: hook }
     session_start: { path: ".cursor/hooks.json", format: json, key: "hooks.sessionStart" }
     global_context: { kind: manual }
     mcp: { native: true }
@@ -225,10 +221,9 @@ harnesses:
     native_memory: none
     lifecycle:
       session_start: best_effort
-      # B4: sessionEnd hook wired in the seed (docs/session-end-hooks.md). Same
-      # boundary as claude — Cursor logs but does not use the response, so the
-      # nudge lands on the turn hook, not here.
-      session_end: best_effort
+      # Cursor logs but does not consume sessionEnd output, so no dead sessionEnd
+      # hook is wired; writeback reminder stays manual / in-session.
+      session_end: manual
       fallback: manual
       crash_recovery: manual
     cron_harness_enum_value: null

@@ -4,12 +4,12 @@
   "files": [
     {
       "path": "templates/workbench/.claude/settings.json",
-      "sha256": "e58f63934ddef681f113eb50e6457447e4f1d000f1f78dbfd1fa571ac86f59fd",
+      "sha256": "4e50230a79475feaf16089518129a9e276647cc2197f6e6ad23f5ad7f5a25a99",
       "ownership": "seed"
     },
     {
       "path": "templates/workbench/.cursor/hooks.json",
-      "sha256": "a8dbae5353c3380c0c640ae4881f6175a5578fc863516eb671ef4e13f9f2cf70",
+      "sha256": "d3314899e4a15cfc891967b63852df1e999ce5998d9a8bd3a3cae41d5a651487",
       "ownership": "seed"
     },
     {
@@ -119,7 +119,7 @@
     },
     {
       "path": "skills/jspace-use/references/harnesses.md",
-      "sha256": "4eea3d8b8619c5863ce983e33d79b69a34dea26016d6c10a08eec9fa767fc48c",
+      "sha256": "fdc0709bd25e3fdf890031d24f5583e03c054b38fc8e69c3ad160a44c10343eb",
       "ownership": "seed"
     },
     {
