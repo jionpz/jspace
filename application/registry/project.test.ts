@@ -14,7 +14,7 @@ import { mutationLockPath } from "../lock.ts";
 import { domainAdd } from "./domain.ts";
 import { resourceAdd } from "./resource.ts";
 import { projectAdd, projectList, projectListStatus, projectSetStatus } from "./project.ts";
-import { ingestBegin } from "../ingest/use-cases.ts";
+import { ingestRun } from "../ingest/use-cases.ts";
 import { parse, type CmdContext, type CommandSpec } from "../commands/command.ts";
 import { COMMANDS } from "../../cli/commands/registry.ts";
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
@@ -77,7 +77,7 @@ test("project add --dry-run leaves hub.json unchanged", () => {
   expect(loadHub(root).projects.map((p) => p.id)).toEqual(["books"]);
 });
 
-test("ingest requires a registered project instead of deriving a fallback owner", () => {
+test("ingest requires a registered project instead of deriving a fallback owner", async () => {
   domainAdd(root, "files", undefined, undefined, undefined, false);
   // register a filehub resource (type=filehub) so ingest can resolve the root
   const fh = join(root, "filehub");
@@ -88,27 +88,46 @@ test("ingest requires a registered project instead of deriving a fallback owner"
   const src = join(fh, "_inbox", "sample.txt");
   writeFileSync(src, "test content");
 
-  expect(() =>
-    ingestBegin(root, {
+  const page = join(root, "page.md");
+  writeFileSync(page, "---\nproject: zeta\nowner_kind: project\nrel_path: projects/zeta/sample.txt\ntags: [asset, source:session]\n---\n# S\n");
+  await expect(
+    ingestRun(root, {
       file: src,
       target: "projects/zeta/sample.txt",
       slug: "assets/zeta/sample",
       ownerKind: "project",
       ownerId: "zeta",
       indexLine: "| projects/zeta/sample.txt | document | 2026-10-18 | assets/zeta/sample |",
+      pageFile: page,
     }),
-  ).toThrow(/no registered project/);
+  ).rejects.toThrow(/no registered project/);
 
   projectAdd(root, "books", undefined, undefined, false);
-  const registered = ingestBegin(root, {
-    file: src,
-    target: "projects/books/sample.txt",
-    slug: "assets/books/sample",
-    ownerKind: "project",
-    ownerId: "books",
-    indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
-  });
-  expect(registered.lines.some((l) => l.includes("ingest staged"))).toBe(true);
+  writeFileSync(join(fh, "projects/books/index.md"), "# Books\n");
+  writeFileSync(page, "---\nproject: books\nowner_kind: project\nrel_path: projects/books/sample.txt\ntags: [asset, source:session]\n---\n# S\n");
+  const registered = await ingestRun(
+    root,
+    {
+      file: src,
+      target: "projects/books/sample.txt",
+      slug: "assets/books/sample",
+      ownerKind: "project",
+      ownerId: "books",
+      indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
+      pageFile: page,
+    },
+    {
+      gbrain: {
+        getPage: async () => ({ ok: false, code: "not_found", message: "missing" }),
+        putPage: async () => ({ ok: false, code: "lock", message: "busy" }),
+        listPages: async () => ({ ok: true, rows: [] }),
+        getWriteRequest: async () => ({ ok: false, code: "not_found", message: "missing" }),
+        getBacklinks: async () => ({ ok: false, code: "not_found", message: "missing" }),
+      },
+      sleepMs: async () => {},
+    },
+  );
+  expect(registered.lines.some((l) => l.includes("staged target"))).toBe(true);
 });
 
 test("--asset-rel-path argv binds to args.assetRelPath via dest (regression)", () => {
@@ -377,35 +396,53 @@ test("set-status rejects an unknown project or status", () => {
   expect(() => projectSetStatus(root, "books", "paused", false, false)).toThrow(/invalid project status/);
 });
 
-test("archived project refuses ingest; restoring allows it again", () => {
+test("archived project refuses ingest; restoring allows it again", async () => {
   domainAdd(root, "files", undefined, undefined, undefined, false);
   const fh = join(root, "filehub");
   resourceAdd(root, "filehub", "files", "filehub", fh, undefined, undefined, undefined, false);
   for (const d of ["_inbox", "projects/books"]) mkdirSync(join(fh, d), { recursive: true });
+  writeFileSync(join(fh, "projects/books/index.md"), "# Books\n");
   const src = join(fh, "_inbox", "sample.txt");
   writeFileSync(src, "test content");
+  const page = join(root, "page.md");
+  writeFileSync(page, "---\nproject: books\nowner_kind: project\nrel_path: projects/books/sample.txt\ntags: [asset, source:session]\n---\n# S\n");
   projectAdd(root, "books", undefined, undefined, false);
 
   projectSetStatus(root, "books", "archived", false, false);
-  expect(() =>
-    ingestBegin(root, {
+  await expect(
+    ingestRun(root, {
       file: src,
       target: "projects/books/sample.txt",
       slug: "assets/books/sample",
       ownerKind: "project",
       ownerId: "books",
       indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
+      pageFile: page,
     }),
-  ).toThrow(/is archived/);
+  ).rejects.toThrow(/is archived/);
 
   projectSetStatus(root, "books", "active", false, false);
-  const restored = ingestBegin(root, {
-    file: src,
-    target: "projects/books/sample.txt",
-    slug: "assets/books/sample",
-    ownerKind: "project",
-    ownerId: "books",
-    indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
-  });
-  expect(restored.lines.some((line) => line.includes("ingest staged"))).toBe(true);
+  const restored = await ingestRun(
+    root,
+    {
+      file: src,
+      target: "projects/books/sample.txt",
+      slug: "assets/books/sample",
+      ownerKind: "project",
+      ownerId: "books",
+      indexLine: "| projects/books/sample.txt | document | 2026-10-18 | assets/books/sample |",
+      pageFile: page,
+    },
+    {
+      gbrain: {
+        getPage: async () => ({ ok: false, code: "not_found", message: "missing" }),
+        putPage: async () => ({ ok: false, code: "lock", message: "busy" }),
+        listPages: async () => ({ ok: true, rows: [] }),
+        getWriteRequest: async () => ({ ok: false, code: "not_found", message: "missing" }),
+        getBacklinks: async () => ({ ok: false, code: "not_found", message: "missing" }),
+      },
+      sleepMs: async () => {},
+    },
+  );
+  expect(restored.lines.some((line) => line.includes("staged target"))).toBe(true);
 });

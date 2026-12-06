@@ -218,22 +218,6 @@ function pathsOverlap(left: string, right: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
-export function processState(pid: number): "alive" | "dead" | "unknown" {
-  try {
-    process.kill(pid, 0);
-    return "alive";
-  } catch (error) {
-    const code = (error as { code?: string }).code;
-    if (code === "ESRCH") return "dead";
-    return "unknown";
-  }
-}
-
-function operationState(journal: IngestBundleJournalV3): "alive" | "dead" | "unknown" | "none" {
-  if (journal.operation === undefined) return "none";
-  return processState(journal.operation.pid);
-}
-
 function bundleJournals(root: string): IngestBundleJournalV3[] {
   return readJournals(root).records.filter(
     (journal): journal is IngestBundleJournalV3 => journal.schema_version === 3,
@@ -270,17 +254,11 @@ export function beginBundleIngest(
       if (sameBundleIdentity(journal, plan.journal)) {
         if (journal.status === "committed") return { kind: "duplicate", journal };
         if (journal.status === "copying") {
-          const state = operationState(journal);
-          return state === "dead"
-            ? { kind: "resume-required", journal, message: `run "jspace ingest advance ${journal.id} --resume-copy"` }
-            : { kind: "busy", journal, message: "another copier owns this bundle operation" };
+          return { kind: "busy", journal, message: "bundle copy is already in progress" };
         }
         if (journal.status === "failed") {
           if (journal.failedStep === "copying") {
-            const state = operationState(journal);
-            return state === "dead"
-              ? { kind: "resume-required", journal, message: `run "jspace ingest advance ${journal.id} --resume-copy"` }
-              : { kind: "busy", journal, message: "the failed copier may still be alive" };
+            return { kind: "resume-required", journal, message: `bundle copy failed previously; re-run "jspace add" after clearing or inspecting partial target` };
           }
           return { kind: "failed", journal };
         }
@@ -591,46 +569,6 @@ export function runCreatedBundleCopy(
   return executeBundleCopy(root, journal, filehubRoot, hooks);
 }
 
-export type BundleResumeResult =
-  | { kind: "busy" | "not-resumable" | "staged"; journal: IngestBundleJournalV3; error?: Error };
-
-export function resumeBundleCopy(
-  root: string,
-  id: string,
-  filehubRoot: string,
-  hooks: BundleCopyHooks = {},
-): BundleResumeResult {
-  const claimed = withIngestMutationLock(root, (): IngestBundleJournalV3 | null => {
-    const journal = readJournal(root, id);
-    if (journal.schema_version !== 3) throw new Error(`ingest ${id}: not a bundle journal`);
-    const resumable =
-      journal.status === "copying" ||
-      (journal.status === "failed" && journal.failedStep === "copying");
-    if (!resumable) throw new Error(`ingest ${id}: only copying or failed-copying bundles can resume`);
-    const state = operationState(journal);
-    if (state === "alive" || state === "unknown") return null;
-    const claimed: IngestBundleJournalV3 = {
-      ...journal,
-      status: "copying",
-      operation: { token: crypto.randomUUID(), pid: process.pid },
-      updatedAt: localStamp(),
-    };
-    delete (claimed as { failedStep?: unknown }).failedStep;
-    delete (claimed as { failureReason?: unknown }).failureReason;
-    writeJournal(root, claimed);
-    return claimed;
-  });
-  if (claimed === null) {
-    return { kind: "busy", journal: readJournal(root, id) as IngestBundleJournalV3 };
-  }
-  const outcome = executeBundleCopy(root, claimed, filehubRoot, hooks);
-  return {
-    kind: outcome.kind === "staged" ? "staged" : "not-resumable",
-    journal: outcome.journal,
-    ...(outcome.error !== undefined ? { error: outcome.error } : {}),
-  };
-}
-
 function manifestForJournal(
   filehubRoot: string,
   journal: IngestBundleJournalV3,
@@ -823,128 +761,4 @@ export function completeBundleIngest(
     }
     return { kind: "committed", journal: committed };
   });
-}
-
-export function failBundleIngest(root: string, id: string, reason: string): IngestBundleJournalV3 {
-  return withIngestMutationLock(root, () => {
-    const journal = readJournal(root, id);
-    if (journal.schema_version !== 3) throw new Error(`ingest ${id}: not a bundle journal`);
-    if (journal.status === "committed") throw new Error(`ingest ${id} is already committed`);
-    if (journal.status === "failed") throw new Error(`ingest ${id} is already failed`);
-    if (journal.status === "copying") {
-      const state = operationState(journal);
-      if (state !== "dead") {
-        throw new Error(`ingest ${id}: the copier process is ${state}; it must be dead before failure is recorded`);
-      }
-    }
-    const failedStep =
-      journal.status === "copying"
-        ? "copying"
-        : journal.status === "staged"
-          ? "staged"
-          : journal.status === "gbrain"
-            ? "gbrain"
-            : "index";
-    const failed: IngestBundleJournalV3 = {
-      ...journal,
-      status: "failed",
-      failedStep,
-      failureReason: reason,
-      updatedAt: localStamp(),
-    };
-    writeJournal(root, failed);
-    return failed;
-  });
-}
-
-export interface BundleRollbackResult {
-  journal: IngestBundleJournalV3;
-  removed: number;
-  retained: number;
-}
-
-/** Roll back only bytes this journal can prove it created: target files whose
- *  digest still matches the manifest, then empty directories. Extra/changed
- *  content is preserved, and the inbox source is never touched. */
-export function rollbackBundleIngest(
-  root: string,
-  id: string,
-  filehubRoot: string,
-): BundleRollbackResult {
-  const journal = readJournal(root, id);
-  if (journal.schema_version !== 3) throw new Error(`ingest ${id}: not a bundle journal`);
-  if (journal.status !== "copying" && journal.status !== "staged") {
-    throw new Error(`ingest ${id}: rollback is only allowed before the gbrain checkpoint`);
-  }
-  if (journal.status === "copying" && operationState(journal) !== "dead") {
-    throw new Error(`ingest ${id}: the copier process is still alive or unknown`);
-  }
-  const read = readBundleManifest(filehubRoot, journal.manifestRelPath);
-  let removed = 0;
-  let retained = 0;
-  if (read.state === "ok" && read.manifest !== undefined) {
-    for (const member of read.manifest.members) {
-      const path = resolve(journal.target, member.path);
-      if (member.kind === "dir") continue;
-      try {
-        const stat = lstatSync(path);
-        if (stat.isSymbolicLink() || !stat.isFile()) {
-          retained += 1;
-          continue;
-        }
-        if (stat.size === member.size && sha256FileNoFollow(path) === member.sha256) {
-          unlinkSync(path);
-          removed += 1;
-        } else {
-          retained += 1;
-        }
-      } catch {
-        // Missing is fine; anything else is not provably ours.
-      }
-    }
-    const directories = read.manifest.members
-      .filter((member): member is Extract<BundleMember, { kind: "dir" }> => member.kind === "dir")
-      .map((member) => member.path)
-      .sort((a, b) => b.split("/").length - a.split("/").length);
-    for (const dir of directories) {
-      try {
-        rmdirSync(resolve(journal.target, dir));
-      } catch {
-        // Non-empty (extra/changed content) stays.
-      }
-    }
-  } else {
-    retained += 1;
-  }
-
-  const manifestAbs = resolve(filehubRoot, journal.manifestRelPath);
-  try {
-    const bytes = readFileSync(manifestAbs);
-    if (createHash("sha256").update(bytes).digest("hex") === journal.manifestSha256) {
-      unlinkSync(manifestAbs);
-      removed += 1;
-    } else {
-      retained += 1;
-    }
-  } catch {
-    // Missing manifest is acceptable; an unreadable one is retained.
-  }
-  try {
-    rmdirSync(journal.target);
-  } catch {
-    // Extra content keeps the root in place.
-  }
-
-  const failed: IngestBundleJournalV3 = {
-    ...journal,
-    status: "failed",
-    failedStep: journal.status === "copying" ? "copying" : "staged",
-    failureReason:
-      retained === 0
-        ? "rolled back"
-        : `rollback incomplete: ${retained} changed/extra object(s) were preserved; inbox source remains`,
-    updatedAt: localStamp(),
-  };
-  writeJournal(root, failed);
-  return { journal: failed, removed, retained };
 }

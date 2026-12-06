@@ -37,13 +37,13 @@ function seedCrons(enabled: boolean): void {
   );
 }
 
-function run(argv: string[]): { lines: string[]; data?: unknown; exitCode?: number } {
+function run(argv: string[]): { lines: string[]; errors: string[]; data?: unknown; exitCode?: number } {
   const out = parse(argv, ROOT);
   if (out.kind !== "run") throw new Error(`expected run, got ${JSON.stringify(out)}`);
   const r = out as { args: Record<string, unknown>; spec: CommandSpec };
   const ctx: CmdContext = { root: wb, json: r.args.json === true, dryRun: false, dir: undefined, cwd: wb };
   const res = r.spec.handler?.(ctx, r.args) as CmdResult | undefined;
-  return { lines: res?.lines ?? [], data: res?.data, exitCode: res?.exitCode };
+  return { lines: res?.lines ?? [], errors: res?.errors ?? [], data: res?.data, exitCode: res?.exitCode };
 }
 
 test("cron enable/disable wire through the parser to cronSetEnabled", () => {
@@ -89,38 +89,35 @@ test("ingest list --json on a fresh workbench is a stable empty shape", () => {
   expect(shape.journals).toHaveLength(0);
 });
 
-test("ingest bundle flags reach the handler arguments", () => {
-  const began = parse(
+test("retired ingest subcommands fail with asset add migration hint and add flags reach handler", () => {
+  const retired = run(["ingest", "begin", "_inbox/doc.md"]);
+  expect(retired.exitCode).toBe(1);
+  expect(retired.errors.join("\n")).toContain("jspace add");
+
+  const retiredAdvance = run(["ingest", "advance", "id-1"]);
+  expect(retiredAdvance.exitCode).toBe(1);
+  expect(retiredAdvance.errors.join("\n")).toContain("jspace add");
+
+  const parsedAdd = parse(
     [
-      "ingest",
-      "begin",
+      "add",
       "_inbox/bundle",
-      "--bundle",
+      "--to",
+      "acme",
       "--entry",
       "README.md",
       "--target",
       "projects/acme/bundle",
       "--slug",
       "assets/acme/bundle",
-      "--owner-kind",
-      "project",
-      "--owner-id",
-      "acme",
-      "--index-line",
-      "| [[bundle/README.md]] | bundle | 2026-10-24 | assets/acme/bundle |",
     ],
     ROOT,
   );
-  if (began.kind !== "run") throw new Error("expected run");
-  const args = (began as { args: Record<string, unknown> }).args;
-  expect(args.bundle).toBe(true);
+  if (parsedAdd.kind !== "run") throw new Error("expected run");
+  const args = (parsedAdd as { args: Record<string, unknown> }).args;
+  expect(args.to).toBe("acme");
   expect(args.entry).toBe("README.md");
-  expect(args.owner_kind).toBe("project");
-
-  const advanced = parse(["ingest", "advance", "id-1", "--resume-copy"], ROOT);
-  if (advanced.kind !== "run") throw new Error("expected run");
-  expect((advanced as { args: Record<string, unknown> }).args.resume_copy).toBe(true);
-  expect((advanced as { spec: CommandSpec }).spec.name).toBe("advance");
+  expect(args.slug).toBe("assets/acme/bundle");
 });
 
 test("memory period --json is the parser-wired reporting clock", () => {
