@@ -39,7 +39,7 @@ export function preCompactEnvelope(context: string): string {
  *  are both accepted.
  *
  *  `systemMessage` keeps the reminder text. It still does not reach the session
- *  — Claude discards SessionEnd output (docs/session-end-hooks.md) — so this
+ *  — Claude discards SessionEnd output — so this
  *  changes nothing the user sees; it only stops the false "wiring is broken"
  *  signal. grok consumes the Claude-shaped envelope (compat.claude) and
  *  `systemMessage` is a top-level field of that contract, but grok is NOT

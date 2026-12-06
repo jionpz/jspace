@@ -1,126 +1,54 @@
 # JSpace
 
-JSpace 是**用户拥有的、可移植的个人 AI 工作底座**，目标是让同一项工作跨会话、跨工具持续推进，减少重复交代背景、资料查找与交接成本。当前通过 CLI 生成工作台（JWorkspace），提供路由、gbrain 记忆接线、文件资产协议和定时任务；跨工具任务接续与业务成果验收仍需逐项验证。
+JSpace 是**用户拥有的、可移植的个人 AI 工作底座**，让同一项工作跨会话、跨工具持续推进。本仓库维护 CLI（TypeScript/Bun，编译产出 `bin/jspace`）、工作台模板（`templates/`）与官方技能（`skills/`）；实际工作在用户用 `jspace init` 生成的独立工作台进行。目标与复审见 [GOAL.md](./GOAL.md)、[历史证据](./docs/GOAL-HISTORY.md) 与 [2026-10 复审](./docs/GOAL-REVIEW-2026-10.md)。
 
-这里是产品的**开发仓库**；日常使用的 JWorkspace 生成在其他目录。现行目标见 [GOAL.md](./GOAL.md)，本轮方向判断与官方依据见 [2026-10 目标复审](./docs/GOAL-REVIEW-2026-10.md)。
-
-## 两个概念：JSpace 与 JWorkspace
-
-- **JSpace** —— 产品及其 CLI，本仓库是设计/开发与发行目录，维护 CLI（`cli/` TypeScript/bun 源码，`bun run build` 产出 `bin/jspace` 编译二进制）、模板（`templates/workbench/`）与 skills 源码；开发仓库本身不作为日常使用环境。
-- **JWorkspace** —— 实际使用的工作目录，由 `jspace init --dir <目录>` 生成（编译二进制在 PATH；源码检出在仓库内 `bun run cli/main.ts`），**目录可由每个用户各自配置**（如 `~/jworkspace`、`~/ws` 等），不同用户互不干扰。产物含 `.jspace/hub.json`（注册表）、`AGENTS.md`（路由）、`workspace/<domain>/`、`.jspace/skills/`（官方打包技能；根 `skills/` 留给用户自建）。日常工作和 AI 会话从这里开始。
-
-> 术语：下文「工作台 / workbench」即 JWorkspace 的正式命名。
-
-## 目录约定
-
-- `.jstack/` —— 本开发仓库的 JStack 项目级工具、版本锁和工程验证配置。
-- `templates/workbench/` —— 工作台模板源（CLI 生成 JWorkspace 的种子资产，含各 harness 接线 seed `.claude/` `.grok/` `.opencode/` `.cursor/`）。
-- `skills/` —— 官方技能源码（7 个 workbench 技能：jspace-use / asset-ingest / memory-recall / memory-writeback / workbench-retro / weekly-report / memory-consolidate；另有 global 段的 `harness-config`（机器级 harness 治理）与 `jspace-adopt`（旧项目非破坏收编），manifest 合计 9 个）。workbench 技能物化进各自工作台的 `.jspace/skills/`，**不装用户级**；global 技能由 `jspace skills install` 安装到 `~/.agents/skills/`。两者都经 `scripts/gen-assets.ts` 嵌入二进制。
-- `core/` `application/` `adapters/` `scripts/` —— CLI 分层源码：契约 / 领域用例 / harness·scheduler·process·fs 适配 / 生成与校验脚本（gen-assets / check-skills / check-harness-consistency / check-manifest-integrity）。`adapters/harness/capabilities.yaml` 是 harness 支持集的单一事实源。
-
-## 快速开始
-
-### 一键安装（推荐，macOS / Linux / Windows）
-
-macOS / Linux（两段式，避免 `curl|bash` 静默吞下载失败）：
+## 快速安装与初始化
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jionpz/jspace/main/install/install.sh -o /tmp/jspace-install.sh \
-  && bash /tmp/jspace-install.sh
-```
+# macOS / Linux（两段式安全安装）
+curl -fsSL https://raw.githubusercontent.com/jionpz/jspace/main/install/install.sh -o /tmp/jspace-install.sh && bash /tmp/jspace-install.sh
 
-Windows（PowerShell，两段式落盘执行）：
-
-```powershell
+# Windows PowerShell
 irm https://raw.githubusercontent.com/jionpz/jspace/main/install/install.ps1 -OutFile $env:TEMP\jspace-install.ps1
 powershell -ExecutionPolicy Bypass -File $env:TEMP\jspace-install.ps1
 ```
 
-安装流程：识别平台与架构 → 从 GitHub Releases 下载匹配的编译二进制（SHA-256 校验）→ 装到 `~/.local/bin`（macOS/Linux，`$XDG_BIN_HOME` 可覆盖）或 `%LOCALAPPDATA%\jspace\bin`（Windows）→ 目录不在 PATH 时自动写入 shell rc（标记块，随卸载回滚）。
-
-验证：
+一步生成工作台（含注册 filehub、同步 global skills、检测并接线本地 harness）：
 
 ```bash
-jspace --version
-jspace init --dir ~/jworkspace # 生成真实工作台
+jspace init --dir ~/jworkspace --filehub ~/filehub
+jspace status --dir ~/jworkspace
 jspace doctor --dir ~/jworkspace
 ```
 
-> - 安装/卸载对 PATH 的改动需**新开终端**（或 source rc）后生效；非交互 shell（cron/IDE）需显式 `export PATH="$HOME/.local/bin:$PATH"`。
-> - Windows 首次运行未签名 exe 若弹 SmartScreen：选「更多信息 → 仍要运行」。
-> - 校验不通过（下载损坏/被篡改）会明确报错并退出非 0，不静默安装。
+## CLI 主命令面（8 个核心组 + workspace + 协议层）
 
-卸载：
+| 命令 | 用途 |
+|---|---|
+| `jspace init` | 一步初始化工作台（可选 `--filehub` / `--no-wire` / `--force` / `--dry-run`） |
+| `jspace status` | 一屏工作台看板：健康摘要、inbox 积压、pending 与 cron 状态 |
+| `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--plain` / `--json`） |
+| `jspace add <src> --to <owner>` | 资料入库：原子归档文件或包到 filehub + 更新 owner index + 写 gbrain |
+| `jspace remember "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 gbrain（失败自动落 pending） |
+| `jspace project <list\|add\|set-status\|domain\|resource\|filehub\|inbox>` | 项目、域、资源、filehub 与 `_inbox` 阻塞/重试治理 |
+| `jspace cron <add\|list\|remove\|enable\|disable\|install\|uninstall\|run\|status\|failures\|ack>` | 跨平台系统定时（macOS launchd / Linux crontab / Windows schtasks）与 incident 追踪 |
+| `jspace doctor [--deep] [--fix]` | 静态与跨库（filehub/gbrain/mileage）健康审计，及安全机械漂移一键修复 |
+| `jspace workspace <diff\|upgrade\|update\|harness\|skills>` | 模板安全升级/回滚、`jspace update` 自更新、harness gbrain MCP 接线与 global skill 安装 |
+| `jspace context` / `jspace update` | 协议层：各 harness 会话 hook 上下文注入（`session-start`/`turn`/`pre-compact`/`session-end`）与自更新别名 |
 
-```bash
-# macOS / Linux
-curl -fsSL https://raw.githubusercontent.com/jionpz/jspace/main/install/install.sh -o /tmp/jspace-install.sh \
-  && bash /tmp/jspace-install.sh --uninstall
-```
-```powershell
-# Windows（落盘执行；新终端下重新下载脚本即可）
-irm https://raw.githubusercontent.com/jionpz/jspace/main/install/install.ps1 -OutFile $env:TEMP\jspace-install.ps1
-powershell -ExecutionPolicy Bypass -File $env:TEMP\jspace-install.ps1 -Uninstall
-```
+## Harness 与 Skills 布局
 
-### 开发模式（源码运行）
+- **Harness 单一事实源**：`adapters/harness/capabilities.yaml` 驱动 **Claude Code / Grok Build / OpenCode / Pi / Cursor / Codex**（前五者支持会话 hook 与 `workspace harness wire`，Codex 兼容 headless cron）。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md)。
+- **Skills (`skills/`)**：5 个 workbench 技能（`jspace-use` / `asset-ingest` / `memory-recall` / `memory-writeback` / `weekly-review`）物化进工作台 `.jspace/skills/`；2 个 `scope: global` 机器级技能（`harness-config` / `jspace-adopt`）同步到 `~/.agents/skills/`，manifest 合计 7 个。
 
-```bash
-# 在另一个目录初始化真实工作台（源码运行；或先 `bun run build` 后用编译产物）
-bun run cli/main.ts init --dir ~/jworkspace
+## 仓库结构与开发验证
 
-# 校验工作台
-bun run cli/main.ts doctor --dir ~/jworkspace
-```
-
-## 可选的 JStack 工程工作流集成
-
-JSpace 可以在初始化工作台时可选启用 [JStack](https://github.com/jionpz/jstack) 的**工程工作流桥接**，并保持 JStack 的插件、hooks、版本锁与工程任务在各自 Git 仓库内管理：
+- `core/` → `application/` → `adapters/` → `cli/`：四层架构说明见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
+- `scripts/gen-assets.ts`（嵌入模板/skills/capabilities 到 `cli/*.generated.ts`）与 `scripts/verify-assets.ts`（manifest、refs、freshness 与 harness 一致性统一检查）。
+- 开发验证命令：
 
 ```bash
-jspace init --dir ~/jworkspace --integration jstack
-jspace integration status jstack --dir ~/jworkspace
+bunx tsc --noEmit && bun test && bun run scripts/verify-assets.ts && bun run build
 ```
 
-已有工作台也可运行 `jspace integration enable jstack --dir ~/jworkspace`，停用用 `integration disable`（不会卸载项目里的 JStack）。将具体仓库登记为 JSpace resource 后，通过 `integration attach jstack --repo <git仓库> --source <本地可信JStack源码目录> --dry-run` 预览，再显式执行安装。**默认不集成，启用时不自动下载、不向所有仓库强制安装插件。** 完整机制、路由、诊断与迁移说明见 [JStack 可选集成指南](./docs/integrations/jstack.md)。
-
-## 常用运维命令
-
-### 日常工作台命令
-
-- `jspace workspace diff / upgrade` — 工作台升级计划与执行(managed 内容刷新、本地修改保冲突)。
-- `jspace cron` — 定时任务:`cron run --id <id> --dry-run`(rehearsal)、`cron install --dry-run`(reconciliation 计划)、`cron failures`(会话开始失败/暂存聚合)、`cron ack`。
-- `jspace domain / resource / project / filehub / inbox` — 域、资源、项目、文件中心与收件箱状态管理。
-- `jspace skills install` — 只物化机器级（global）官方技能到 `~/.agents/skills/`，并清理用户级的 workbench 技能残留。
-- `jspace harness wire --harness <x> --dir <wb>` — 写各 harness 配置并注入 gbrain MCP env（支持 Claude Code / Grok Build / OpenCode / Pi / Cursor；Codex 是 headless cron 条目，JSpace 不代写它的 MCP 配置）。
-
-### 技能与 Hook 协议命令（通常由官方 Skill 或宿主 Hook 调用）
-
-- `jspace ingest` — 资料入库管道:推荐单命令 `ingest run <file> --target ... --slug ... --owner-kind ... --owner-id ... --index-line ... --page-file <md>` 原子完成暂存、写 gbrain（瞬时锁自动退避重试并在耗尽时落 `pending`）、自动写入 owner `index.md` 与校验清理;底层分步原语 `ingest begin` → `advance --gbrain` → `advance --index` → `advance --complete`、`ingest fail`、`ingest rollback` 与 `ingest list` 用于中断恢复与 `failed/cleanup-pending` 幂等收尾。
-- `jspace pending` — gbrain 写暂存:`pending stage` 保存锁冲突时的待写正文、`pending apply` 幂等应用、`pending ack` 确认 terminal_failed。暂存成功不等于已落库;已有不同正文的冲突和重试耗尽会显式报告。
-- `jspace context` — harness hook 上下文注入:`context session-start|turn|pre-compact|session-end`(默认 hook JSON envelope;`--plain` 纯文本;session-start 另支持 `--envelope cursor`)。被 `.claude/settings.json` / `.grok/hooks/` / `.cursor/hooks.json` 等消费。
-- `jspace memory` — 统一周期时钟与只读审计:`memory period --json`(本地周一、半开窗口、observed_through;补跑 `--week`,取刚结束的周 `--last-complete`,固定取证 `--now`)、`memory check --json`(结构、来源、生命周期、指针与 coverage)。
-
-## 目录结构
-
-- `GOAL.md` - 现行目标（North Star），所有迭代的对齐物
-- `docs/GOAL-REVIEW-2026-10.md` / `docs/GOAL-HISTORY.md` - 方向复审与修改前的历史证据
-- `cli/` - CLI 源码与命令（TypeScript/bun；`bin/jspace` 为 `bun run build` 编译产物）
-- `core/` - 契约层（cron/skills/manifest 等 schema + decode）
-- `application/` - 领域用例（automation/context/ingest/pending/workspace/registry…）
-- `adapters/` - harness（capabilities.yaml 单一事实源）/ scheduler / process / fs 适配
-- `scripts/` - 生成与校验（gen-assets / gen-version / check-skills / check-harness-consistency / check-manifest-integrity）
-- `templates/` - 工作台模板源（`workbench/` + `filehub/`）
-- `skills/` - 官方技能源码（物化进工作台 `.jspace/skills/`）
-- `types/` - ambient 类型（如 `@opencode-ai/plugin` 的轻量 shim）
-- `AGENTS.md` - 开发模式操作规则
-
-## 开发模式
-
-本仓库默认就是开发模式。工程任务先走 JStack `route`，开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。改完 CLI 后用临时目录做一次 `init` 和 `doctor` 验证。改模板、skills 或 capabilities 后运行 `bun run scripts/gen-assets.ts`，一并提交生成文件。PR 和推送的验证门禁见 `.github/workflows/verify.yml`。
-
-## Contributing / Security / License
-
-- [Contributing](./CONTRIBUTING.md) — 开发环境、验证命令与 generated 提交纪律
-- [Security](./SECURITY.md) — 漏洞报告渠道与支持版本
-- [License](./LICENSE) — MIT License，Copyright (c) 2026 jionpz
+- 工程流程：先走 JStack `route`，详情见 [AGENTS.md](./AGENTS.md)、[CONTRIBUTING.md](./CONTRIBUTING.md)、[SECURITY.md](./SECURITY.md)、[LICENSE](./LICENSE)。

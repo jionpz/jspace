@@ -79,31 +79,33 @@ export type SkillTargetResult = { ok: true; prompt: string } | { ok: false; fix:
 export const CRON_RUN_MODE_NOTICE =
   "【运行模式:无头 cron 触发(非人工会话)——本次写 gbrain 页的来源 tag 用 source:cron】";
 
-/** Validate a cron skill target against the workbench and compile its headless
- *  prompt. Pure (manifest/journal/fs injected). Fails before execution when the
- *  skill is unknown, its SKILL.md is missing, the entrypoint is not declared,
- *  or the materialized skill is stale vs the running bundle (diffBundle action
- *  is anything but no-op — update/conflict/create/stale, all fixable by
- *  `workspace upgrade` because skills are managed). */
+const LEGACY_SKILL_ALIASES: Record<string, Record<string, { skill: string; entrypoint: string }>> = {
+  "weekly-report": { weekly: { skill: "weekly-review", entrypoint: "report" } },
+  "memory-consolidate": { weekly: { skill: "weekly-review", entrypoint: "consolidate" } },
+  "workbench-retro": { weekly: { skill: "weekly-review", entrypoint: "retro" } },
+};
+
 export function compileSkillTarget(target: CronSkillTarget, wbRoot: string, ctx: SkillTargetContext): SkillTargetResult {
-  const entry = ctx.skillsManifest.workbench.find((s) => s.name === target.skill);
+  const alias = LEGACY_SKILL_ALIASES[target.skill]?.[target.entrypoint];
+  const resolved = alias ? { ...target, ...alias } : target;
+  const entry = ctx.skillsManifest.workbench.find((s) => s.name === resolved.skill);
   if (!entry) {
-    return { ok: false, fix: `run jspace update (unknown skill ${target.skill} in cron target)` };
+    return { ok: false, fix: `run jspace update (unknown skill ${resolved.skill} in cron target)` };
   }
-  const skillRootPath = skillRoot(wbRoot, target.skill);
+  const skillRootPath = skillRoot(wbRoot, resolved.skill);
   if (!ctx.readFile(join(skillRootPath, "SKILL.md"))) {
-    return { ok: false, fix: `re-run jspace init or jspace workspace upgrade to restore bundled skill ${target.skill} (missing ${skillRel(target.skill)}/SKILL.md)` };
+    return { ok: false, fix: `re-run jspace init or jspace workspace upgrade to restore bundled skill ${resolved.skill} (missing ${skillRel(resolved.skill)}/SKILL.md)` };
   }
-  if (entry.entrypoints !== undefined && entry.entrypoints.length > 0 && !entry.entrypoints.includes(target.entrypoint)) {
-    return { ok: false, fix: `skill ${target.skill} has no entrypoint ${target.entrypoint} (choose from: ${entry.entrypoints.join(", ")})` };
+  if (entry.entrypoints !== undefined && entry.entrypoints.length > 0 && !entry.entrypoints.includes(resolved.entrypoint)) {
+    return { ok: false, fix: `skill ${resolved.skill} has no entrypoint ${resolved.entrypoint} (choose from: ${entry.entrypoints.join(", ")})` };
   }
   const diff = ctx.diffBundle(wbRoot, ctx.bundleManifest, { readFile: ctx.readFile, recorded: ctx.recorded });
-  if (diff.some((e) => e.rel.startsWith(`${skillRel(target.skill)}/`) && e.action !== "no-op")) {
-    return { ok: false, fix: `run jspace workspace upgrade (skill ${target.skill} is out of date; a local edit is preserved as conflict)` };
+  if (diff.some((e) => e.rel.startsWith(`${skillRel(resolved.skill)}/`) && e.action !== "no-op")) {
+    return { ok: false, fix: `run jspace workspace upgrade (skill ${resolved.skill} is out of date; a local edit is preserved as conflict)` };
   }
   return {
     ok: true,
-    prompt: `${CRON_RUN_MODE_NOTICE}\n在工作台 ${wbRoot} 按 AGENTS.md 路由。阅读并执行 ${join(skillRootPath, "SKILL.md")} 的 ${target.entrypoint} 流程：${target.input}`,
+    prompt: `${CRON_RUN_MODE_NOTICE}\n在工作台 ${wbRoot} 按 AGENTS.md 路由。阅读并执行 ${join(skillRootPath, "SKILL.md")} 的 ${resolved.entrypoint} 流程：${resolved.input}`,
   };
 }
 

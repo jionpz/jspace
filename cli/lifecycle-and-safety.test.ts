@@ -23,10 +23,9 @@ test("lifecycle matrix is the authoritative single source", () => {
     expect(matrix, `matrix must define grade: ${grade}`).toContain(grade);
   }
   // the capabilities table is rendered from capabilities.yaml and drift-checked
-  // (check-harness-consistency #10), not a hand-maintained duplicate
+  // (scripts/verify-assets.ts), not a hand-maintained duplicate
   expect(matrix).toContain("rendered from capabilities.yaml");
-  expect(matrix).toContain("check-harness-consistency #10");
-  expect(matrix).toContain("harness-<name>.md");
+  expect(matrix).toContain("verify-assets.ts");
 });
 
 test("no unqualified harness 'automatically' claims in the materialized tree", () => {
