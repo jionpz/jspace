@@ -18,10 +18,14 @@ import { checkGovernance } from "./checks/governance.ts";
 import { checkSessionStartHooks } from "./checks/session-hooks.ts";
 import { checkWritebackHabit } from "./checks/writeback.ts";
 import { checkUsageMileageLedger } from "./checks/usage-mileage.ts";
+import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
+import { deepAuditWorkbench } from "./deep-audit.ts";
+import { repairWorkbench, type DoctorFixDeps, type DoctorFixResult } from "./fix.ts";
 import type { CronHealthDeps } from "./deps.ts";
 import { checkJstackIntegration } from "../integrations/jstack.ts";
 
 export type { CronHealthDeps, CronLike } from "./deps.ts";
+export type { DoctorFixDeps, DoctorFixResult };
 
 /** `jspace doctor` — orchestrate the read-only checks and aggregate by severity.
  *  `verbose` prints info-level diagnostics in human mode (default: only counted). */
@@ -72,5 +76,71 @@ export function doctorWorkbench(root: string, cron: CronHealthDeps, verbose = fa
     data: { diagnostics: diags, errors, warnings, infos },
     errors,
     warnings,
+  };
+}
+
+export interface DoctorCommandOpts {
+  verbose?: boolean;
+  deep?: boolean;
+  fix?: boolean;
+  dryRun?: boolean;
+}
+
+export interface DoctorCommandDeps {
+  gbrain?: () => GbrainDeps;
+  fix?: DoctorFixDeps;
+}
+
+export async function doctorCommandRun(
+  root: string,
+  cron: CronHealthDeps,
+  opts: DoctorCommandOpts,
+  deps: DoctorCommandDeps = {},
+): Promise<CmdResult> {
+  let fixResult: DoctorFixResult | undefined;
+  if (opts.fix) {
+    if (!deps.fix) throw new Error("doctor --fix requires fix dependencies");
+    fixResult = await repairWorkbench(root, deps.fix, opts.dryRun === true);
+  }
+
+  const base = doctorWorkbench(root, cron, opts.verbose === true);
+  const baseData = base.data as { diagnostics: RegistryDiagnostic[]; errors: string[]; warnings: string[]; infos: string[] };
+  const diagnostics = [...baseData.diagnostics];
+  const errors = [...baseData.errors, ...(fixResult?.errors ?? [])];
+  const warnings = [...baseData.warnings, ...(fixResult?.warnings ?? [])];
+  const infos = [...baseData.infos];
+
+  let deepReport: { filehub: unknown; memory: unknown } | undefined;
+  if (opts.deep && deps.gbrain) {
+    const deep = await deepAuditWorkbench(root, deps.gbrain());
+    deepReport = { filehub: deep.filehub, memory: deep.memory };
+    for (const d of deep.diagnostics) {
+      diagnostics.push(d);
+      if (d.severity === "error") errors.push(d.message);
+      else if (d.severity === "warning") warnings.push(d.message);
+      else infos.push(d.message);
+    }
+  }
+
+  const summary = `jspace: doctor ${errors.length > 0 ? "failed" : "ok"}: ${errors.length} error(s), ${warnings.length} warning(s), ${infos.length} info`;
+  const lines = [
+    ...(fixResult ? [`jspace: fix${opts.dryRun ? " (dry-run)" : ""}:`, ...fixResult.lines] : []),
+    summary,
+    ...(opts.verbose ? infos : []),
+  ];
+
+  return {
+    ...(errors.length > 0 || fixResult?.exitCode === 1 ? { exitCode: 1 } : {}),
+    lines,
+    errors,
+    warnings,
+    data: {
+      diagnostics,
+      errors,
+      warnings,
+      infos,
+      ...(fixResult ? { fix: fixResult.actions } : {}),
+      ...(deepReport ? { deep: deepReport } : {}),
+    },
   };
 }

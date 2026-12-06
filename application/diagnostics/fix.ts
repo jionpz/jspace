@@ -1,0 +1,216 @@
+// application/diagnostics/fix.ts — zero-ambiguity mechanical self-healing (`jspace doctor --fix`).
+// Repairs:
+// 1. filehub README / projects README managed navigation blocks (`filehubRefresh`)
+// 2. workbench official skill directory symlinks (creates/relinks broken/missing links,
+//    NEVER deletes or overwrites user-modified divergent copies — preserves with warning)
+// 3. machine-global skills sync (`harness-config`, `jspace-adopt`) via injected sync helper
+// 4. retryable `pending` gbrain write envelopes (`applyPending`)
+import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
+import { CONFIG_DIR } from "../../core/contracts/files.ts";
+import { filehubRefresh } from "../filehub/refresh.ts";
+import { applyPending } from "../pending/apply.ts";
+import { readEnvelopes } from "../pending/envelope.ts";
+import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
+import { planProjectionLinks } from "../workspace/projections.ts";
+
+export interface FixActionRecord {
+  target: string;
+  kind: "filehub_nav" | "skill_links" | "global_skills" | "pending_replay";
+  status: "fixed" | "would_fix" | "unchanged" | "skipped" | "failed";
+  detail: string;
+}
+
+export interface DoctorFixDeps {
+  gbrain: () => GbrainDeps;
+  skillNames: () => string[];
+  projectionDirs: () => readonly string[];
+  syncGlobalSkills?: (dryRun: boolean) => { lines: string[]; warnings?: string[]; errors?: string[]; exitCode?: number };
+}
+
+export interface DoctorFixResult {
+  actions: FixActionRecord[];
+  lines: string[];
+  warnings: string[];
+  errors: string[];
+  exitCode?: number;
+}
+
+export async function repairWorkbench(
+  root: string,
+  deps: DoctorFixDeps,
+  dryRun = false,
+): Promise<DoctorFixResult> {
+  const actions: FixActionRecord[] = [];
+  const warnings: string[] = [];
+  const errors: string[] = [];
+
+  // 1. Rebuild filehub managed navigation blocks (safe on symlinks & malformed markers).
+  const fhRoot = resolveFilehubRoot(root);
+  if (fhRoot && existsSync(fhRoot)) {
+    try {
+      const ref = filehubRefresh({ wbRoot: root }, dryRun, true);
+      if (ref.exitCode === 1) {
+        const msg = ref.errors?.[0] ?? "filehub README conflict; preserved user content";
+        warnings.push(`fix: filehub navigation skipped (${msg})`);
+        actions.push({ target: "filehub", kind: "filehub_nav", status: "skipped", detail: msg });
+      } else {
+        const changed = (ref.data as { changed?: boolean } | undefined)?.changed === true;
+        actions.push({
+          target: "filehub",
+          kind: "filehub_nav",
+          status: !changed ? "unchanged" : dryRun ? "would_fix" : "fixed",
+          detail: changed ? (dryRun ? "would refresh filehub navigation" : "refreshed filehub navigation") : "already current",
+        });
+      }
+    } catch (e) {
+      const msg = (e as Error).message;
+      warnings.push(`fix: filehub navigation skipped (${msg})`);
+      actions.push({ target: "filehub", kind: "filehub_nav", status: "skipped", detail: msg });
+    }
+  }
+
+  // 2. Repair workbench skill directory symlinks without clobbering user-modified copies.
+  const skillNames = deps.skillNames();
+  const projectionDirs = deps.projectionDirs();
+  const ops = planProjectionLinks(root, { skillNames, projectionDirs });
+  let repairedLinks = 0;
+  let wouldRepairLinks = 0;
+  let skippedUserLinks = 0;
+
+  for (const op of ops) {
+    if (op.action === "no-op") continue;
+    if (op.action === "converge") {
+      // User-modified directory with divergent content: read-only warning, never overwrite.
+      skippedUserLinks += 1;
+      const msg = `preserved divergent user directory at ${op.rel} (never auto-overwritten)`;
+      warnings.push(`fix: ${msg}`);
+      actions.push({ target: op.rel, kind: "skill_links", status: "skipped", detail: msg });
+      continue;
+    }
+    if (dryRun) {
+      wouldRepairLinks += 1;
+      continue;
+    }
+    const entryAbs = join(root, op.rel);
+    mkdirSync(dirname(entryAbs), { recursive: true });
+    try {
+      lstatSync(entryAbs);
+      rmSync(entryAbs, { recursive: true, force: true });
+    } catch {
+      /* absent */
+    }
+    const ssotAbs = resolve(dirname(entryAbs), op.target);
+    try {
+      symlinkSync(op.target, entryAbs, "dir");
+      repairedLinks += 1;
+    } catch {
+      try {
+        if (process.platform === "win32") {
+          symlinkSync(ssotAbs, entryAbs, "junction");
+          repairedLinks += 1;
+        } else {
+          throw new Error(`symlink failed for ${op.rel}`);
+        }
+      } catch (e) {
+        const msg = (e as Error).message;
+        errors.push(`fix: failed repairing link ${op.rel}: ${msg}`);
+        actions.push({ target: op.rel, kind: "skill_links", status: "failed", detail: msg });
+      }
+    }
+    void CONFIG_DIR;
+  }
+
+  if (wouldRepairLinks > 0) {
+    actions.push({
+      target: "skills",
+      kind: "skill_links",
+      status: "would_fix",
+      detail: `would repair ${wouldRepairLinks} skill projection link(s)`,
+    });
+  } else if (repairedLinks > 0) {
+    actions.push({
+      target: "skills",
+      kind: "skill_links",
+      status: "fixed",
+      detail: `repaired ${repairedLinks} skill projection link(s)`,
+    });
+  } else if (skippedUserLinks === 0 && ops.length > 0) {
+    actions.push({
+      target: "skills",
+      kind: "skill_links",
+      status: "unchanged",
+      detail: "skill projections already current",
+    });
+  }
+
+  // 3. Machine-global skills sync (fill missing/unmodified only; never overwrites user edits).
+  if (deps.syncGlobalSkills) {
+    const gs = deps.syncGlobalSkills(dryRun);
+    for (const w of gs.warnings ?? []) warnings.push(w);
+    for (const e of gs.errors ?? []) errors.push(e);
+    if (gs.exitCode === 1) {
+      actions.push({
+        target: "~/.agents/skills",
+        kind: "global_skills",
+        status: "failed",
+        detail: gs.errors?.[0] ?? "global skills sync failed",
+      });
+    } else {
+      const changed = gs.lines.some((l) => l.includes("created=") || l.includes("refreshed=") || l.includes("would install"));
+      actions.push({
+        target: "~/.agents/skills",
+        kind: "global_skills",
+        status: !changed ? "unchanged" : dryRun ? "would_fix" : "fixed",
+        detail: gs.lines[0] ?? "global skills synced",
+      });
+    }
+  }
+
+  // 4. Replay retryable `pending` gbrain writes.
+  const staged = readEnvelopes(root).records.filter((e) => e.status === "staged");
+  if (staged.length > 0) {
+    if (dryRun) {
+      actions.push({
+        target: "pending",
+        kind: "pending_replay",
+        status: "would_fix",
+        detail: `would replay ${staged.length} retryable pending envelope(s)`,
+      });
+    } else {
+      const applied = await applyPending(root, deps.gbrain());
+      const okCount = applied.applied.length + applied.recovered.length;
+      if (applied.terminal.length > 0) {
+        warnings.push(`fix: ${applied.terminal.length} pending envelope(s) reached terminal_failed (inspect with jspace pending list)`);
+      }
+      if (applied.failed.length > 0) {
+        warnings.push(`fix: ${applied.failed.length} pending envelope(s) still locked/transient; retry later`);
+      }
+      actions.push({
+        target: "pending",
+        kind: "pending_replay",
+        status: okCount > 0 ? "fixed" : applied.terminal.length > 0 ? "failed" : "unchanged",
+        detail: `applied=${applied.applied.length} recovered=${applied.recovered.length} retry=${applied.failed.length} terminal=${applied.terminal.length}`,
+      });
+    }
+  } else {
+    actions.push({
+      target: "pending",
+      kind: "pending_replay",
+      status: "unchanged",
+      detail: "0 retryable pending writes",
+    });
+  }
+
+  const lines = actions.map(
+    (a) => `  fix[${a.status}] ${a.kind} (${a.target}): ${a.detail}`,
+  );
+  return {
+    actions,
+    lines,
+    warnings,
+    errors,
+    ...(errors.length > 0 ? { exitCode: 1 } : {}),
+  };
+}
