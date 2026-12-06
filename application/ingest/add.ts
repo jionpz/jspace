@@ -109,7 +109,15 @@ function ensureOwnerIndexExists(fh: string, ownerId: string, ownerRootRel: strin
   if (!ownerAbs) fail(`owner root escapes the filehub: ${ownerRootRel}`);
   mkdirSync(ownerAbs, { recursive: true });
   const indexAbs = join(fh, indexRel);
-  if (existsSync(indexAbs)) return;
+  let exists = false;
+  try {
+    const st = lstatSync(indexAbs);
+    if (st.isSymbolicLink()) fail(`owner index must not be a symlink: ${indexRel}`);
+    exists = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (exists) return;
   const content = [
     `# ${ownerId}`,
     "",
@@ -139,10 +147,10 @@ export function deriveAssetPlan(
   if (st.isSymbolicLink()) fail(`source must not be a symlink: ${args.source}`);
   const bundle = st.isDirectory();
   if (!bundle && !st.isFile()) fail(`source must be a regular file or directory: ${args.source}`);
+  if (!bundle && args.entry !== undefined) fail("--entry is only valid when source is a directory");
 
   const realSource = resolveRealPath(absSource);
   const { ownerKind, ownerRootRel } = resolveOwnerForAdd(root, fh, args.to);
-  ensureOwnerIndexExists(fh, args.to, ownerRootRel);
 
   const base = basename(realSource);
   const entry = bundle ? (args.entry?.trim() || resolveAutoEntry(realSource)) : undefined;
@@ -156,6 +164,10 @@ export function deriveAssetPlan(
   const slug = rawSlug
     ? (rawSlug.startsWith("assets/") ? rawSlug : `assets/${args.to}/${rawSlug}`)
     : `assets/${args.to}/${sanitizeSlugLeaf(base, bundle)}`;
+  if (args.pageFile !== undefined && !existsSync(args.pageFile)) {
+    fail(`page-file not found: ${args.pageFile}`);
+  }
+  ensureOwnerIndexExists(fh, args.to, ownerRootRel);
 
   const assetType = args.type?.trim() || inferAssetType(realSource, bundle);
   const relFromOwner = targetRel.slice(ownerRootRel.length + 1);

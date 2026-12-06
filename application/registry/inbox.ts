@@ -1,6 +1,6 @@
 // application/registry/inbox.ts — lightweight `_inbox` inspection and sha256 blocker state.
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import type { CmdResult } from "../commands/command.ts";
@@ -160,7 +160,7 @@ export function inboxStatus(
   const committedBundles = new Map<string, IngestBundleJournalV3>();
   for (const j of journals) {
     if (j.schema_version === 3 && j.status === "committed") {
-      committedBundles.set(resolve(j.source), j);
+      committedBundles.set(canonicalInboxRoot(j.source), j);
     }
   }
 
@@ -183,9 +183,9 @@ export function inboxStatus(
   for (const name of readdirSync(inbox).sort((a, b) => a.localeCompare(b))) {
     if (!isInboxPayload(inbox, name)) continue;
     const abs = join(inbox, name);
-    let st: ReturnType<typeof statSync>;
+    let st: ReturnType<typeof lstatSync>;
     try {
-      st = statSync(abs);
+      st = lstatSync(abs);
     } catch {
       continue;
     }
@@ -193,9 +193,9 @@ export function inboxStatus(
       name,
       size: st.size,
       mtime: st.mtime.toISOString(),
-      dir: st.isDirectory(),
+      dir: !st.isSymbolicLink() && st.isDirectory(),
     };
-    const archived = view.dir ? committedBundles.get(resolve(abs)) : undefined;
+    const archived = view.dir ? committedBundles.get(canonicalInboxRoot(abs)) : undefined;
     if (archived !== undefined) {
       view.archived = {
         state: "source_retained",
@@ -290,36 +290,35 @@ export function inboxBlock(
   const hashed = computeEntrySha256(abs);
   if (!hashed) fail(`cannot hash inbox entry (symlink or unreadable): ${entry}`);
 
-  const read = readInboxBlockers(root);
-  if (read.state === "damaged") {
-    fail(`inbox blocker snapshot is damaged (${read.detail}); refusing to overwrite ${inboxBlockersPath(root)}`);
-  }
-
   const realInbox = canonicalInboxRoot(inbox);
-  const nextEntry: InboxBlockerEntry = {
-    name: entry,
-    kind: hashed.kind,
-    sha256: hashed.sha256,
-    reason,
-    missing,
-    ...(candidates && candidates.length > 0 ? { candidates } : {}),
-    updatedAt: new Date().toISOString(),
-  };
+  let nextEntry!: InboxBlockerEntry;
 
-  if (!dryRun) {
-    withWorkbenchMutationLock(root, () => {
-      const existing = read.state === "ok" && read.snapshot.inboxRoot === realInbox ? read.snapshot.entries : [];
-      const merged = [...existing.filter((e) => e.name !== entry), nextEntry];
-      writeBytesAtomic(
-        inboxBlockersPath(root),
-        serializeInboxBlockers({
-          schema_version: INBOX_BLOCKERS_SCHEMA_VERSION,
-          inboxRoot: realInbox,
-          entries: merged,
-        }),
-      );
-    });
-  }
+  withWorkbenchMutationLock(root, () => {
+    const read = readInboxBlockers(root);
+    if (read.state === "damaged") {
+      fail(`inbox blocker snapshot is damaged (${read.detail}); refusing to overwrite ${inboxBlockersPath(root)}`);
+    }
+    nextEntry = {
+      name: entry,
+      kind: hashed.kind,
+      sha256: hashed.sha256,
+      reason,
+      missing,
+      ...(candidates && candidates.length > 0 ? { candidates } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    if (dryRun) return;
+    const existing = read.state === "ok" && read.snapshot.inboxRoot === realInbox ? read.snapshot.entries : [];
+    const merged = [...existing.filter((e) => e.name !== entry), nextEntry];
+    writeBytesAtomic(
+      inboxBlockersPath(root),
+      serializeInboxBlockers({
+        schema_version: INBOX_BLOCKERS_SCHEMA_VERSION,
+        inboxRoot: realInbox,
+        entries: merged,
+      }),
+    );
+  });
 
   if (json) return { lines: [], data: { entry: nextEntry, dryRun } };
   return {
@@ -337,28 +336,26 @@ export function inboxRetry(
   const issue = inboxEntryNameIssue(entry);
   if (issue !== null) fail(issue);
 
-  const read = readInboxBlockers(root);
-  if (read.state === "damaged") {
-    fail(`inbox blocker snapshot is damaged (${read.detail}); refusing to overwrite ${inboxBlockersPath(root)}`);
-  }
-
   let removed = false;
-  if (read.state === "ok" && read.snapshot.entries.some((e) => e.name === entry)) {
-    removed = true;
-    if (!dryRun) {
-      withWorkbenchMutationLock(root, () => {
-        const nextEntries = read.snapshot.entries.filter((e) => e.name !== entry);
-        writeBytesAtomic(
-          inboxBlockersPath(root),
-          serializeInboxBlockers({
-            schema_version: INBOX_BLOCKERS_SCHEMA_VERSION,
-            inboxRoot: read.snapshot.inboxRoot,
-            entries: nextEntries,
-          }),
-        );
-      });
+  withWorkbenchMutationLock(root, () => {
+    const read = readInboxBlockers(root);
+    if (read.state === "damaged") {
+      fail(`inbox blocker snapshot is damaged (${read.detail}); refusing to overwrite ${inboxBlockersPath(root)}`);
     }
-  }
+    if (read.state === "ok" && read.snapshot.entries.some((e) => e.name === entry)) {
+      removed = true;
+      if (dryRun) return;
+      const nextEntries = read.snapshot.entries.filter((e) => e.name !== entry);
+      writeBytesAtomic(
+        inboxBlockersPath(root),
+        serializeInboxBlockers({
+          schema_version: INBOX_BLOCKERS_SCHEMA_VERSION,
+          inboxRoot: read.snapshot.inboxRoot,
+          entries: nextEntries,
+        }),
+      );
+    }
+  });
 
   if (json) return { lines: [], data: { entry, cleared: removed, dryRun } };
   return {

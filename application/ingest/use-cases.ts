@@ -85,6 +85,7 @@ function filehubRoot(root: string): string {
  *  created for a semantic subdirectory, but the copy itself is exclusive. */
 function filehubOps(root: string, allowExternalSource = false): IngestFileOps {
   const fh = filehubRoot(root);
+  const inbox = confinedWithin(join(fh, "_inbox"), fh);
   const confined = (path: string, verb: string): string => {
     const absolute = isAbsolute(path) ? path : resolve(path);
     const real = confinedWithin(absolute, fh);
@@ -99,8 +100,8 @@ function filehubOps(root: string, allowExternalSource = false): IngestFileOps {
       copyFileSync(realSource, realTarget, fsConstants.COPYFILE_EXCL);
     },
     unlink: (path) => {
-      // External sources outside filehub are never deleted.
-      if (allowExternalSource && !confinedWithin(isAbsolute(path) ? path : resolve(path), fh)) return;
+      // Sources outside _inbox/ (both external paths and existing filehub files) are never deleted.
+      if (allowExternalSource && (!inbox || !confinedWithin(isAbsolute(path) ? path : resolve(path), inbox))) return;
       unlinkSync(confined(path, "remove"));
     },
     readIndex: (relPath) => readFileSync(confined(join(fh, relPath), "read"), "utf-8"),
@@ -938,7 +939,7 @@ export async function ingestRun(
             ? []
             : [
                 `jspace: ingest ${journal.id}: bundle copy did not finish; source and target retained`,
-                `  resume: re-run "jspace add" or "jspace doctor --fix"`,
+                `  resume: inspect partial target/journal and re-run "jspace add"`,
               ],
           ...(json ? { data: { outcome: "copy_failed", journalId: journal.id, status: "failed" } } : {}),
         };

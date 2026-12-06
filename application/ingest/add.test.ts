@@ -192,3 +192,20 @@ test("jspace add resolves existing area owners and rejects unknown owners", asyn
     /unknown asset owner/,
   );
 });
+
+test("jspace add retains non-inbox filehub source and rejects --entry on regular file", async () => {
+  mkdirSync(join(fh, "areas", "notes"), { recursive: true });
+  const fhExternal = join(fh, "areas", "notes", "ref.txt");
+  writeFileSync(fhExternal, "keep-in-areas");
+  const { deps } = fakeGbrain();
+
+  await expect(
+    addAsset(wb, { source: fhExternal, to: "alpha", entry: "README.md" }, { gbrain: deps, sleepMs: async () => {} }),
+  ).rejects.toThrow(/--entry is only valid when source is a directory/);
+  expect(existsSync(join(fh, "projects", "alpha", "index.md"))).toBe(false);
+
+  const r = await addAsset(wb, { source: fhExternal, to: "alpha", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(r.exitCode).toBeUndefined();
+  expect((r.data as { sourceRemoved: boolean }).sourceRemoved).toBe(false);
+  expect(existsSync(fhExternal)).toBe(true);
+});
