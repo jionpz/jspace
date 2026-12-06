@@ -133,7 +133,7 @@ export function isCleanupPending(journal: IngestJournal): boolean {
 }
 
 export function completeRetryCommand(id: string): string {
-  return `jspace ingest advance ${id} --complete`;
+  return `re-run jspace add (journal ${id} cleanup pending)`;
 }
 
 function withStamp<T extends IngestJournal>(journal: T): T {
@@ -177,11 +177,15 @@ export function beginIngest(root: string, plan: IngestPlan, ops: IngestFileOps):
 }
 
 function beginIngestImpl(root: string, plan: IngestPlan, ops: IngestFileOps): BeginResult {
-  if (!existsSync(plan.source)) throw new Error(`ingest: source not found: ${plan.source}`);
-  const sourceHash = sha256File(plan.source);
   const journals = readJournals(root).records.filter(
     (journal): journal is IngestJournalV2 => journal.schema_version === 2,
   );
+  if (!existsSync(plan.source)) {
+    const cleanup = journals.find((journal) => isCleanupPending(journal) && journal.source === plan.source);
+    if (cleanup) return { kind: "cleanup-pending", journal: cleanup };
+    throw new Error(`ingest: source not found: ${plan.source}`);
+  }
+  const sourceHash = sha256File(plan.source);
 
   const committed = journals.find(
     (journal) => journal.status === "committed" && journal.sourceHash === sourceHash,

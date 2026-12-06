@@ -16,11 +16,9 @@ import {
   prepareBundlePlan,
   recordBundleGbrainCheckpoint,
   recordBundleIndexCheckpoint,
-  resumeBundleCopy,
-  rollbackBundleIngest,
   runCreatedBundleCopy,
 } from "./bundle.ts";
-import { readJournal, writeJournal } from "./journal.ts";
+import { readJournal } from "./journal.ts";
 import type { IngestBundleGbrainEvidence, IngestBundleJournalV3 } from "../../core/contracts/ingest.ts";
 
 let root: string;
@@ -57,15 +55,6 @@ function beginPlan(): IngestBundleJournalV3 {
     throw new Error(`expected created, got ${began.kind}`);
   }
   return began.journal;
-}
-
-/** Simulate the copy process exiting so a resume is allowed to claim it. */
-function markCopierDead(id: string): void {
-  const journal = readJournal(root, id);
-  if (journal.schema_version !== 3 || journal.operation === undefined) {
-    throw new Error("expected a copying bundle journal with an operation");
-  }
-  writeJournal(root, { ...journal, operation: { ...journal.operation, pid: 999999 } });
 }
 
 function gbrainEvidence(journal: {
@@ -159,46 +148,6 @@ describe("bundle begin and copy", () => {
     expect(duplicate.kind).toBe("duplicate");
   });
 
-  test("source changes during copy fail without overwriting anything and resume stays conflicted", () => {
-    const journal = beginPlan();
-    const copied = runCreatedBundleCopy(root, journal, fh, {
-      afterFile: (path) => {
-        if (path === "README.md") writeSource("notes/a.txt", "changed during copy\n");
-      },
-    });
-    expect(copied.kind).toBe("failed");
-    expect(copied.journal.status).toBe("failed");
-    expect(copied.journal.failedStep).toBe("copying");
-    expect(existsSync(source)).toBe(true);
-    expect(existsSync(join(fh, "projects", "acme", "bundle", "README.md"))).toBe(true);
-
-    markCopierDead(journal.id);
-    const resumed = resumeBundleCopy(root, journal.id, fh);
-    expect(resumed.kind).not.toBe("staged");
-    expect(readJournal(root, journal.id).status).toBe("failed");
-  });
-
-  test("an interrupted copy resumes, skipping members already verified by digest", () => {
-    const journal = beginPlan();
-    let calls = 0;
-    const interrupted = runCreatedBundleCopy(root, journal, fh, {
-      afterFile: () => {
-        calls += 1;
-        throw new Error("simulated interruption");
-      },
-    });
-    expect(interrupted.kind).toBe("failed");
-    expect(calls).toBe(1);
-    const target = join(fh, "projects", "acme", "bundle");
-    expect(readFileSync(join(target, "README.md"), "utf-8")).toBe("entry\n");
-
-    markCopierDead(journal.id);
-    const resumed = resumeBundleCopy(root, journal.id, fh);
-    expect(resumed.kind).toBe("staged");
-    expect(readJournal(root, journal.id).status).toBe("staged");
-    expect(readFileSync(join(target, "notes", "a.txt"), "utf-8")).toBe("a\n");
-  });
-
   test("preflight refuses a symlink, restricted member or a file positional", () => {
     symlinkSync(join(source, "README.md"), join(source, "link.md"));
     expect(() => prepare()).toThrow(/symlink|refused/);
@@ -219,54 +168,6 @@ describe("bundle begin and copy", () => {
         indexEntry: INDEX_LINE,
       }),
     ).toThrow(/directory/);
-  });
-});
-
-describe("bundle rollback", () => {
-  test("removes only bytes this copy still proves and preserves user changes/extra files", () => {
-    const journal = beginPlan();
-    const copied = runCreatedBundleCopy(root, journal, fh);
-    expect(copied.kind).toBe("staged");
-    const target = join(fh, "projects", "acme", "bundle");
-    writeFileSync(join(target, "notes", "a.txt"), "user edit\n");
-    writeFileSync(join(target, "extra.txt"), "extra\n");
-
-    const result = rollbackBundleIngest(root, journal.id, fh);
-    expect(result.retained).toBeGreaterThan(0);
-    expect(readFileSync(join(target, "notes", "a.txt"), "utf-8")).toBe("user edit\n");
-    expect(existsSync(join(target, "extra.txt"))).toBe(true);
-    expect(existsSync(join(target, "README.md"))).toBe(false);
-    expect(existsSync(join(fh, journal.manifestRelPath))).toBe(false);
-    expect(existsSync(source)).toBe(true);
-    expect(result.journal.status).toBe("failed");
-    expect(result.journal.failureReason).toContain("preserved");
-  });
-
-  test("removes a fully intact staged bundle and reports no retention", () => {
-    const journal = beginPlan();
-    const copied = runCreatedBundleCopy(root, journal, fh);
-    expect(copied.kind).toBe("staged");
-    const result = rollbackBundleIngest(root, journal.id, fh);
-    expect(result.retained).toBe(0);
-    expect(existsSync(join(fh, "projects", "acme", "bundle"))).toBe(false);
-    expect(existsSync(join(fh, journal.manifestRelPath))).toBe(false);
-    expect(existsSync(source)).toBe(true);
-
-    // Cleanly rolled-back bundle can be re-staged (same or updated target/plan).
-    const restarted = beginBundleIngest(root, prepare(), fh);
-    expect(restarted.kind).toBe("created");
-    expect(restarted.journal?.id).not.toBe(journal.id);
-  });
-
-  test("incomplete bundle rollback still blocks re-ingest", () => {
-    const journal = beginPlan();
-    runCreatedBundleCopy(root, journal, fh);
-    writeFileSync(join(fh, "projects", "acme", "bundle", "notes", "a.txt"), "user edit\n");
-    const rolled = rollbackBundleIngest(root, journal.id, fh);
-    expect(rolled.retained).toBeGreaterThan(0);
-
-    const retry = beginBundleIngest(root, prepare(), fh);
-    expect(retry.kind).toBe("failed");
   });
 });
 

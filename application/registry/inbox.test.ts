@@ -6,10 +6,10 @@
 // staging and registered `_inbox/` paths stay covered by the same filter.
 // Run: bun test application/registry/inbox.test.ts
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { countInbox, inboxStatus } from "./inbox.ts";
+import { dirname, join } from "node:path";
+import { countInbox, inboxBlock, inboxBlockersPath, inboxRetry, inboxStatus } from "./inbox.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -89,4 +89,52 @@ test("inboxStatus listing and JSON count apply the same exclusions", () => {
   const data = json.data as { count: number; files: { name: string }[] };
   expect(data.count).toBe(1);
   expect(data.files.map((f) => f.name)).toEqual(["todo.pdf"]);
+});
+
+test("inboxBlock records sha256, content edits invalidate blocker automatically, and inboxRetry clears", () => {
+  const wb = dir;
+  mkdirSync(join(wb, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(wb, ".jspace", "hub.json"),
+    JSON.stringify({
+      schema_version: 1,
+      domains: [{ id: "files", path: "workspace/files" }],
+      resources: [{ id: "filehub", type: "filehub", domain: "files", entrypoints: [{ id: "path", kind: "path", binding: "filehub-path", primary: true }] }],
+      projects: [],
+    }),
+  );
+  const fh = join(wb, "filehub");
+  mkdirSync(join(fh, "_inbox", "bundle"), { recursive: true });
+  writeFileSync(join(fh, "_inbox", "todo.pdf"), "v1");
+  writeFileSync(join(fh, "_inbox", "bundle", "README.md"), "bundle v1");
+  writeFileSync(join(wb, ".jspace", "local.json"), JSON.stringify({ schema_version: 1, installation_id: "i", bindings: { "filehub-path": fh } }));
+
+  inboxBlock(wb, "todo.pdf", "owner_ambiguous", "two possible owners", ["project:a", "project:b"], false, true, []);
+  inboxBlock(wb, "bundle", "source_unverified", "missing summary", undefined, false, true, []);
+
+  let status = inboxStatus(wb, true, []).data as {
+    blockedCount: number;
+    staleCount: number;
+    actionableCount: number;
+    files: Array<{ name: string; blocked?: { stale: boolean; reason: string } }>;
+  };
+  expect(status.blockedCount).toBe(2);
+  expect(status.staleCount).toBe(0);
+  expect(status.actionableCount).toBe(0);
+
+  // Changing file or directory bytes automatically invalidates the blocker via sha256 mismatch.
+  writeFileSync(join(fh, "_inbox", "todo.pdf"), "v2");
+  writeFileSync(join(fh, "_inbox", "bundle", "README.md"), "bundle v2");
+  status = inboxStatus(wb, true, []).data as typeof status;
+  expect(status.blockedCount).toBe(0);
+  expect(status.staleCount).toBe(2);
+  expect(status.actionableCount).toBe(2);
+
+  // Retry clears entry cleanly; damaged blocker file refuses writes.
+  inboxRetry(wb, "todo.pdf", false, true, []);
+  const damaged = "{ bad json";
+  mkdirSync(dirname(inboxBlockersPath(wb)), { recursive: true });
+  writeFileSync(inboxBlockersPath(wb), damaged);
+  expect(() => inboxRetry(wb, "bundle", false, false, [])).toThrow(/damaged/);
+  expect(readFileSync(inboxBlockersPath(wb), "utf-8")).toBe(damaged);
 });

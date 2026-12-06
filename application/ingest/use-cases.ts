@@ -40,7 +40,6 @@ import type {
   IngestJournal,
   IngestJournalV2,
   IngestOwnerKind,
-  IngestStep,
 } from "../../core/contracts/ingest.ts";
 import { fail } from "../../core/shared/errors.ts";
 import { findFrontmatterRange, parseMarkdown } from "../../core/markdown/frontmatter.ts";
@@ -57,25 +56,18 @@ import {
   beginIngest,
   completeIngest,
   completeRetryCommand,
-  failIngest,
   isCleanupPending,
   readJournal,
   readJournals,
-  rollbackIngest,
   type IngestFileOps,
 } from "./journal.ts";
 import {
   beginBundleIngest,
   completeBundleIngest,
-  failBundleIngest,
   prepareBundlePlan,
   recordBundleGbrainCheckpoint,
   recordBundleIndexCheckpoint,
-  resumeBundleCopy,
-  rollbackBundleIngest,
   runCreatedBundleCopy,
-  type BundleBeginResult,
-  type BundleCopyOutcome,
 } from "./bundle.ts";
 
 function filehubRoot(root: string): string {
@@ -91,8 +83,9 @@ function filehubRoot(root: string): string {
 
 /** File operations are confined to the real filehub root. Target parents may be
  *  created for a semantic subdirectory, but the copy itself is exclusive. */
-function filehubOps(root: string): IngestFileOps {
+function filehubOps(root: string, allowExternalSource = false): IngestFileOps {
   const fh = filehubRoot(root);
+  const inbox = confinedWithin(join(fh, "_inbox"), fh);
   const confined = (path: string, verb: string): string => {
     const absolute = isAbsolute(path) ? path : resolve(path);
     const real = confinedWithin(absolute, fh);
@@ -101,12 +94,16 @@ function filehubOps(root: string): IngestFileOps {
   };
   return {
     copyFileExclusive: (source, target) => {
-      const realSource = confined(source, "copy");
+      const realSource = allowExternalSource ? resolveRealPath(source) : confined(source, "copy");
       const realTarget = confined(target, "copy");
       mkdirSync(dirname(realTarget), { recursive: true });
       copyFileSync(realSource, realTarget, fsConstants.COPYFILE_EXCL);
     },
-    unlink: (path) => unlinkSync(confined(path, "remove")),
+    unlink: (path) => {
+      // Sources outside _inbox/ (both external paths and existing filehub files) are never deleted.
+      if (allowExternalSource && (!inbox || !confinedWithin(isAbsolute(path) ? path : resolve(path), inbox))) return;
+      unlinkSync(confined(path, "remove"));
+    },
     readIndex: (relPath) => readFileSync(confined(join(fh, relPath), "read"), "utf-8"),
   };
 }
@@ -123,7 +120,9 @@ export interface IngestBeginArgs {
 }
 
 export interface IngestRunArgs extends IngestBeginArgs {
-  pageFile: string;
+  pageFile?: string;
+  pageContent?: string;
+  allowExternalSource?: boolean;
   origin?: GbrainContentOrigin;
   expectedRevision?: string;
   json?: boolean;
@@ -241,103 +240,6 @@ function validateIndexLine(indexLine: string, expected: ExpectedOwnershipRow): v
   }
 }
 
-function bundleBeginResult(
-  root: string,
-  fh: string,
-  target: string,
-  args: IngestBeginArgs,
-  entry: string,
-  plan: ReturnType<typeof prepareBundlePlan>,
-  result: BundleBeginResult,
-): CmdResult {
-  if (result.kind === "duplicate") {
-    return {
-      lines: [
-        `jspace: ok: already archived as a verified bundle (id ${result.journal?.id}); source retained`,
-        `  source_retained: ${result.journal?.source}`,
-      ],
-    };
-  }
-  if (result.kind === "resume") {
-    const nextStep =
-      result.journal?.status === "staged"
-        ? "--gbrain"
-        : result.journal?.status === "gbrain"
-          ? "--index"
-          : result.journal?.status === "index"
-            ? "--complete"
-            : undefined;
-    return {
-      lines: [
-        `jspace: ok: bundle ingest already in progress (id ${result.journal?.id}, ${result.journal?.status}); continuing`,
-        ...(nextStep !== undefined
-          ? [`  next: jspace ingest advance ${result.journal?.id} ${nextStep}`]
-          : []),
-      ],
-    };
-  }
-  if (result.kind === "resume-required") {
-    return {
-      exitCode: 1,
-      errors: [`ingest ${result.journal?.id}: bundle copy was interrupted; resume it`],
-      lines: [
-        `jspace: ingest ${result.journal?.id}: copying did not finish; source and partial target retained`,
-        `  resume: ${result.message}`,
-      ],
-    };
-  }
-  if (result.kind === "busy") {
-    return {
-      exitCode: 1,
-      errors: [`ingest ${result.journal?.id}: ${result.message}`],
-      lines: [`jspace: ingest ${result.journal?.id}: ${result.message}`],
-    };
-  }
-  if (result.kind === "failed") {
-    return {
-      exitCode: 1,
-      errors: [`ingest ${result.journal?.id} is already failed`],
-      lines: [
-        `jspace: ingest ${result.journal?.id}: failed at ${result.journal?.failedStep}: ${result.journal?.failureReason}`,
-        result.journal?.failedStep === "copying"
-          ? `  resume: jspace ingest advance ${result.journal?.id} --resume-copy`
-          : "  resolve the journal before starting a new identical bundle",
-      ],
-    };
-  }
-  if (result.kind === "target-exists" || result.kind === "conflict") {
-    return {
-      exitCode: 1,
-      errors: [result.message ?? `bundle target already exists; no bytes were overwritten: ${target}`],
-      lines: [`jspace: ingest bundle conflict: ${result.message ?? `target already exists: ${target}`}`],
-    };
-  }
-  const journal = result.journal!;
-  const outcome: BundleCopyOutcome = runCreatedBundleCopy(root, journal, fh);
-  if (outcome.kind === "failed") {
-    return {
-      exitCode: 1,
-      errors: [`ingest ${journal.id}: bundle copy failed: ${outcome.error?.message ?? "unknown error"}`],
-      lines: [
-        `jspace: ingest ${journal.id}: bundle copy did not finish; source and target retained`,
-        `  resume: jspace ingest advance ${journal.id} --resume-copy`,
-        `  manifest: ${journal.manifestRelPath}`,
-      ],
-    };
-  }
-  return {
-    lines: [
-      `jspace: ok: bundle staged (id ${journal.id}): ${args.file}/ -> ${target}`,
-      `  entry=${entry} members=${plan.manifest.members.length} aggregate=${journal.aggregateSha256.slice(0, 12)}…`,
-      `  manifest=${journal.manifestRelPath}`,
-      `  owner=${args.ownerKind}:${args.ownerId} index=${journal.indexPath}`,
-      "  source_retained: the inbox directory is kept by design",
-      `  next: write the gbrain bundle page, then: jspace ingest advance ${journal.id} --gbrain`,
-      `  journal id: ${journal.id}`,
-    ],
-  };
-}
-
 type ValidatedPlan =
   | {
       kind: "bundle";
@@ -359,11 +261,30 @@ type ValidatedPlan =
       expectedRow: ExpectedOwnershipRow;
     };
 
-function prepareValidatedPlan(root: string, fh: string, args: IngestBeginArgs): ValidatedPlan {
-  const inbox = confinedWithin(join(fh, "_inbox"), fh);
-  if (!inbox) fail(`filehub inbox is missing or escapes the filehub: ${join(fh, "_inbox")}`);
-  const source = confinedWithin(resolve(args.file), inbox);
-  if (!source) fail(`source must be inside the filehub inbox (${join(fh, "_inbox")}): ${args.file}`);
+function prepareValidatedPlan(
+  root: string,
+  fh: string,
+  args: IngestBeginArgs,
+  allowExternalSource = false,
+): ValidatedPlan {
+  let source: string;
+  if (allowExternalSource) {
+    const abs = isAbsolute(args.file) ? args.file : resolve(args.file);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(abs);
+    } catch {
+      fail(`source does not exist: ${args.file}`);
+    }
+    if (st.isSymbolicLink()) fail(`source must not be a symlink: ${args.file}`);
+    source = resolveRealPath(abs);
+  } else {
+    const inbox = confinedWithin(join(fh, "_inbox"), fh);
+    if (!inbox) fail(`filehub inbox is missing or escapes the filehub: ${join(fh, "_inbox")}`);
+    const confinedSource = confinedWithin(resolve(args.file), inbox);
+    if (!confinedSource) fail(`source must be inside the filehub inbox (${join(fh, "_inbox")}): ${args.file}`);
+    source = confinedSource;
+  }
 
   const owner = resolveOwner(root, fh, args.ownerKind, args.ownerId);
 
@@ -424,89 +345,6 @@ function prepareValidatedPlan(root: string, fh: string, args: IngestBeginArgs): 
   };
   validateIndexLine(args.indexLine, expectedRow);
   return { kind: "single", source, owner, target, relPath, expectedRelPath: relPath, expectedRow };
-}
-
-export function ingestBegin(root: string, args: IngestBeginArgs): CmdResult {
-  const fh = filehubRoot(root);
-  const validated = prepareValidatedPlan(root, fh, args);
-  const { owner, target } = validated;
-
-  if (validated.kind === "bundle") {
-    const { source, rootRelPath, entry } = validated;
-    const plan = prepareBundlePlan({
-      source,
-      target,
-      ownerRootRel: owner.ownerRootRel,
-      rootRelPath,
-      entry,
-      ownerKind: args.ownerKind,
-      ownerId: args.ownerId,
-      slug: args.slug,
-      indexPath: owner.indexPath,
-      indexEntry: args.indexLine,
-    });
-    const result = beginBundleIngest(root, plan, fh);
-    return bundleBeginResult(root, fh, target, args, entry, plan, result);
-  }
-
-  const result = beginIngest(
-    root,
-    {
-      source: validated.source,
-      target,
-      relPath: validated.relPath,
-      ownerKind: args.ownerKind,
-      ownerId: args.ownerId,
-      slug: args.slug,
-      indexPath: owner.indexPath,
-      indexEntry: args.indexLine,
-    },
-    filehubOps(root),
-  );
-
-  if (result.kind === "target-exists") {
-    return {
-      exitCode: 1,
-      errors: [`ingest target already exists; no bytes were overwritten: ${target}`],
-      lines: [`jspace: ingest conflict: target already exists: ${target}`],
-    };
-  }
-  if (result.kind === "duplicate") {
-    return { lines: [`jspace: ok: already ingested (id ${result.journal.id}); skipping duplicate`] };
-  }
-  if (result.kind === "cleanup-pending") {
-    return {
-      exitCode: 1,
-      errors: [`ingest ${result.journal.id}: source cleanup pending from a previous commit; finish it first`],
-      lines: [
-        `jspace: ingest ${result.journal.id}: source cleanup pending (failedStep=committed); source NOT removed`,
-        `  retry: ${completeRetryCommand(result.journal.id)}`,
-      ],
-    };
-  }
-  if (result.kind === "failed") {
-    return {
-      exitCode: 1,
-      errors: [`ingest ${result.journal.id} is already failed; resolve or roll back that journal first`],
-      lines: [`jspace: ingest ${result.journal.id}: failed at ${result.journal.failedStep}: ${result.journal.failureReason}`],
-    };
-  }
-  if (result.kind === "resume") {
-    return {
-      lines: [
-        `jspace: ok: ingest already in progress (id ${result.journal.id}, ${result.journal.status}); continuing`,
-        `  owner=${result.journal.ownerKind}:${result.journal.ownerId} target=${result.journal.relPath}`,
-      ],
-    };
-  }
-  return {
-    lines: [
-      `jspace: ok: ingest staged (id ${result.journal.id}): ${args.file} -> ${target}`,
-      `  owner=${args.ownerKind}:${args.ownerId} index=${owner.indexPath}`,
-      `  next: write the gbrain page, then: jspace ingest advance ${result.journal.id} --gbrain`,
-      `  journal id: ${result.journal.id}`,
-    ],
-  };
 }
 
 interface AssetPageMetadata {
@@ -681,123 +519,6 @@ function bundleBlocked(id: string, reason: string, sourceRetained: boolean): Cmd
       ...(sourceRetained ? ["  source_retained: the inbox directory was not modified"] : []),
     ],
   };
-}
-
-export async function ingestAdvance(
-  root: string,
-  id: string,
-  step: IngestStep | "resume-copy",
-  gbrain: GbrainDeps = realGbrain(),
-): Promise<CmdResult> {
-  const fh = filehubRoot(root);
-
-  if (step === "resume-copy") {
-    const result = resumeBundleCopy(root, id, fh);
-    if (result.kind === "busy") {
-      return {
-        exitCode: 1,
-        errors: [`ingest ${id}: the previous copier may still be alive; refusing to take over`],
-        lines: [`jspace: ingest ${id}: busy (operation pid ${result.journal.operation?.pid ?? "?"})`],
-      };
-    }
-    if (result.journal.status === "staged") {
-      return {
-        lines: [
-          `jspace: ok: bundle copy resumed and staged (id ${id})`,
-          `  next: write the gbrain bundle page, then: jspace ingest advance ${id} --gbrain`,
-        ],
-      };
-    }
-    return {
-      exitCode: 1,
-      errors: [`ingest ${id}: copy resume failed: ${result.error?.message ?? "unknown error"}`],
-      lines: [
-        `jspace: ingest ${id}: bundle copy did not finish; source and target retained`,
-        `  retry: jspace ingest advance ${id} --resume-copy`,
-      ],
-    };
-  }
-
-  const journal = readJournal(root, id);
-  if (journal.schema_version === 3) {
-    if (step === "committed") {
-      if (journal.status !== "index") {
-        fail(`ingest ${id}: cannot complete from ${journal.status}; only index may be completed`);
-      }
-      const refreshed = await verifyGbrainPage(journal, gbrain, fh);
-      if (!("assetKind" in refreshed) || refreshed.assetKind !== "bundle") {
-        fail(`ingest ${id}: internal error: bundle readback lost its bundle fields`);
-      }
-      const result = completeBundleIngest(root, id, fh, filehubOps(root).readIndex, refreshed);
-      if (result.kind === "blocked") return bundleBlocked(id, result.error.message, true);
-      return {
-        lines: [
-          `jspace: ok: ingest ${id} -> committed`,
-          `  source_retained: ${result.journal.source}`,
-          "  next: remove the inbox copy only through an explicit, separately reviewed cleanup",
-        ],
-      };
-    }
-    if (step === "staged") fail(`ingest ${id}: staged is a starting state, not an advance target`);
-    if (step === "gbrain") {
-      if (journal.status !== "staged") {
-        fail(`ingest ${id}: cannot advance to gbrain from ${journal.status}`);
-      }
-      const evidence = await verifyGbrainPage(journal, gbrain, fh);
-      if (!("assetKind" in evidence) || evidence.assetKind !== "bundle") {
-        fail(`ingest ${id}: bundle page readback is missing bundle fields`);
-      }
-      recordBundleGbrainCheckpoint(root, id, evidence);
-    } else {
-      if (journal.status !== "gbrain") {
-        fail(`ingest ${id}: cannot advance to index from ${journal.status}`);
-      }
-      recordBundleIndexCheckpoint(root, id, verifyIndex(journal, filehubOps(root), fh));
-    }
-    return {
-      lines: [
-        `jspace: ok: ingest ${id} -> ${step}`,
-        "  source_retained: bundle sources are never removed automatically",
-      ],
-    };
-  }
-
-  if (step === "committed") {
-    if (journal.status !== "index" && !isCleanupPending(journal)) {
-      throw new Error(
-        `ingest ${id}: cannot complete from ${journal.status}; only index or cleanup-pending may be completed`,
-      );
-    }
-    const refreshed = await verifyGbrainPage(journal, gbrain, fh);
-    if ("assetKind" in refreshed) fail(`ingest ${id}: a schema-2 journal cannot carry bundle evidence`);
-    const result = completeIngest(root, id, filehubOps(root), undefined, refreshed);
-    if (result.kind === "blocked") {
-      return {
-        exitCode: 1,
-        errors: [`ingest ${id}: ${result.error.message}`],
-        lines: [`jspace: ingest ${id}: completion blocked; source and target were preserved`, `  reason: ${result.error.message}`],
-      };
-    }
-    if (result.kind === "cleanup-pending") {
-      return {
-        exitCode: 1,
-        errors: [`ingest ${id}: source cleanup failed: ${result.error.message}`],
-        lines: [
-          `jspace: ingest ${id}: source cleanup pending; source NOT removed`,
-          `  retry: ${completeRetryCommand(id)}`,
-        ],
-      };
-    }
-    return { lines: [`jspace: ok: ingest ${id} -> committed (source removed)`] };
-  }
-  if (step === "staged") fail(`ingest ${id}: staged is a starting state, not an advance target`);
-
-  if (step === "gbrain") {
-    await advanceIngest(root, id, "gbrain", (record) => verifyGbrainPage(record, gbrain, fh));
-  } else {
-    await advanceIngest(root, id, "index", (record) => Promise.resolve(verifyIndex(record, filehubOps(root), fh)));
-  }
-  return { lines: [`jspace: ok: ingest ${id} -> ${step}`] };
 }
 
 const TRANSIENT_GBRAIN_CODES = new Set<GbrainErrorCode>([
@@ -1142,7 +863,11 @@ export async function ingestRun(
   const gbrain = deps.gbrain ?? realGbrain();
   const sleepMs = deps.sleepMs ?? defaultSleep;
   const fh = filehubRoot(root);
-  const plan = prepareValidatedPlan(root, fh, args);
+  const allowExternal = args.allowExternalSource === true;
+  const inbox = confinedWithin(join(fh, "_inbox"), fh);
+  const plan = prepareValidatedPlan(root, fh, args, allowExternal);
+  const sourceInsideInbox = inbox !== null && confinedWithin(plan.source, inbox) !== null;
+  const ops = filehubOps(root, allowExternal && !sourceInsideInbox);
   const json = args.json === true;
 
   // Step A: preflight owner index & page file BEFORE copying files or creating a journal.
@@ -1152,8 +877,15 @@ export async function ingestRun(
   } catch (error) {
     fail(`owner index preflight failed for ${plan.owner.indexPath}: ${(error as Error).message}`);
   }
-  if (!existsSync(args.pageFile)) fail(`page-file not found: ${args.pageFile}`);
-  const rawPage = readFileSync(args.pageFile, "utf-8");
+  let rawPage: string;
+  if (args.pageContent !== undefined) {
+    rawPage = args.pageContent;
+  } else if (args.pageFile !== undefined) {
+    if (!existsSync(args.pageFile)) fail(`page-file not found: ${args.pageFile}`);
+    rawPage = readFileSync(args.pageFile, "utf-8");
+  } else {
+    fail("ingest run requires --page-file or generated pageContent");
+  }
   preflightPageContent(rawPage, plan, args);
 
   // Step B: stage or resume the ingest journal.
@@ -1180,19 +912,21 @@ export async function ingestRun(
       };
     }
     if (begin.kind !== "created" && begin.kind !== "resume") {
-      if (json) {
-        return {
-          exitCode: 1,
-          errors: [begin.message ?? `ingest bundle ${begin.kind}`],
-          lines: [],
-          data: {
-            outcome: begin.kind,
-            ...(begin.journal ? { journalId: begin.journal.id } : {}),
-            ...(begin.message ? { reason: begin.message } : {}),
-          },
-        };
-      }
-      return bundleBeginResult(root, fh, plan.target, args, plan.entry, bundlePlan, begin);
+      const reason = begin.message ?? `bundle ingest ${begin.kind}: ${plan.target}`;
+      return {
+        exitCode: 1,
+        errors: [reason],
+        lines: json ? [] : [`jspace: ingest bundle ${begin.kind}: ${reason}`],
+        ...(json
+          ? {
+              data: {
+                outcome: begin.kind,
+                ...(begin.journal ? { journalId: begin.journal.id } : {}),
+                ...(begin.message ? { reason: begin.message } : {}),
+              },
+            }
+          : {}),
+      };
     }
     journal = begin.journal!;
     if (begin.kind === "created") {
@@ -1205,7 +939,7 @@ export async function ingestRun(
             ? []
             : [
                 `jspace: ingest ${journal.id}: bundle copy did not finish; source and target retained`,
-                `  resume: jspace ingest advance ${journal.id} --resume-copy`,
+                `  resume: inspect partial target/journal and re-run "jspace add"`,
               ],
           ...(json ? { data: { outcome: "copy_failed", journalId: journal.id, status: "failed" } } : {}),
         };
@@ -1225,7 +959,7 @@ export async function ingestRun(
         indexPath: plan.owner.indexPath,
         indexEntry: args.indexLine,
       },
-      filehubOps(root),
+      ops,
     );
     if (begin.kind === "target-exists") {
       return {
@@ -1267,21 +1001,21 @@ export async function ingestRun(
   if (journal.status === "gbrain") {
     writeConfinedOwnerIndex(fh, journal.indexPath, journal.indexEntry, plan.expectedRow);
     if (journal.schema_version === 3) {
-      recordBundleIndexCheckpoint(root, journal.id, verifyIndex(journal, filehubOps(root), fh));
+      recordBundleIndexCheckpoint(root, journal.id, verifyIndex(journal, ops, fh));
     } else {
-      await advanceIngest(root, journal.id, "index", (record) => Promise.resolve(verifyIndex(record, filehubOps(root), fh)));
+      await advanceIngest(root, journal.id, "index", (record) => Promise.resolve(verifyIndex(record, ops, fh)));
     }
     journal = readJournal(root, journal.id);
   }
 
-  // Step E: verify gbrain/index/hashes & complete (removing single-file inbox source; retaining bundle source).
+  // Step E: verify gbrain/index/hashes & complete (removing single-file inbox source; retaining external/bundle source).
   if (journal.status === "index" || isCleanupPending(journal)) {
     if (journal.schema_version === 3) {
       const refreshed = await verifyGbrainPage(journal, gbrain, fh);
       if (!("assetKind" in refreshed) || refreshed.assetKind !== "bundle") {
         fail(`ingest ${journal.id}: internal error: bundle readback lost its bundle fields`);
       }
-      const complete = completeBundleIngest(root, journal.id, fh, filehubOps(root).readIndex, refreshed);
+      const complete = completeBundleIngest(root, journal.id, fh, ops.readIndex, refreshed);
       if (complete.kind === "blocked") {
         if (json) {
           return {
@@ -1322,7 +1056,7 @@ export async function ingestRun(
 
     const refreshed = await verifyGbrainPage(journal, gbrain, fh);
     if ("assetKind" in refreshed) fail(`ingest ${journal.id}: a schema-2 journal cannot carry bundle evidence`);
-    const complete = completeIngest(root, journal.id, filehubOps(root), undefined, refreshed);
+    const complete = completeIngest(root, journal.id, ops, undefined, refreshed);
     if (complete.kind === "blocked") {
       return {
         exitCode: 1,
@@ -1349,6 +1083,7 @@ export async function ingestRun(
         ...(json ? { data: { outcome: "cleanup_pending", journalId: journal.id, retry: completeRetryCommand(journal.id) } } : {}),
       };
     }
+    const sourceRemoved = sourceInsideInbox;
     const data = {
       outcome: "committed",
       journalId: journal.id,
@@ -1357,13 +1092,13 @@ export async function ingestRun(
       slug: journal.slug,
       indexPath: journal.indexPath,
       target: journal.target,
-      sourceRemoved: true,
+      sourceRemoved,
     };
     return {
       lines: json
         ? []
         : [
-            `jspace: ok: ingest ${journal.id} -> committed (source removed)`,
+            `jspace: ok: ingest ${journal.id} -> committed (${sourceRemoved ? "source removed" : "external source retained"})`,
             `  slug=${journal.slug} index=${journal.indexPath} target=${journal.relPath}`,
           ],
       ...(json ? { data } : {}),
@@ -1371,61 +1106,6 @@ export async function ingestRun(
   }
 
   fail(`ingest ${journal.id}: unexpected journal state ${journal.status}`);
-}
-
-export function ingestFail(root: string, id: string, reason: string): CmdResult {
-  const current = readJournal(root, id);
-  if (current.schema_version === 3) {
-    const journal = failBundleIngest(root, id, reason);
-    return {
-      exitCode: 1,
-      lines: [
-        `jspace: ingest ${id} failed at ${journal.failedStep ?? "?"}: ${reason}`,
-        "  source_retained: the inbox directory remains",
-        journal.failedStep === "copying" ? `  resume: jspace ingest advance ${id} --resume-copy` : "",
-      ].filter((line) => line !== ""),
-    };
-  }
-  const journal = failIngest(root, id, reason, filehubOps(root));
-  const lines = [`jspace: ingest ${id} failed at ${journal.failedStep ?? "?"}: ${reason}`];
-  if (journal.failureReason?.includes("preserved")) {
-    lines.push("  preserved: staged target changed; source and target both remain for inspection");
-  } else if (journal.failedStep === "staged") {
-    lines.push("  compensated: removed staged target copy; source stays in inbox (no orphan)");
-  }
-  return { exitCode: 1, lines };
-}
-
-export function ingestRollback(root: string, id: string): CmdResult {
-  const current = readJournal(root, id);
-  if (current.schema_version === 3) {
-    const result = rollbackBundleIngest(root, id, filehubRoot(root));
-    if (result.retained > 0) {
-      return {
-        exitCode: 1,
-        errors: [`ingest ${id}: rollback preserved ${result.retained} changed/extra object(s)`],
-        lines: [
-          `jspace: ingest ${id}: rollback incomplete; removed ${result.removed}, preserved ${result.retained}`,
-          "  source_retained: the inbox directory was not modified",
-        ],
-      };
-    }
-    return {
-      lines: [
-        `jspace: ok: ingest ${id} rolled back (verified copied members removed, manifest removed)`,
-        "  source_retained: the inbox directory stays",
-      ],
-    };
-  }
-  const journal = rollbackIngest(root, id, filehubOps(root));
-  if (journal.failureReason?.includes("preserved")) {
-    return {
-      exitCode: 1,
-      errors: [`ingest ${id}: rollback blocked because the staged target changed`],
-      lines: [`jspace: ingest ${id}: rollback blocked; source and changed target were preserved`],
-    };
-  }
-  return { lines: [`jspace: ok: ingest ${id} rolled back (staged copy removed, source stays in inbox)`] };
 }
 
 export function ingestStatus(root: string, id: string, json: boolean): CmdResult {
