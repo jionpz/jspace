@@ -8,14 +8,14 @@ import { decodeRunRecord, type RunRecordV1 } from "./run-record.ts";
 import { decodeIncident, type IncidentV1 } from "./incident.ts";
 import {
   decodeMaterializedJournal,
-  decodeMaterializedJournalV1,
   type MaterializedJournalV2,
 } from "./materialized.ts";
 import {
-  decodeLegacyUpgradeJournal,
   decodeUpgradeJournal,
   type UpgradeJournalV1,
 } from "./upgrade.ts";
+import { decodePendingEnvelope } from "./pending.ts";
+import { decodeIngestJournal } from "./ingest.ts";
 
 function codesOf(result: DecodeResult<unknown>): string[] {
   return result.ok ? [] : result.issues.map((i) => i.code);
@@ -80,12 +80,11 @@ test("IncidentV1: invalid class/status/evidence / unknown field / version", () =
 });
 
 test("MaterializedJournalV2: valid round-trip (with links)", () => roundTrip(decodeMaterializedJournal, validMaterialized()));
-test("MaterializedJournalV2: v1 is migration input only, not runtime-compatible", () => {
+test("MaterializedJournalV2: retired v1 fails with explicit upgrade guidance", () => {
   const legacy = { schema_version: 1, asset_version: "v1.0.5", applied_at: "2026-08-04", files: { "AGENTS.md": { sha256: "abc" } } };
-  expectIssue(decodeMaterializedJournal(legacy).ok, codesOf(decodeMaterializedJournal(legacy)), "materialized.version.unsupported");
-  const migrated = decodeMaterializedJournalV1(legacy);
-  expect(migrated.ok).toBe(true);
-  if (migrated.ok) expect(migrated.value.files["AGENTS.md"]?.sha256).toBe("abc");
+  const res = decodeMaterializedJournal(legacy);
+  expectIssue(res.ok, codesOf(res), "materialized.version.unsupported");
+  if (!res.ok) expect(res.issues[0]?.message).toContain("v1.0.45");
 });
 test("MaterializedJournalV2: bad files/links entry / unknown field / version", () => {
   const f = decodeMaterializedJournal({ ...validMaterialized(), files: { "AGENTS.md": { sha256: "" } } });
@@ -102,12 +101,19 @@ test("MaterializedJournalV2: bad files/links entry / unknown field / version", (
 });
 
 test("UpgradeJournalV1: valid round-trip", () => roundTrip(decodeUpgradeJournal, validUpgrade()));
-test("UpgradeJournalV1: delete is accepted only by the explicit legacy decoder", () => {
+test("UpgradeJournalV1: legacy delete action is rejected", () => {
   const legacy = { ...validUpgrade(), plan: [{ action: "delete", rel: "old.md" }] };
   expectIssue(decodeUpgradeJournal(legacy).ok, codesOf(decodeUpgradeJournal(legacy)), "upgrade.plan.invalid");
-  const decoded = decodeLegacyUpgradeJournal(legacy);
-  expect(decoded.ok).toBe(true);
-  if (decoded.ok) expect(decoded.value.plan[0].action).toBe("delete");
+});
+
+test("Pending and Ingest decoders reject retired v1 with explicit guidance", () => {
+  const pendingRes = decodePendingEnvelope({ schema_version: 1, id: RUN_ID });
+  expectIssue(pendingRes.ok, codesOf(pendingRes), "pending.version.unsupported");
+  if (!pendingRes.ok) expect(pendingRes.issues[0]?.message).toContain("v1.0.45");
+
+  const ingestRes = decodeIngestJournal({ schema_version: 1, id: RUN_ID });
+  expectIssue(ingestRes.ok, codesOf(ingestRes), "ingest.version.unsupported");
+  if (!ingestRes.ok) expect(ingestRes.issues[0]?.message).toContain("v1.0.45");
 });
 test("UpgradeJournalV1: bad status / bad plan / unknown field / version", () => {
   const s = decodeUpgradeJournal({ ...validUpgrade(), status: "done" });

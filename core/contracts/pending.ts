@@ -48,22 +48,6 @@ export interface PendingWriteEnvelopeV2 {
   error?: string;
 }
 
-/** Historical filehub envelopes. This decoder exists only for the explicit
- *  workspace-upgrade migration; normal pending reads accept schema 2 only. */
-export interface LegacyPendingWriteEnvelopeV1 {
-  schema_version: 1;
-  id: string;
-  idempotencyKey: string;
-  producer: string;
-  slug: string;
-  content: string;
-  status: EnvelopeStatus;
-  retryCount: number;
-  createdAt: string;
-  appliedAt?: string;
-  error?: string;
-}
-
 /** Current envelope type alias. */
 export type PendingWriteEnvelope = PendingWriteEnvelopeV2;
 
@@ -71,6 +55,14 @@ export function decodePendingEnvelope(input: unknown): DecodeResult<PendingWrite
   const issues = new IssueCollector();
   if (!isRecord(input)) {
     issues.add("pending.root.type", "pending", "pending envelope must be an object");
+    return failure(issues.issues);
+  }
+  if (input.schema_version === 1) {
+    issues.add(
+      "pending.version.unsupported",
+      "pending.version",
+      "pending schema v1 is retired and no longer auto-migrated; migrate with jspace <= v1.0.45 or re-stage with current CLI",
+    );
     return failure(issues.issues);
   }
   const FIELDS = [
@@ -157,61 +149,6 @@ export function decodePendingEnvelope(input: unknown): DecodeResult<PendingWrite
     createdAt: input.createdAt as string,
     ...(input.appliedAt !== undefined ? { appliedAt: input.appliedAt as string } : {}),
     ...(input.committedRevision !== undefined ? { committedRevision: input.committedRevision as string } : {}),
-    ...(input.error !== undefined ? { error: input.error as string } : {}),
-  });
-}
-
-export function decodeLegacyPendingEnvelope(
-  input: unknown,
-): DecodeResult<LegacyPendingWriteEnvelopeV1> {
-  const issues = new IssueCollector();
-  if (!isRecord(input)) {
-    issues.add("pending.root.type", "pending", "pending envelope must be an object");
-    return failure(issues.issues);
-  }
-  const FIELDS = [
-    "schema_version",
-    "id",
-    "idempotencyKey",
-    "producer",
-    "slug",
-    "content",
-    "status",
-    "retryCount",
-    "createdAt",
-    "appliedAt",
-    "error",
-  ] as const;
-  checkNoUnknownFields(input, FIELDS, "pending", "pending.unknown-field", issues);
-  readVersion(issues, "pending.version.unsupported", "pending.version", input.schema_version, [1]);
-  readUuid(issues, "pending.id.invalid", "pending.id", input.id);
-  readRequiredString(input, "idempotencyKey", "pending", "pending.idempotencyKey.invalid", issues);
-  readRequiredString(input, "producer", "pending", "pending.producer.invalid", issues);
-  readRequiredString(input, "slug", "pending", "pending.slug.invalid", issues);
-  readRequiredString(input, "content", "pending", "pending.content.invalid", issues);
-  readRequiredString(input, "createdAt", "pending", "pending.createdAt.invalid", issues);
-  readEnum(issues, "pending.status.invalid", "pending.status", input.status, ENVELOPE_STATUSES);
-  if (typeof input.retryCount !== "number" || !Number.isInteger(input.retryCount) || input.retryCount < 0) {
-    issues.add("pending.retryCount.invalid", "pending.retryCount", "retryCount must be a non-negative integer");
-  }
-  if (input.appliedAt !== undefined && typeof input.appliedAt !== "string") {
-    issues.add("pending.appliedAt.invalid", "pending.appliedAt", "appliedAt must be a string");
-  }
-  if (input.error !== undefined && typeof input.error !== "string") {
-    issues.add("pending.error.invalid", "pending.error", "error must be a string");
-  }
-  if (!issues.ok) return failure(issues.issues);
-  return success({
-    schema_version: 1,
-    id: input.id as string,
-    idempotencyKey: input.idempotencyKey as string,
-    producer: input.producer as string,
-    slug: input.slug as string,
-    content: input.content as string,
-    status: input.status as EnvelopeStatus,
-    retryCount: input.retryCount as number,
-    createdAt: input.createdAt as string,
-    ...(input.appliedAt !== undefined ? { appliedAt: input.appliedAt as string } : {}),
     ...(input.error !== undefined ? { error: input.error as string } : {}),
   });
 }

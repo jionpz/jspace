@@ -444,10 +444,11 @@ test("remove during upgrade is backed up and restored by --rollback", () => {
   writeBytesAtomic(
     join(root, ".jspace", "state", "materialized.json"),
     JSON.stringify({
-      schema_version: 1,
+      schema_version: 2,
       asset_version: "1.0.6",
       applied_at: "2026-08-05",
       files: { "skills/jspace-bootstrap/SKILL.md": { sha256: sha256Of("OLD SKILL") } },
+      links: {},
     }) + "\n",
   );
   workspaceUpgrade(root, { dryRun: false, acceptConflicts: true }, upgradeDeps);
@@ -581,5 +582,26 @@ test("dry-run preview creates no lock file", () => {
   oldWorkbench(root);
   workspaceUpgrade(root, { dryRun: true, acceptConflicts: true }, upgradeDeps);
   expect(existsSync(mutationLockPath(root))).toBe(false);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("upgrade rejects retired V1 state files with explicit guidance and leaves tree untouched", () => {
+  const root = tmp();
+  oldWorkbench(root);
+  const fh = mkdtempSync(join(tmpdir(), "jspace-ws-fh-"));
+  mkdirSync(join(root, ".jspace", "state", "ingest"), { recursive: true });
+  writeFileSync(
+    join(root, ".jspace", "state", "ingest", "old.json"),
+    JSON.stringify({ schema_version: 1, id: "old" }),
+  );
+  mkdirSync(join(fh, ".jspace-logs"), { recursive: true });
+  writeFileSync(join(fh, ".jspace-logs", "legacy.APPLY.json"), JSON.stringify({ schema_version: 1 }));
+  const before = snapshotTree(root);
+
+  expect(() =>
+    workspaceUpgrade(root, { dryRun: true, acceptConflicts: true }, { ...upgradeDeps, filehubRoot: fh }),
+  ).toThrow(/retired V1 state detected.*ingest schema v1.*pending schema v1.*v1\.0\.45/);
+  expect(snapshotTree(root)).toEqual(before);
+  rmSync(fh, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
 });

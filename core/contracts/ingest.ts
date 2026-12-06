@@ -134,26 +134,7 @@ export interface IngestJournalV2 {
   updatedAt: string;
 }
 
-/** Historical project-only journal. This shape is migration input only. */
-export interface IngestJournalV1Legacy {
-  schema_version: 1;
-  id: string;
-  source: string;
-  target: string;
-  relPath: string;
-  slug: string;
-  projectId: string;
-  contentHash: string;
-  status: IngestStatus;
-  failedStep?: IngestStep;
-  failureReason?: string;
-  indexEntry?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-/** Every runtime-readable journal record. Schema-1 journals are migration
- *  input only and are never surfaced as a completed runtime record. */
+/** Every runtime-readable journal record (v1 is retired). */
 export type IngestJournal = IngestJournalV2 | IngestBundleJournalV3;
 
 function absolutePathIssue(value: string): string | null {
@@ -490,6 +471,14 @@ export function decodeIngestJournal(input: unknown): DecodeResult<IngestJournalV
   const issues = new IssueCollector();
   if (!isRecord(input)) {
     issues.add("ingest.root.type", "ingest", "ingest journal must be an object");
+    return failure(issues.issues);
+  }
+  if (input.schema_version === 1) {
+    issues.add(
+      "ingest.version.unsupported",
+      "ingest.schema_version",
+      "ingest schema v1 is retired and no longer auto-migrated; migrate with jspace <= v1.0.45 or remove obsolete v1 records",
+    );
     return failure(issues.issues);
   }
   checkNoUnknownFields(
@@ -985,104 +974,8 @@ export function decodeIngestBundleJournal(input: unknown): DecodeResult<IngestBu
 }
 
 /** List/doctor/status dispatcher: v2 keeps its original decoder, v3 uses the
- *  bundle decoder, and schema 1 remains unsupported runtime state (its only
- *  path is the existing workspace migration). */
+ *  bundle decoder; schema 1 is retired and rejected. */
 export function decodeIngestJournalRecord(input: unknown): DecodeResult<IngestJournal> {
   if (isRecord(input) && input.schema_version === 3) return decodeIngestBundleJournal(input);
   return decodeIngestJournal(input);
-}
-
-/** Strict decoder for the one-time schema-1 migration. It deliberately does not
- *  relax the current v2 checkpoint/evidence rules; the migration maps an old
- *  checkpoint without verifiable evidence to a blocked journal instead. */
-export function decodeLegacyIngestJournal(
-  input: unknown,
-): DecodeResult<IngestJournalV1Legacy> {
-  const issues = new IssueCollector();
-  if (!isRecord(input)) {
-    issues.add("ingest.root.type", "ingest", "ingest journal must be an object");
-    return failure(issues.issues);
-  }
-  checkNoUnknownFields(
-    input,
-    [
-      "schema_version",
-      "id",
-      "source",
-      "target",
-      "relPath",
-      "slug",
-      "projectId",
-      "contentHash",
-      "status",
-      "failedStep",
-      "failureReason",
-      "indexEntry",
-      "createdAt",
-      "updatedAt",
-    ],
-    "ingest",
-    "ingest.unknown-field",
-    issues,
-  );
-  readVersion(issues, "ingest.version.unsupported", "ingest.schema_version", input.schema_version, [1]);
-  readUuid(issues, "ingest.id.invalid", "ingest.id", input.id);
-  const source = readRequiredString(input, "source", "ingest", "ingest.source.invalid", issues);
-  const target = readRequiredString(input, "target", "ingest", "ingest.target.invalid", issues);
-  const relPath = readRequiredString(input, "relPath", "ingest", "ingest.relPath.invalid", issues);
-  const slug = readRequiredString(input, "slug", "ingest", "ingest.slug.invalid", issues);
-  const projectId = readRequiredString(input, "projectId", "ingest", "ingest.projectId.invalid", issues);
-  const contentHash = readRequiredString(input, "contentHash", "ingest", "ingest.contentHash.invalid", issues);
-  const status = readEnum(issues, "ingest.status.invalid", "ingest.status", input.status, INGEST_STATUSES);
-  const failedStep =
-    input.failedStep === undefined
-      ? undefined
-      : readEnum(issues, "ingest.failedStep.invalid", "ingest.failedStep", input.failedStep, INGEST_STEPS);
-  const failureReason =
-    input.failureReason === undefined
-      ? undefined
-      : readRequiredString(input, "failureReason", "ingest", "ingest.failureReason.invalid", issues);
-  const indexEntry =
-    input.indexEntry === undefined
-      ? undefined
-      : readRequiredString(input, "indexEntry", "ingest", "ingest.indexEntry.invalid", issues);
-  const createdAt = readRequiredString(input, "createdAt", "ingest", "ingest.createdAt.invalid", issues);
-  const updatedAt = readRequiredString(input, "updatedAt", "ingest", "ingest.updatedAt.invalid", issues);
-
-  if (source !== undefined) {
-    const issue = absolutePathIssue(source);
-    if (issue !== null) issues.add("ingest.source.invalid", "ingest.source", issue);
-  }
-  if (target !== undefined) {
-    const issue = absolutePathIssue(target);
-    if (issue !== null) issues.add("ingest.target.invalid", "ingest.target", issue);
-  }
-  if (relPath !== undefined) {
-    const issue = portableRelativeIssue(relPath);
-    if (issue !== null) issues.add("ingest.relPath.invalid", "ingest.relPath", issue);
-  }
-  if (projectId !== undefined) {
-    const issue = singleSegmentIssue(projectId);
-    if (issue !== null) issues.add("ingest.projectId.invalid", "ingest.projectId", issue);
-  }
-  if (indexEntry !== undefined && /[\r\n]/.test(indexEntry)) {
-    issues.add("ingest.indexEntry.invalid", "ingest.indexEntry", "must be one physical line");
-  }
-  if (!issues.ok) return failure(issues.issues);
-  return success({
-    schema_version: 1,
-    id: input.id as string,
-    source: source as string,
-    target: target as string,
-    relPath: relPath as string,
-    slug: slug as string,
-    projectId: projectId as string,
-    contentHash: contentHash as string,
-    status: status as IngestStatus,
-    ...(failedStep !== undefined ? { failedStep } : {}),
-    ...(failureReason !== undefined ? { failureReason } : {}),
-    ...(indexEntry !== undefined ? { indexEntry } : {}),
-    createdAt: createdAt as string,
-    updatedAt: updatedAt as string,
-  });
 }

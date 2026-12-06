@@ -103,20 +103,21 @@ test("upgrade collapses legacy projection copies into dir links (thin-link, issu
     },
     writeFile: (p: string, c: string) => writeFile(p, c),
   };
-  // legacy world: SSOT + a per-file .claude copy + a v1 journal recording both
+  // existing workbench: SSOT + legacy per-file .claude copy + v2 journal with empty links
   writeFile(join(root, ".jspace/skills/jspace-use/SKILL.md"), "old-body");
   mkdirSync(join(root, ".claude/skills/jspace-use"), { recursive: true });
   writeFile(join(root, ".claude/skills/jspace-use/SKILL.md"), "old-body");
   writeFile(
     join(root, MATERIALIZED_FILE),
     JSON.stringify({
-      schema_version: 1,
+      schema_version: 2,
       asset_version: "v1.0.5",
       applied_at: "2026-08-04",
       files: {
         ".jspace/skills/jspace-use/SKILL.md": { sha256: sha256Of("old-body") },
         ".claude/skills/jspace-use/SKILL.md": { sha256: sha256Of("old-body") },
       },
+      links: {},
     }),
   );
 
@@ -131,6 +132,22 @@ test("upgrade collapses legacy projection copies into dir links (thin-link, issu
   expect(j.files[".claude/skills/jspace-use/SKILL.md"]).toBeUndefined();
   expect(j.links[".claude/skills/jspace-use"]?.mode).toBe("link");
   expect(r.lines.some((l) => l.includes("skill projections") && l.includes("dir link"))).toBe(true);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("retired v1 materialized journal fails with explicit upgrade guidance", () => {
+  const root = wb();
+  writeMarker(root);
+  writeFile(
+    join(root, MATERIALIZED_FILE),
+    JSON.stringify({
+      schema_version: 1,
+      asset_version: "v1.0.5",
+      applied_at: "2026-08-04",
+      files: { "AGENTS.md": { sha256: sha256Of("x") } },
+    }),
+  );
+  expect(() => readMaterializedJournal(root)).toThrow(/retired schema v1.*v1\.0\.45/);
   rmSync(root, { recursive: true, force: true });
 });
 
