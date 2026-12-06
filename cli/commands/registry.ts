@@ -11,6 +11,8 @@ import { doctorWorkbench } from "../../application/diagnostics/doctor.ts";
 import { b, cronDeps } from "./helpers.ts";
 import { initSpec } from "./init.ts";
 import { addSpec } from "./add.ts";
+import { briefSpec } from "./brief.ts";
+import { rememberSpec } from "./remember.ts";
 import { domainSpec } from "./domain.ts";
 import { resourceSpec } from "./resource.ts";
 import { filehubSpec, inboxSpec, projectSpec } from "./project.ts";
@@ -39,7 +41,9 @@ const withSection = (section: string, spec: CommandSpec): CommandSpec => ({ ...s
 
 export const COMMANDS: CommandSpec[] = [
   withSection(WORKBENCH_SECTION, initSpec),
+  withSection(WORKBENCH_SECTION, briefSpec),
   withSection(WORKBENCH_SECTION, addSpec),
+  withSection(WORKBENCH_SECTION, rememberSpec),
   withSection(WORKBENCH_SECTION, doctorSpec),
   withSection(WORKBENCH_SECTION, workspaceSpec),
   withSection(WORKBENCH_SECTION, updateSpec),
