@@ -1,14 +1,5 @@
 // application/ingest/journal.ts — durable ingest journal state machine.
-//
-// Safety invariants:
-// - the inbox source is removed only after verified gbrain/index checkpoints;
-// - target creation is exclusive (no overwrite);
-// - content identity, not an inbox path alone, detects duplicates;
-// - source and target hashes are rechecked immediately before cleanup;
-// - compensation removes a staged target only when its bytes still match the
-//   exact copy this journal created.
 import { createHash } from "node:crypto";
-import { isCurrentOwnershipLine, ownerRootFromIndexPath } from "../filehub/index-parse.ts";
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
@@ -22,530 +13,232 @@ import {
   type IngestStep,
 } from "../../core/contracts/ingest.ts";
 import type { ContractIssue } from "../../core/contracts/diagnostics.ts";
+import { isCurrentOwnershipLine, ownerRootFromIndexPath } from "../filehub/index-parse.ts";
 import { readJsonRecords } from "../fs.ts";
 import { withIngestMutationLock, withIngestMutationLockAsync } from "../lock.ts";
 import { localStamp } from "../time.ts";
 
 export const INGEST_STATE_DIR = join(CONFIG_DIR, "state", "ingest");
 
-/** Byte-level sha256 for arbitrary binary assets. */
 export function sha256File(p: string): string {
-  const h = createHash("sha256");
-  const fd = openSync(p, "r");
+  const h = createHash("sha256"), fd = openSync(p, "r");
   try {
     const buf = new Uint8Array(65536);
-    for (;;) {
-      const n = readSync(fd, buf, 0, buf.length, null);
-      if (n <= 0) break;
-      h.update(buf.subarray(0, n));
-    }
-  } finally {
-    closeSync(fd);
-  }
+    for (let n = 0; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n));
+  } finally { closeSync(fd); }
   return h.digest("hex");
 }
 
 export interface IngestPlan {
-  source: string;
-  target: string;
-  relPath: string;
-  ownerKind: "project" | "area";
-  ownerId: string;
-  slug: string;
-  indexPath: string;
-  indexEntry: string;
+  source: string; target: string; relPath: string; ownerKind: "project" | "area";
+  ownerId: string; slug: string; indexPath: string; indexEntry: string;
 }
-
 export interface IngestFileOps {
-  /** Must use O_EXCL / COPYFILE_EXCL semantics. */
   copyFileExclusive: (src: string, dst: string) => void;
   unlink: (p: string) => void;
-  /** Read an index by its filehub-relative path. */
   readIndex: (relPath: string) => string;
 }
-
 export type BeginResult =
-  | { kind: "created"; journal: IngestJournalV2 }
-  | { kind: "duplicate"; journal: IngestJournalV2 }
-  | { kind: "resume"; journal: IngestJournalV2 }
-  | { kind: "cleanup-pending"; journal: IngestJournalV2 }
-  | { kind: "failed"; journal: IngestJournalV2 }
+  | { kind: "created" | "duplicate" | "resume" | "cleanup-pending" | "failed"; journal: IngestJournalV2 }
   | { kind: "target-exists"; journal?: undefined };
-
 export type CompleteResult =
   | { kind: "committed"; journal: IngestJournalV2 }
-  | { kind: "cleanup-pending"; journal: IngestJournalV2; error: Error }
-  | { kind: "blocked"; journal: IngestJournalV2; error: Error };
-
+  | { kind: "cleanup-pending" | "blocked"; journal: IngestJournalV2; error: Error };
 export type JournalWriter = (root: string, j: IngestJournalV2) => void;
-
 export type IngestVerifier =
   | ((journal: IngestJournalV2) => Promise<IngestGbrainEvidence>)
   | ((journal: IngestJournalV2) => Promise<IngestIndexEvidence>);
 
-function dir(root: string): string {
-  return join(root, INGEST_STATE_DIR);
-}
+const dir = (root: string): string => join(root, INGEST_STATE_DIR);
+const withStamp = <T extends IngestJournal>(j: T): T => ({ ...j, updatedAt: localStamp() });
+const isEexist = (err: unknown): boolean => (err as { code?: string; message?: string })?.code === "EEXIST" || (err as { message?: string })?.message?.includes("EEXIST") === true;
 
 export function writeJournal(root: string, journal: IngestJournal): void {
   const decoded = decodeIngestJournalRecord(journal);
-  if (!decoded.ok) {
-    throw new Error(`refusing to write invalid ingest journal: ${decoded.issues.map((i) => i.message).join("; ")}`);
-  }
+  if (!decoded.ok) throw new Error(`refusing to write invalid ingest journal: ${decoded.issues.map((i) => i.message).join("; ")}`);
   writeBytesAtomic(join(dir(root), `${journal.id}.json`), JSON.stringify(journal, null, 2) + "\n");
 }
 
 export function readJournals(root: string): { records: IngestJournal[]; issues: ContractIssue[] } {
-  return readJsonRecords(dir(root), {
-    ext: ".json",
-    decode: decodeIngestJournalRecord,
-    sort: (a, b) => a.createdAt.localeCompare(b.createdAt),
-  });
+  return readJsonRecords(dir(root), { ext: ".json", decode: decodeIngestJournalRecord, sort: (a, b) => a.createdAt.localeCompare(b.createdAt) });
 }
 
 export function readJournal(root: string, id: string): IngestJournal {
-  const journal = readJournals(root).records.find((candidate) => candidate.id === id);
+  const journal = readJournals(root).records.find((c) => c.id === id);
   if (!journal) throw new Error(`no ingest journal: ${id}`);
   return journal;
 }
 
-/** The single-file state machine only ever operates on a v2 record. */
 export function readJournalV2(root: string, id: string): IngestJournalV2 {
-  const journal = readJournal(root, id);
-  if (journal.schema_version !== 2) {
-    throw new Error(`ingest ${id}: this command only accepts a schema-2 single-file journal`);
-  }
-  return journal;
+  const j = readJournal(root, id);
+  if (j.schema_version !== 2) throw new Error(`ingest ${id}: requires schema-2 single-file journal`);
+  return j;
 }
 
-function isCleanlyRolledBack(journal: IngestJournalV2): boolean {
-  return (
-    journal.status === "failed" &&
-    journal.failedStep === "staged" &&
-    journal.failureReason === "rolled back" &&
-    journal.gbrainEvidence === undefined &&
-    journal.indexEvidence === undefined
-  );
-}
+const isCleanRollback = (j: IngestJournalV2): boolean =>
+  j.status === "failed" && j.failedStep === "staged" && j.failureReason === "rolled back" && !j.gbrainEvidence && !j.indexEvidence;
 
-export function isCleanupPending(journal: IngestJournal): boolean {
-  return journal.schema_version === 2 && journal.status === "failed" && journal.failedStep === "committed";
-}
+export const isCleanupPending = (j: IngestJournal): boolean =>
+  j.schema_version === 2 && j.status === "failed" && j.failedStep === "committed";
 
-export function completeRetryCommand(id: string): string {
-  return `re-run jspace add (journal ${id} cleanup pending)`;
-}
-
-function withStamp<T extends IngestJournal>(journal: T): T {
-  return { ...journal, updatedAt: localStamp() };
-}
-
-function samePlan(journal: IngestJournalV2, plan: IngestPlan, sourceHash: string): boolean {
-  return (
-    journal.source === plan.source &&
-    journal.sourceHash === sourceHash &&
-    journal.target === plan.target &&
-    journal.relPath === plan.relPath &&
-    journal.ownerKind === plan.ownerKind &&
-    journal.ownerId === plan.ownerId &&
-    journal.slug === plan.slug &&
-    journal.indexPath === plan.indexPath &&
-    journal.indexEntry === plan.indexEntry
-  );
-}
-
-function isEexist(error: unknown): boolean {
-  const candidate = error as { code?: string; message?: string };
-  return candidate?.code === "EEXIST" || candidate?.message?.includes("EEXIST") === true;
-}
+export const completeRetryCommand = (id: string): string => `re-run jspace add (journal ${id} cleanup pending)`;
 
 function safeUnlinkIfIdentity(path: string, expectedHash: string, ops: IngestFileOps): { removed: boolean; changed: boolean } {
   if (!existsSync(path)) return { removed: false, changed: false };
-  let actual: string;
-  try {
-    actual = sha256File(path);
-  } catch {
-    return { removed: false, changed: true };
-  }
-  if (actual !== expectedHash) return { removed: false, changed: true };
+  try { if (sha256File(path) !== expectedHash) return { removed: false, changed: true }; }
+  catch { return { removed: false, changed: true }; }
   ops.unlink(path);
   return { removed: true, changed: false };
 }
 
 export function beginIngest(root: string, plan: IngestPlan, ops: IngestFileOps): BeginResult {
-  return withIngestMutationLock(root, () => beginIngestImpl(root, plan, ops));
-}
-
-function beginIngestImpl(root: string, plan: IngestPlan, ops: IngestFileOps): BeginResult {
-  const journals = readJournals(root).records.filter(
-    (journal): journal is IngestJournalV2 => journal.schema_version === 2,
-  );
-  if (!existsSync(plan.source)) {
-    const cleanup = journals.find((journal) => isCleanupPending(journal) && journal.source === plan.source);
+  return withIngestMutationLock(root, () => {
+    const journals = readJournals(root).records.filter((j): j is IngestJournalV2 => j.schema_version === 2);
+    if (!existsSync(plan.source)) {
+      const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source);
+      if (cleanup) return { kind: "cleanup-pending", journal: cleanup };
+      throw new Error(`ingest: source not found: ${plan.source}`);
+    }
+    const sourceHash = sha256File(plan.source);
+    const committed = journals.find((j) => j.status === "committed" && j.sourceHash === sourceHash);
+    if (committed) return { kind: "duplicate", journal: committed };
+    const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source && j.sourceHash === sourceHash);
     if (cleanup) return { kind: "cleanup-pending", journal: cleanup };
-    throw new Error(`ingest: source not found: ${plan.source}`);
-  }
-  const sourceHash = sha256File(plan.source);
 
-  const committed = journals.find(
-    (journal) => journal.status === "committed" && journal.sourceHash === sourceHash,
-  );
-  if (committed) return { kind: "duplicate", journal: committed };
+    const same = (j: IngestJournalV2): boolean =>
+      j.source === plan.source && j.sourceHash === sourceHash && j.target === plan.target &&
+      j.relPath === plan.relPath && j.ownerKind === plan.ownerKind && j.ownerId === plan.ownerId &&
+      j.slug === plan.slug && j.indexPath === plan.indexPath && j.indexEntry === plan.indexEntry;
 
-  const cleanup = journals.find(
-    (journal) => isCleanupPending(journal) && journal.source === plan.source && journal.sourceHash === sourceHash,
-  );
-  if (cleanup) return { kind: "cleanup-pending", journal: cleanup };
+    const inProgress = journals.find((j) => (j.status === "staged" || j.status === "gbrain" || j.status === "index") && same(j));
+    if (inProgress) return { kind: "resume", journal: inProgress };
+    const failed = journals.find((j) => j.status === "failed" && !isCleanupPending(j) && !isCleanRollback(j) && j.source === plan.source && j.sourceHash === sourceHash);
+    if (failed) return { kind: "failed", journal: failed };
 
-  const inProgress = journals.find(
-    (journal) =>
-      (journal.status === "staged" || journal.status === "gbrain" || journal.status === "index") &&
-      samePlan(journal, plan, sourceHash),
-  );
-  if (inProgress) return { kind: "resume", journal: inProgress };
+    if (existsSync(plan.target)) return { kind: "target-exists" };
+    try { ops.copyFileExclusive(plan.source, plan.target); }
+    catch (err) { if (isEexist(err) || existsSync(plan.target)) return { kind: "target-exists" }; throw err; }
 
-  const failed = journals.find(
-    (journal) =>
-      journal.status === "failed" &&
-      !isCleanupPending(journal) &&
-      !isCleanlyRolledBack(journal) &&
-      journal.source === plan.source &&
-      journal.sourceHash === sourceHash,
-  );
-  if (failed) return { kind: "failed", journal: failed };
+    let targetHash: string;
+    try { targetHash = sha256File(plan.target); }
+    catch (err) { throw new Error(`ingest: could not hash staged target ${plan.target}: ${(err as Error).message}`); }
+    if (targetHash !== sourceHash) throw new Error(`ingest: staged target content differs from source (${plan.target}); both copies preserved`);
 
-  if (existsSync(plan.target)) return { kind: "target-exists" };
-  try {
-    ops.copyFileExclusive(plan.source, plan.target);
-  } catch (error) {
-    if (isEexist(error) || existsSync(plan.target)) return { kind: "target-exists" };
-    throw error;
-  }
-
-  let targetHash: string;
-  try {
-    targetHash = sha256File(plan.target);
-  } catch (error) {
-    // The target's bytes cannot be proven; preserve it for inspection.
-    throw new Error(`ingest: could not hash staged target ${plan.target}: ${(error as Error).message}`);
-  }
-  if (targetHash !== sourceHash) {
-    // Unexpected copy mutation: never delete either copy without evidence.
-    throw new Error(
-      `ingest: staged target content differs from source (${plan.target}); both copies were preserved`,
-    );
-  }
-
-  const journal: IngestJournalV2 = {
-    schema_version: 2,
-    id: crypto.randomUUID(),
-    source: plan.source,
-    target: plan.target,
-    relPath: plan.relPath,
-    ownerKind: plan.ownerKind,
-    ownerId: plan.ownerId,
-    slug: plan.slug,
-    indexPath: plan.indexPath,
-    indexEntry: plan.indexEntry,
-    sourceHash,
-    targetHash,
-    status: "staged",
-    createdAt: localStamp(),
-    updatedAt: localStamp(),
-  };
-  try {
-    writeJournal(root, journal);
-  } catch (error) {
-    const cleanupResult = safeUnlinkIfIdentity(plan.target, sourceHash, ops);
-    if (cleanupResult.changed) {
-      throw new Error(
-        `ingest: journal write failed and the staged target changed; both copies were preserved: ${(error as Error).message}`,
-      );
+    const now = localStamp();
+    const journal: IngestJournalV2 = { schema_version: 2, id: crypto.randomUUID(), ...plan, sourceHash, targetHash, status: "staged", createdAt: now, updatedAt: now };
+    try { writeJournal(root, journal); }
+    catch (err) {
+      if (safeUnlinkIfIdentity(plan.target, sourceHash, ops).changed) {
+        throw new Error(`ingest: journal write failed and staged target changed; both copies preserved: ${(err as Error).message}`);
+      }
+      throw err;
     }
-    throw error;
-  }
-  return { kind: "created", journal };
+    return { kind: "created", journal };
+  });
 }
 
-function assertAdvanceable(journal: IngestJournalV2, step: "gbrain" | "index"): void {
-  if (journal.status === "failed") {
-    if (isCleanupPending(journal)) {
-      throw new Error(`ingest ${journal.id}: source cleanup pending; run "${completeRetryCommand(journal.id)}" first`);
-    }
-    throw new Error(`ingest ${journal.id} is failed; resolve or roll back the journal first`);
-  }
-  const expected = step === "gbrain" ? "staged" : "gbrain";
-  if (journal.status !== expected) {
-    throw new Error(`ingest ${journal.id}: cannot advance to ${step} from ${journal.status}`);
-  }
-}
-
-export async function advanceIngest(
-  root: string,
-  id: string,
-  step: "gbrain" | "index",
-  verify: IngestVerifier,
-): Promise<IngestJournalV2> {
+export async function advanceIngest(root: string, id: string, step: "gbrain" | "index", verify: IngestVerifier): Promise<IngestJournalV2> {
   return withIngestMutationLockAsync(root, async () => {
-    const journal = readJournalV2(root, id);
-    assertAdvanceable(journal, step);
-    const evidence = await verify(journal);
-    const updated = withStamp({
-      ...journal,
-      status: step,
-      ...(step === "gbrain"
-        ? { gbrainEvidence: evidence as IngestGbrainEvidence }
-        : { indexEvidence: evidence as IngestIndexEvidence }),
-    });
+    const j = readJournalV2(root, id);
+    if (j.status === "failed") {
+      throw new Error(isCleanupPending(j) ? `ingest ${id}: source cleanup pending; run "${completeRetryCommand(id)}" first` : `ingest ${id} is failed; resolve or roll back first`);
+    }
+    if (j.status !== (step === "gbrain" ? "staged" : "gbrain")) throw new Error(`ingest ${id}: cannot advance to ${step} from ${j.status}`);
+    const ev = await verify(j);
+    const updated = withStamp({ ...j, status: step, ...(step === "gbrain" ? { gbrainEvidence: ev as IngestGbrainEvidence } : { indexEvidence: ev as IngestIndexEvidence }) });
     writeJournal(root, updated);
     return updated;
   });
 }
 
-function failedJournal(
-  journal: IngestJournalV2,
-  failedStep: IngestStep,
-  reason: string,
-): IngestJournalV2 {
-  return withStamp({
-    ...journal,
-    status: "failed",
-    failedStep,
-    failureReason: reason,
-  });
-}
-
-function verifyIndexLine(journal: IngestJournalV2, ops: IngestFileOps): { contentHash: string } {
-  let content: string;
-  try {
-    content = ops.readIndex(journal.indexPath);
-  } catch (error) {
-    throw new Error(`index ${journal.indexPath} is not readable: ${(error as Error).message}`);
-  }
-  const expected = {
-    ownerRoot: ownerRootFromIndexPath(journal.indexPath),
-    relPath: journal.relPath,
-    slug: journal.slug,
-  };
-  if (!isCurrentOwnershipLine(content, journal.indexEntry, expected)) {
-    throw new Error(
-      `index ${journal.indexPath} does not contain the exact planned line as a valid current ownership row for ${journal.relPath} (${journal.slug}): ${journal.indexEntry}`,
-    );
-  }
-  return { contentHash: createHash("sha256").update(content).digest("hex") };
-}
-
 export function completeIngest(
-  root: string,
-  id: string,
-  ops: IngestFileOps,
-  write: JournalWriter = writeJournal,
-  refreshedGbrainEvidence?: IngestGbrainEvidence,
+  root: string, id: string, ops: IngestFileOps, write: JournalWriter = writeJournal, refreshedGbrainEvidence?: IngestGbrainEvidence,
 ): CompleteResult {
-  return withIngestMutationLock(root, () =>
-    completeIngestImpl(root, id, ops, write, refreshedGbrainEvidence),
-  );
-}
-
-function completeIngestImpl(
-  root: string,
-  id: string,
-  ops: IngestFileOps,
-  write: JournalWriter,
-  refreshedGbrainEvidence: IngestGbrainEvidence | undefined,
-): CompleteResult {
-  const journal = readJournalV2(root, id);
-  const cleanupPending = isCleanupPending(journal);
-  if (journal.status !== "index" && !cleanupPending) {
-    throw new Error(
-      `ingest ${id}: cannot complete from ${journal.status}${journal.failedStep ? ` (failedStep=${journal.failedStep})` : ""}; only index or cleanup-pending may be completed`,
-    );
-  }
-  const gbrainEvidence = refreshedGbrainEvidence ?? journal.gbrainEvidence;
-  if (!gbrainEvidence || !journal.indexEvidence) {
-    throw new Error(`ingest ${id}: completion requires verified gbrain and index evidence`);
-  }
-  if (
-    gbrainEvidence.slug !== journal.slug ||
-    gbrainEvidence.ownerKind !== journal.ownerKind ||
-    gbrainEvidence.ownerId !== journal.ownerId ||
-    gbrainEvidence.relPath !== journal.relPath
-  ) {
-    throw new Error(`ingest ${id}: refreshed gbrain evidence does not match the journal plan`);
-  }
-  if (gbrainEvidence.sourceSha256 !== undefined && gbrainEvidence.sourceSha256 !== journal.targetHash) {
-    throw new Error(
-      `ingest ${id}: refreshed gbrain evidence source_sha256 does not match the journal targetHash`,
-    );
-  }
-  const recordedDigest = journal.gbrainEvidence?.sourceSha256;
-  if (recordedDigest !== undefined && gbrainEvidence.sourceSha256 !== recordedDigest) {
-    throw new Error(
-      `ingest ${id}: refreshed gbrain evidence source_sha256 does not match the recorded gbrain checkpoint`,
-    );
-  }
-
-  const block = (reason: string): CompleteResult => {
-    const blocked = failedJournal(journal, "index", reason);
-    try {
-      write(root, blocked);
-    } catch {
-      // Keep the original durable state; the next command reports the same issue.
+  return withIngestMutationLock(root, () => {
+    const j = readJournalV2(root, id), cleanupPending = isCleanupPending(j);
+    if (j.status !== "index" && !cleanupPending) throw new Error(`ingest ${id}: cannot complete from ${j.status}`);
+    const gb = refreshedGbrainEvidence ?? j.gbrainEvidence;
+    if (!gb || !j.indexEvidence) throw new Error(`ingest ${id}: completion requires verified gbrain and index evidence`);
+    if (gb.slug !== j.slug || gb.ownerKind !== j.ownerKind || gb.ownerId !== j.ownerId || gb.relPath !== j.relPath) {
+      throw new Error(`ingest ${id}: refreshed gbrain evidence does not match journal plan`);
     }
-    return { kind: "blocked", journal: blocked, error: new Error(reason) };
-  };
-
-  if (!existsSync(journal.target)) {
-    return block(`staged target is missing: ${journal.target}; source and journal were preserved`);
-  }
-  let targetHash: string;
-  try {
-    targetHash = sha256File(journal.target);
-  } catch (error) {
-    return block(`staged target is unreadable: ${(error as Error).message}`);
-  }
-  if (targetHash !== journal.targetHash) {
-    return block(`staged target changed after begin (${journal.target}); both copies were preserved`);
-  }
-
-  try {
-    verifyIndexLine(journal, ops);
-  } catch (error) {
-    return block((error as Error).message);
-  }
-
-  if (existsSync(journal.source)) {
-    let sourceHash: string;
-    try {
-      sourceHash = sha256File(journal.source);
-    } catch (error) {
-      return block(`inbox source is unreadable: ${(error as Error).message}`);
+    if (gb.sourceSha256 !== undefined && gb.sourceSha256 !== j.targetHash) {
+      throw new Error(`ingest ${id}: refreshed gbrain evidence source_sha256 mismatches targetHash`);
     }
-    if (sourceHash !== journal.sourceHash) {
-      return block(`inbox source changed after begin (${journal.source}); both copies were preserved`);
+    if (j.gbrainEvidence?.sourceSha256 !== undefined && gb.sourceSha256 !== j.gbrainEvidence.sourceSha256) {
+      throw new Error(`ingest ${id}: refreshed gbrain evidence source_sha256 does not match the recorded gbrain checkpoint`);
     }
-  } else if (!cleanupPending) {
-    return block(`inbox source disappeared before verified cleanup (${journal.source}); target was preserved`);
-  }
 
-  let pending = journal;
-  if (!cleanupPending) {
-    pending = withStamp({
-      ...journal,
-      gbrainEvidence,
-      status: "failed",
-      failedStep: "committed",
-      failureReason: "source cleanup pending",
-    });
-    try {
-      write(root, pending);
-    } catch (error) {
-      throw new Error(
-        `ingest ${id}: could not record cleanup-pending (journal is still index); retry ${completeRetryCommand(id)}: ${(error as Error).message}`,
-      );
-    }
-  }
+    const block = (reason: string): CompleteResult => {
+      const blocked = withStamp({ ...j, status: "failed" as const, failedStep: "index" as IngestStep, failureReason: reason });
+      try { write(root, blocked); } catch { /* preserve durable state */ }
+      return { kind: "blocked", journal: blocked, error: new Error(reason) };
+    };
 
-  if (existsSync(pending.source)) {
+    if (!existsSync(j.target)) return block(`staged target is missing: ${j.target}; source and journal were preserved`);
+    try { if (sha256File(j.target) !== j.targetHash) return block(`staged target changed after begin (${j.target}); both copies were preserved`); }
+    catch (err) { return block(`staged target unreadable: ${(err as Error).message}`); }
+
     try {
-      ops.unlink(pending.source);
-    } catch (error) {
-      const reason = `source cleanup pending: ${(error as Error).message}`;
-      const recorded = withStamp({ ...pending, failureReason: reason });
-      try {
-        write(root, recorded);
-      } catch {
-        // The pre-unlink cleanup-pending record is already durable.
+      const content = ops.readIndex(j.indexPath);
+      if (!isCurrentOwnershipLine(content, j.indexEntry, { ownerRoot: ownerRootFromIndexPath(j.indexPath), relPath: j.relPath, slug: j.slug })) {
+        return block(`index ${j.indexPath} missing exact ownership row for ${j.relPath} (${j.slug}): ${j.indexEntry}`);
       }
-      return { kind: "cleanup-pending", journal: recorded, error: new Error((error as Error).message) };
-    }
-  }
+    } catch (err) { return block(`index ${j.indexPath} unreadable: ${(err as Error).message}`); }
 
-  const committed = withStamp({
-    ...pending,
-    gbrainEvidence,
-    status: "committed",
-    failedStep: undefined,
-    failureReason: undefined,
+    if (existsSync(j.source)) {
+      try { if (sha256File(j.source) !== j.sourceHash) return block(`inbox source changed after begin (${j.source}); both copies were preserved`); }
+      catch (err) { return block(`inbox source unreadable: ${(err as Error).message}`); }
+    } else if (!cleanupPending) {
+      return block(`inbox source disappeared before verified cleanup (${j.source}); target preserved`);
+    }
+
+    let pending = j;
+    if (!cleanupPending) {
+      pending = withStamp({ ...j, gbrainEvidence: gb, status: "failed", failedStep: "committed", failureReason: "source cleanup pending" });
+      try { write(root, pending); }
+      catch (err) { throw new Error(`ingest ${id}: could not record cleanup-pending: ${(err as Error).message}`); }
+    }
+    if (existsSync(pending.source)) {
+      try { ops.unlink(pending.source); }
+      catch (err) {
+        const rec = withStamp({ ...pending, failureReason: `source cleanup pending: ${(err as Error).message}` });
+        try { write(root, rec); } catch { /* already durable */ }
+        return { kind: "cleanup-pending", journal: rec, error: new Error((err as Error).message) };
+      }
+    }
+    const committed = withStamp({ ...pending, gbrainEvidence: gb, status: "committed", failedStep: undefined, failureReason: undefined });
+    try { write(root, committed); } catch (err) { return { kind: "cleanup-pending", journal: pending, error: new Error((err as Error).message) }; }
+    return { kind: "committed", journal: committed };
   });
-  try {
-    write(root, committed);
-  } catch (error) {
-    return { kind: "cleanup-pending", journal: pending, error: new Error((error as Error).message) };
-  }
-  return { kind: "committed", journal: committed };
 }
 
-export function failIngest(
-  root: string,
-  id: string,
-  reason: string,
-  ops: IngestFileOps,
-): IngestJournalV2 {
-  return withIngestMutationLock(root, () => failIngestImpl(root, id, reason, ops));
-}
-
-function failIngestImpl(
-  root: string,
-  id: string,
-  reason: string,
-  ops: IngestFileOps,
-): IngestJournalV2 {
-  const journal = readJournalV2(root, id);
-  if (journal.status === "committed") throw new Error(`ingest ${id} is already committed`);
-  if (isCleanupPending(journal)) {
-    throw new Error(`ingest ${id}: source cleanup pending; run "${completeRetryCommand(id)}" first`);
-  }
-  if (journal.status === "failed") throw new Error(`ingest ${id} is already failed`);
-
-  let failureReason = reason;
-  if (journal.status === "staged") {
-    const cleanup = safeUnlinkIfIdentity(journal.target, journal.targetHash, ops);
-    if (cleanup.changed) {
-      failureReason += "; staged target changed and was preserved alongside the inbox source";
-    }
-  }
-  const failed = failedJournal(journal, journal.status as IngestStep, failureReason);
-  writeJournal(root, failed);
-  return failed;
+export function failIngest(root: string, id: string, reason: string, ops: IngestFileOps): IngestJournalV2 {
+  return withIngestMutationLock(root, () => {
+    const j = readJournalV2(root, id);
+    if (j.status === "committed" || j.status === "failed") throw new Error(`ingest ${id} is already ${j.status}`);
+    if (isCleanupPending(j)) throw new Error(`ingest ${id}: source cleanup pending; run "${completeRetryCommand(id)}" first`);
+    const extra = j.status === "staged" && safeUnlinkIfIdentity(j.target, j.targetHash, ops).changed ? "; staged target changed and was preserved" : "";
+    const failed = withStamp({ ...j, status: "failed" as const, failedStep: j.status as IngestStep, failureReason: reason + extra });
+    writeJournal(root, failed);
+    return failed;
+  });
 }
 
 export function rollbackIngest(root: string, id: string, ops: IngestFileOps): IngestJournalV2 {
-  return withIngestMutationLock(root, () => rollbackIngestImpl(root, id, ops));
-}
-
-function rollbackIngestImpl(root: string, id: string, ops: IngestFileOps): IngestJournalV2 {
-  const journal = readJournalV2(root, id);
-  if (journal.status === "committed") throw new Error(`ingest ${id} is already committed`);
-  if (isCleanupPending(journal)) {
-    throw new Error(`ingest ${id}: source cleanup pending; run "${completeRetryCommand(id)}" first`);
-  }
-  if (journal.status === "failed") throw new Error(`ingest ${id} is already failed`);
-  if (journal.status === "gbrain" || journal.status === "index") {
-    throw new Error(`ingest ${id}: gbrain page already written; rollback would orphan it — continue or repair manually`);
-  }
-
-  const cleanup = safeUnlinkIfIdentity(journal.target, journal.targetHash, ops);
-  const failed = failedJournal(
-    journal,
-    "staged",
-    cleanup.changed
-      ? "rollback refused: staged target changed; both copies were preserved"
-      : "rolled back",
-  );
-  writeJournal(root, failed);
-  return failed;
-}
-
-export function resumableJournals(root: string): IngestJournalV2[] {
-  return readJournals(root).records.filter((journal): journal is IngestJournalV2 => {
-    if (journal.schema_version !== 2) return false;
-    if (journal.status !== "staged" && journal.status !== "gbrain" && journal.status !== "index") return false;
-    if (!existsSync(journal.source)) return false;
-    try {
-      return sha256File(journal.source) === journal.sourceHash;
-    } catch {
-      return false;
-    }
+  return withIngestMutationLock(root, () => {
+    const j = readJournalV2(root, id);
+    if (j.status === "committed" || j.status === "failed") throw new Error(`ingest ${id} is already ${j.status}`);
+    if (j.status === "gbrain" || j.status === "index") throw new Error(`ingest ${id}: gbrain page already written; continue or repair manually`);
+    const { changed } = safeUnlinkIfIdentity(j.target, j.targetHash, ops);
+    const failed = withStamp({ ...j, status: "failed" as const, failedStep: "staged" as const, failureReason: changed ? "rollback refused: staged target changed; both copies were preserved" : "rolled back" });
+    writeJournal(root, failed);
+    return failed;
   });
 }
+
+export const resumableJournals = (root: string): IngestJournalV2[] =>
+  readJournals(root).records.filter((j): j is IngestJournalV2 => {
+    if (j.schema_version !== 2 || (j.status !== "staged" && j.status !== "gbrain" && j.status !== "index") || !existsSync(j.source)) return false;
+    try { return sha256File(j.source) === j.sourceHash; } catch { return false; }
+  });

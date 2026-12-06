@@ -13,8 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GbrainDeps, GbrainPageResult } from "../../core/contracts/gbrain.ts";
 import { readEnvelopes } from "../pending/envelope.ts";
-import { readJournals } from "./journal.ts";
-import { ingestList, ingestRun, ingestStatus } from "./use-cases.ts";
+import { readJournal, readJournals } from "./journal.ts";
+import { ingestRun } from "./use-cases.ts";
 
 let workbench: string;
 let filehub: string;
@@ -426,10 +426,8 @@ test("ingestRun refuses unrelated existing page on create and recovers matching 
   expect((resumeRes.data as { outcome: string }).outcome).toBe("committed");
   expect(resumeMock.putCalls).toHaveLength(0);
   expect(existsSync(source2)).toBe(false);
-  const status = ingestStatus(workbench, journal.id, true);
-  expect((status.data as { status: string }).status).toBe("committed");
-  const list = ingestList(workbench, true);
-  expect((list.data as { journals: unknown[] }).journals).toHaveLength(2);
+  expect(readJournal(workbench, journal.id).status).toBe("committed");
+  expect(readJournals(workbench).records).toHaveLength(2);
 });
 
 test("ingestRun forwards --expected-revision to putPage and pending replace fallback", async () => {
