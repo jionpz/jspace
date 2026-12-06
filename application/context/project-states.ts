@@ -1,84 +1,30 @@
-// application/context/project-states.ts — project status collection for the
-// session-start injection leg (R3). Unlike the synchronous workbench collectors
-// (domains/pending/cron/inbox), this one reads gbrain through the async
-// GbrainDeps port with a short per-call timeout: a stalled gbrain must never
-// block a harness hook (settings.json caps session-start at 10s).
-//
-// Two read purposes are kept apart on purpose:
-//   * full audits (`application/gbrain/page-inventory.ts`) walk `updated_asc`
-//     keyset pages with no deadline;
-//   * "recent" selection here reads a bounded `updated_desc` window and reports
-//     complete / partial / failed instead of pretending a page is the whole set.
-// A failure never throws; it becomes a typed status the payload can show.
-import type {
-  GbrainDeps,
-  GbrainErrorCode,
-  GbrainListResult,
-  GbrainListRow,
-} from "../../core/contracts/gbrain.ts";
-import {
-  PROJECT_STATE_SLUG,
-  listProjectStates,
-  parseStateCard,
-  stripFrontmatter,
-  type ProjectOverview,
-  type ProjectStateInventory,
-} from "../gbrain/project-state-cards.ts";
+// application/context/project-states.ts — bounded recent gbrain collectors for session-start.
+import type { GbrainDeps, GbrainErrorCode, GbrainListResult, GbrainListRow } from "../../core/contracts/gbrain.ts";
 import { classifyMemoryPage, memoryRole } from "../../core/contracts/memory.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
+import {
+  listProjectStates, parseStateCard, PROJECT_STATE_SLUG, stripFrontmatter,
+  type ProjectOverview, type ProjectStateInventory,
+} from "../gbrain/project-state-cards.ts";
 
 export { listProjectStates, parseStateCard, type ProjectOverview, type ProjectStateInventory };
 
-/** Max project state cards surfaced in the session-start injection line. */
 export const MAX_ACTIVE_PROJECTS = 8;
-
-/** Max workbench preference cards surfaced in the session-start injection line.
- *  Independent of MAX_ACTIVE_PROJECTS — profiles must not crowd out projects. */
 export const MAX_ACTIVE_PROFILES = 4;
-
-/** Per-call gbrain budget — short so a stuck gbrain releases the hook fast;
- *  far under the 10s session-start hook cap even with a retry. */
+export const MAX_RECENT_KNOWLEDGE = 5;
 export const PROJECT_COLLECT_TIMEOUT_MS = 2000;
-
-/** Absolute read deadline shared by the three collectors in one session-start.
- *  Not `2s × pages`: a single slow request may consume the rest of the budget,
- *  after which no new call is dispatched. Leaves ~6s for process kill grace and
- *  payload rendering under the 10s hook cap. */
 export const CONTEXT_READ_DEADLINE_MS = 4000;
-
-/** Total body reads the three collectors may spend together. A page of 100
- *  candidates must not become 100 process spawns. */
 export const CONTEXT_CANDIDATE_TOTAL = 32;
-
-/** Per-dimension share of the candidate budget, so one dimension cannot starve
- *  the others. */
-export const CONTEXT_CANDIDATE_LIMITS: Record<ContextCollectorKind, number> = {
-  projects: 12,
-  profiles: 8,
-  knowledge: 12,
-};
-
-/** Candidate reads reserved per accounting chunk. The reads inside a chunk are
- *  dispatched serially; the three collectors themselves run in parallel, each
- *  making its own adapter calls against the shared deadline. The chunk only
- *  bounds how much candidate quota one collector reserves before it re-checks
- *  its target, so a 100-row candidate list cannot quietly consume the whole
- *  32-read budget and an unneeded body read is never dispatched.
- *
- *  Measured on the live workbench (2026-10-20): one full session-start read
- *  takes 2.46s end-to-end and renders a 4087-byte payload, inside the 4s
- *  shared deadline. */
 export const CANDIDATE_RESERVE_CHUNK = 12;
+export const CONTEXT_CANDIDATE_LIMITS: Record<ContextCollectorKind, number> = { projects: 12, profiles: 8, knowledge: 12 };
 
-/** Page size per collector, unchanged from the single-page implementation. */
 const PAGE_SIZE: Record<ContextCollectorKind, number> = { projects: 100, profiles: 100, knowledge: 50 };
-
-/** A recent window never reads more than two pages. */
 const MAX_PAGES = 2;
+const PROFILE_SLUG = /^profile\/[^/]+$/;
+const RECENT_KNOWLEDGE_SLUG = /^project\/[^/]+\/(?:decisions|lessons)\//;
 
 export type ContextCollectorKind = "projects" | "profiles" | "knowledge";
 export type ContextReadStatus = "complete" | "partial" | "failed";
-
 export type ContextReadIssue =
   | { kind: "list_error"; code: GbrainErrorCode }
   | { kind: "later_list_error"; code: GbrainErrorCode }
@@ -91,462 +37,171 @@ export type ContextReadIssue =
   | { kind: "page_read_error"; count: number; codes: GbrainErrorCode[] }
   | { kind: "unexpected"; message: string };
 
-export interface ContextReadStats {
-  pagesRead: number;
-  rowsScanned: number;
-  candidatesRead: number;
-}
-
-export interface ContextCollection<T> {
-  items: T[];
-  status: ContextReadStatus;
-  issues: ContextReadIssue[];
-  stats: ContextReadStats;
-}
-
-/** Lightweight projection carried on WorkbenchState (the items themselves stay
- *  in their existing arrays). */
-export interface ContextReadSummary {
-  status: ContextReadStatus;
-  issues: ContextReadIssue[];
-  pagesRead: number;
-  rowsScanned: number;
-}
-
-export function toContextReadSummary(collection: ContextCollection<unknown>): ContextReadSummary {
-  return {
-    status: collection.status,
-    issues: collection.issues,
-    pagesRead: collection.stats.pagesRead,
-    rowsScanned: collection.stats.rowsScanned,
-  };
-}
-
-/** Boundary defense: a collector that somehow throws still becomes a typed
- *  failed collection instead of an empty list that looks like "no data". */
-export function failedCollection<T>(message: string): ContextCollection<T> {
-  return {
-    items: [],
-    status: "failed",
-    issues: [{ kind: "unexpected", message }],
-    stats: { pagesRead: 0, rowsScanned: 0, candidatesRead: 0 },
-  };
-}
-
-/** Boundary defense: a collector that somehow throws still becomes a typed
- *  failed summary instead of an empty list that looks like "no data". */
-export function failedReadSummary(message: string): ContextReadSummary {
-  return {
-    status: "failed",
-    issues: [{ kind: "unexpected", message }],
-    pagesRead: 0,
-    rowsScanned: 0,
-  };
-}
-
-/** Shared budget for one session-start read: a monotonic deadline plus an
- *  atomically reserved candidate-read quota. */
+export interface ContextReadStats { pagesRead: number; rowsScanned: number; candidatesRead: number; }
+export interface ContextCollection<T> { items: T[]; status: ContextReadStatus; issues: ContextReadIssue[]; stats: ContextReadStats; }
+export interface ContextReadSummary { status: ContextReadStatus; issues: ContextReadIssue[]; pagesRead: number; rowsScanned: number; }
 export interface ContextReadBudget {
   readonly deadlineAt: number;
   hasTime(): boolean;
   remainingMs(): number;
   elapsedMs(): number;
-  /** Timeout for the next call: never more than the adapter cap, never more
-   *  than what is left of the deadline. */
   callTimeoutMs(): number;
-  /** Reserve up to `wanted` body reads for `kind`; returns how many were
-   *  granted (0 once the total or per-dimension quota is spent). */
   reserveCandidates(kind: ContextCollectorKind, wanted: number): number;
 }
-
 export interface ContextReadBudgetOptions {
-  deadlineMs?: number;
-  totalCandidates?: number;
-  perCollector?: Partial<Record<ContextCollectorKind, number>>;
-  /** Injectable clock for tests. */
-  now?: () => number;
+  deadlineMs?: number; totalCandidates?: number; perCollector?: Partial<Record<ContextCollectorKind, number>>; now?: () => number;
 }
+export interface ProjectState { id: string; summary: string; updatedAt: string; }
+export interface CollectActiveProjectsOptions { excludeProjectIds?: ReadonlySet<string>; budget?: ContextReadBudget; }
+export interface ProfileState { theme: string; summary: string; updatedAt: string; }
+export interface RecentKnowledgeEntry { slug: string; summary: string; updatedAt: string; }
+
+export const toContextReadSummary = (c: ContextCollection<unknown>): ContextReadSummary =>
+  ({ status: c.status, issues: c.issues, pagesRead: c.stats.pagesRead, rowsScanned: c.stats.rowsScanned });
+
+export const failedCollection = <T>(message: string): ContextCollection<T> =>
+  ({ items: [], status: "failed", issues: [{ kind: "unexpected", message }], stats: { pagesRead: 0, rowsScanned: 0, candidatesRead: 0 } });
+
+export const failedReadSummary = (message: string): ContextReadSummary =>
+  ({ status: "failed", issues: [{ kind: "unexpected", message }], pagesRead: 0, rowsScanned: 0 });
 
 export function createContextReadBudget(opts: ContextReadBudgetOptions = {}): ContextReadBudget {
-  const now = opts.now ?? (() => Date.now());
-  const startedAt = now();
+  const now = opts.now ?? (() => Date.now()), startedAt = now();
   const deadlineAt = startedAt + (opts.deadlineMs ?? CONTEXT_READ_DEADLINE_MS);
   const total = opts.totalCandidates ?? CONTEXT_CANDIDATE_TOTAL;
   const per: Record<ContextCollectorKind, number> = { ...CONTEXT_CANDIDATE_LIMITS, ...opts.perCollector };
   let usedTotal = 0;
-  const usedByKind: Record<ContextCollectorKind, number> = { projects: 0, profiles: 0, knowledge: 0 };
-
+  const used: Record<ContextCollectorKind, number> = { projects: 0, profiles: 0, knowledge: 0 };
   return {
     deadlineAt,
     hasTime: () => now() < deadlineAt,
     remainingMs: () => Math.max(0, deadlineAt - now()),
     elapsedMs: () => Math.max(0, now() - startedAt),
-    callTimeoutMs: () => {
-      const remaining = Math.floor(deadlineAt - now());
-      return Math.max(1, Math.min(PROJECT_COLLECT_TIMEOUT_MS, remaining));
-    },
+    callTimeoutMs: () => Math.max(1, Math.min(PROJECT_COLLECT_TIMEOUT_MS, Math.floor(deadlineAt - now()))),
     reserveCandidates(kind, wanted) {
       if (wanted <= 0) return 0;
-      const available = Math.min(wanted, total - usedTotal, per[kind] - usedByKind[kind]);
-      if (available <= 0) return 0;
-      usedTotal += available;
-      usedByKind[kind] += available;
-      return available;
+      const avail = Math.min(wanted, total - usedTotal, per[kind] - used[kind]);
+      if (avail <= 0) return 0;
+      usedTotal += avail; used[kind] += avail;
+      return avail;
     },
   };
 }
 
-export interface ProjectState {
-  /** ascii project id (slug namespace `project/<id>/state`). */
-  id: string;
-  /** First line of the state card's "现在到哪了" section, else the title. */
-  summary: string;
-  /** updated_at date (YYYY-MM-DD) from gbrain list. */
-  updatedAt: string;
+export const parseNoteTags = (body: string): string[] => parseMarkdown(body).tags;
+export const isArchivedGbrainNote = (body: string): boolean => parseNoteTags(body).includes("status:archived");
+
+interface RecentSpec<T> {
+  kind: ContextCollectorKind; tag: string; pageSize: number; maxPages: number; target: number;
+  matches: (row: GbrainListRow) => boolean; acceptsBody: (body: string, row: GbrainListRow) => boolean; build: (row: GbrainListRow, content: string | undefined) => T;
 }
 
-export interface CollectActiveProjectsOptions {
-  /** hub.json projects with status archived — excluded even when the state card
-   *  lacks a status:archived tag (registry truth for ended projects). Excluded
-   *  before the body read, so needing no candidate budget. */
-  excludeProjectIds?: ReadonlySet<string>;
-  /** Shared with the other collectors in one session-start read. */
-  budget?: ContextReadBudget;
-}
-
-export interface ProfileState {
-  /** Theme segment of slug `profile/<主题>` (may be Chinese). */
-  theme: string;
-  /** First non-heading content line after frontmatter, else "". */
-  summary: string;
-  /** updated_at date (YYYY-MM-DD) from gbrain list. */
-  updatedAt: string;
-}
-
-/** Parse the `tags:` entry from a gbrain note frontmatter via the canonical
- *  core/markdown parser. */
-export function parseNoteTags(body: string): string[] {
-  return parseMarkdown(body).tags;
-}
-
-/** True when the note carries `status:archived` (retrieval-side lifecycle tag). */
-export function isArchivedGbrainNote(body: string): boolean {
-  return parseNoteTags(body).includes("status:archived");
-}
-
-interface RecentCollectSpec<T> {
-  kind: ContextCollectorKind;
-  tag: string;
-  pageSize: number;
-  maxPages: number;
-  target: number;
-  /** Namespace / registry filter. Runs before any body read. */
-  matches: (row: GbrainListRow) => boolean;
-  /** Lifecycle filter. Runs on the fetched body; an unreadable body is kept.
-   *  Receives the row so a rule can combine slug with frontmatter tags — the
-   *  shared canonical/derived classifier needs both. */
-  acceptsBody: (body: string, row: GbrainListRow) => boolean;
-  build: (row: GbrainListRow, content: string | undefined) => T;
-}
-
-const PROFILE_SLUG = /^profile\/[^/]+$/;
-const RECENT_KNOWLEDGE_SLUG = /^project\/[^/]+\/(?:decisions|lessons)\//;
-
-/** Bounded "most recent" collection shared by the three dimensions.
- *
- *  Order of operations is the contract: namespace filter → body read →
- *  lifecycle filter → slot backfill. Skipped rows never consume a slot, and a
- *  candidate whose body cannot be read is kept (unknown is not "archived").
- *  Status is computed from what actually happened, never from "no items". */
-async function collectRecent<T>(
-  gbrain: GbrainDeps,
-  budget: ContextReadBudget,
-  spec: RecentCollectSpec<T>,
-): Promise<ContextCollection<T>> {
-  const items: T[] = [];
-  const issues: ContextReadIssue[] = [];
-  const stats: ContextReadStats = { pagesRead: 0, rowsScanned: 0, candidatesRead: 0 };
-  const seen = new Set<string>();
-  const readErrorCodes: GbrainErrorCode[] = [];
-  let readErrorCount = 0;
-  let usedSecondPage = false;
-  let drifted = false;
-  let lastBoundary: { updatedAt: string; slug: string } | undefined;
-  let offset: number | undefined;
+async function collectRecent<T>(gbrain: GbrainDeps, budget: ContextReadBudget, spec: RecentSpec<T>): Promise<ContextCollection<T>> {
+  const items: T[] = [], issues: ContextReadIssue[] = [], stats: ContextReadStats = { pagesRead: 0, rowsScanned: 0, candidatesRead: 0 };
+  const seen = new Set<string>(), errCodes: GbrainErrorCode[] = [];
+  let errCount = 0, usedSecondPage = false, drifted = false, lastBound: { updatedAt: string; slug: string } | undefined, offset: number | undefined;
 
   const finish = (status: ContextReadStatus): ContextCollection<T> => {
-    if (readErrorCount > 0) {
-      issues.push({ kind: "page_read_error", count: readErrorCount, codes: [...new Set(readErrorCodes)] });
-      if (status === "complete") status = "partial";
-    }
-    if (drifted) {
-      issues.push({ kind: "page_drift", detail: "desc page boundary repeated or moved forward" });
-      if (status === "complete") status = "partial";
-    }
-    if (usedSecondPage) {
-      issues.push({ kind: "desc_offset", pages: stats.pagesRead });
-      if (status === "complete") status = "partial";
-    }
+    if (errCount > 0) { issues.push({ kind: "page_read_error", count: errCount, codes: [...new Set(errCodes)] }); if (status === "complete") status = "partial"; }
+    if (drifted) { issues.push({ kind: "page_drift", detail: "desc page boundary repeated or moved forward" }); if (status === "complete") status = "partial"; }
+    if (usedSecondPage) { issues.push({ kind: "desc_offset", pages: stats.pagesRead }); if (status === "complete") status = "partial"; }
     return { items, status, issues, stats };
   };
 
   for (;;) {
-    if (stats.pagesRead >= spec.maxPages) {
-      issues.push({ kind: "page_budget", pages: stats.pagesRead });
-      return finish("partial");
-    }
-    if (!budget.hasTime()) {
-      issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() });
-      return finish(stats.pagesRead === 0 ? "failed" : "partial");
-    }
+    if (stats.pagesRead >= spec.maxPages) { issues.push({ kind: "page_budget", pages: stats.pagesRead }); return finish("partial"); }
+    if (!budget.hasTime()) { issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() }); return finish(stats.pagesRead === 0 ? "failed" : "partial"); }
 
     let listed: GbrainListResult;
     try {
-      listed = await gbrain.listPages({
-        tag: spec.tag,
-        limit: spec.pageSize,
-        sort: "updated_desc",
-        ...(offset !== undefined ? { offset } : {}),
-        timeoutMs: budget.callTimeoutMs(),
-      });
-    } catch (e) {
-      issues.push({ kind: "unexpected", message: e instanceof Error ? e.message : String(e) });
-      return finish(stats.pagesRead === 0 ? "failed" : "partial");
-    }
-    if (!listed.ok) {
-      issues.push(
-        stats.pagesRead === 0
-          ? { kind: "list_error", code: listed.code }
-          : { kind: "later_list_error", code: listed.code },
-      );
-      return finish(stats.pagesRead === 0 ? "failed" : "partial");
-    }
+      listed = await gbrain.listPages({ tag: spec.tag, limit: spec.pageSize, sort: "updated_desc", ...(offset !== undefined ? { offset } : {}), timeoutMs: budget.callTimeoutMs() });
+    } catch (e) { issues.push({ kind: "unexpected", message: e instanceof Error ? e.message : String(e) }); return finish(stats.pagesRead === 0 ? "failed" : "partial"); }
+    if (!listed.ok) { issues.push(stats.pagesRead === 0 ? { kind: "list_error", code: listed.code } : { kind: "later_list_error", code: listed.code }); return finish(stats.pagesRead === 0 ? "failed" : "partial"); }
 
-    stats.pagesRead++;
-    stats.rowsScanned += listed.rows.length;
-
-    if (listed.rows.length > 0) {
-      const first = listed.rows[0]!;
-      if (lastBoundary !== undefined) {
-        const repeated =
-          first.updatedAt === lastBoundary.updatedAt && first.slug === lastBoundary.slug;
-        if (repeated || first.updatedAt > lastBoundary.updatedAt) drifted = true;
-      }
-      const last = listed.rows.at(-1)!;
-      lastBoundary = { updatedAt: last.updatedAt, slug: last.slug };
+    stats.pagesRead++; stats.rowsScanned += listed.rows.length;
+    if (listed.rows.length) {
+      const first = listed.rows[0]!, last = listed.rows.at(-1)!;
+      if (lastBound && ((first.updatedAt === lastBound.updatedAt && first.slug === lastBound.slug) || first.updatedAt > lastBound.updatedAt)) drifted = true;
+      lastBound = { updatedAt: last.updatedAt, slug: last.slug };
     }
 
     const candidates: GbrainListRow[] = [];
-    for (const row of listed.rows) {
-      if (seen.has(row.slug)) {
-        drifted = true;
-        continue;
-      }
-      seen.add(row.slug);
-      if (spec.matches(row)) candidates.push(row);
+    for (const r of listed.rows) {
+      if (seen.has(r.slug)) { drifted = true; continue; }
+      seen.add(r.slug);
+      if (spec.matches(r)) candidates.push(r);
     }
 
-    let index = 0;
-    let halted = false;
-    let stoppedByDeadline = false;
-    while (index < candidates.length && items.length < spec.target) {
-      if (!budget.hasTime()) {
-        issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() });
-        stoppedByDeadline = true;
-        break;
-      }
-      const wanted = Math.min(CANDIDATE_RESERVE_CHUNK, candidates.length - index);
-      const reserved = budget.reserveCandidates(spec.kind, wanted);
-      if (reserved === 0) {
-        halted = true;
-        break;
-      }
-      const batch = candidates.slice(index, index + reserved);
-      for (const row of batch) {
+    let idx = 0, halted = false, timedOut = false;
+    while (idx < candidates.length && items.length < spec.target) {
+      if (!budget.hasTime()) { issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() }); timedOut = true; break; }
+      const wanted = Math.min(CANDIDATE_RESERVE_CHUNK, candidates.length - idx), reserved = budget.reserveCandidates(spec.kind, wanted);
+      if (reserved === 0) { halted = true; break; }
+      for (const row of candidates.slice(idx, idx + reserved)) {
         if (items.length >= spec.target) break;
-        if (!budget.hasTime()) {
-          issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() });
-          stoppedByDeadline = true;
-          break;
-        }
+        if (!budget.hasTime()) { issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() }); timedOut = true; break; }
         let content: string | undefined;
         try {
           const got = await gbrain.getPage(row.slug, { timeoutMs: budget.callTimeoutMs() });
           stats.candidatesRead++;
           if (got.ok) content = got.page.content;
-          else {
-            readErrorCount++;
-            readErrorCodes.push(got.code);
-          }
-        } catch {
-          stats.candidatesRead++;
-          readErrorCount++;
-          readErrorCodes.push("unknown");
-        }
-        // Unknown != excluded: keep the candidate, mark the read incomplete.
+          else { errCount++; errCodes.push(got.code); }
+        } catch { stats.candidatesRead++; errCount++; errCodes.push("unknown"); }
         if (content !== undefined && !spec.acceptsBody(content, row)) continue;
-        if (items.length >= spec.target) break;
-        items.push(spec.build(row, content));
+        if (items.length < spec.target) items.push(spec.build(row, content));
       }
-      if (stoppedByDeadline) break;
-      index += reserved;
+      if (timedOut) break;
+      idx += reserved;
       if (items.length >= spec.target) break;
-      if (reserved < wanted) {
-        halted = true;
-        break;
-      }
+      if (reserved < wanted) { halted = true; break; }
     }
 
-    if (halted) {
-      issues.push({ kind: "candidate_budget", reads: stats.candidatesRead });
-      return finish("partial");
-    }
-    if (stoppedByDeadline) return finish(stats.pagesRead === 0 ? "failed" : "partial");
-    if (items.length >= spec.target) return finish("complete");
-    if (listed.nextOffset === undefined) return finish("complete");
-    if (stats.pagesRead >= spec.maxPages) {
-      issues.push({ kind: "page_budget", pages: stats.pagesRead });
-      return finish("partial");
-    }
-    if (!budget.hasTime()) {
-      issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() });
-      return finish("partial");
-    }
-    offset = listed.nextOffset;
-    usedSecondPage = true;
+    if (halted) { issues.push({ kind: "candidate_budget", reads: stats.candidatesRead }); return finish("partial"); }
+    if (timedOut) return finish(stats.pagesRead === 0 ? "failed" : "partial");
+    if (items.length >= spec.target || listed.nextOffset === undefined) return finish("complete");
+    offset = listed.nextOffset; usedSecondPage = true;
   }
 }
 
-/** Collect active project state cards. Never throws.
- *
- *  Excludes: hub archived project ids (before the body read); state cards tagged
- *  status:archived (after it). Skipped rows do not consume MAX_ACTIVE_PROJECTS
- *  slots — the next eligible card fills the budget (PR #33 / fable P1 enforcement). */
-export async function collectActiveProjects(
-  gbrain: GbrainDeps,
-  opts: CollectActiveProjectsOptions = {},
-): Promise<ContextCollection<ProjectState>> {
-  const excluded = opts.excludeProjectIds;
-  return collectRecent<ProjectState>(gbrain, opts.budget ?? createContextReadBudget(), {
-    kind: "projects",
-    tag: "project",
-    pageSize: PAGE_SIZE.projects,
-    maxPages: MAX_PAGES,
-    target: MAX_ACTIVE_PROJECTS,
-    matches: (row) => {
-      const match = PROJECT_STATE_SLUG.exec(row.slug);
-      if (match === null) return false;
-      return excluded?.has(match[1]!) !== true;
-    },
+export const collectActiveProjects = (gbrain: GbrainDeps, opts: CollectActiveProjectsOptions = {}): Promise<ContextCollection<ProjectState>> =>
+  collectRecent(gbrain, opts.budget ?? createContextReadBudget(), {
+    kind: "projects", tag: "project", pageSize: PAGE_SIZE.projects, maxPages: MAX_PAGES, target: MAX_ACTIVE_PROJECTS,
+    matches: (row) => { const m = PROJECT_STATE_SLUG.exec(row.slug); return m !== null && opts.excludeProjectIds?.has(m[1]!) !== true; },
     acceptsBody: (body) => !isArchivedGbrainNote(body),
-    build: (row, content) => ({
-      id: row.slug.slice("project/".length, -"/state".length),
-      summary: content === undefined ? "" : summarizeStateCard(content),
-      updatedAt: row.updatedAt,
-    }),
+    build: (row, content) => ({ id: row.slug.slice("project/".length, -"/state".length), summary: content === undefined ? "" : summarizeStateCard(content), updatedAt: row.updatedAt }),
   });
-}
 
-/** Collect active workbench preference cards (`profile/<主题>`). Never throws.
- *  Independent of collectActiveProjects (own list, own MAX_ACTIVE_PROFILES cap).
- *  Skipped archived / weekly rows do not consume slots. */
-export async function collectActiveProfiles(
-  gbrain: GbrainDeps,
-  opts: { budget?: ContextReadBudget } = {},
-): Promise<ContextCollection<ProfileState>> {
-  return collectRecent<ProfileState>(gbrain, opts.budget ?? createContextReadBudget(), {
-    kind: "profiles",
-    tag: "profile",
-    pageSize: PAGE_SIZE.profiles,
-    maxPages: MAX_PAGES,
-    target: MAX_ACTIVE_PROFILES,
+export const collectActiveProfiles = (gbrain: GbrainDeps, opts: { budget?: ContextReadBudget } = {}): Promise<ContextCollection<ProfileState>> =>
+  collectRecent(gbrain, opts.budget ?? createContextReadBudget(), {
+    kind: "profiles", tag: "profile", pageSize: PAGE_SIZE.profiles, maxPages: MAX_PAGES, target: MAX_ACTIVE_PROFILES,
     matches: (row) => PROFILE_SLUG.test(row.slug),
     acceptsBody: (body) => !isArchivedGbrainNote(body) && !parseNoteTags(body).includes("weekly"),
-    build: (row, content) => ({
-      theme: row.slug.slice("profile/".length),
-      summary: content === undefined ? "" : summarizeProfilePage(content),
-      updatedAt: row.updatedAt,
-    }),
+    build: (row, content) => ({ theme: row.slug.slice("profile/".length), summary: content === undefined ? "" : summarizeProfilePage(content), updatedAt: row.updatedAt }),
   });
-}
 
-/** First non-heading content line after frontmatter; truncate 80 + ellipsis.
- *  Preference pages have no "现在到哪了" section — do not reuse summarizeStateCard. */
-export function summarizeProfilePage(body: string): string {
-  const content = stripFrontmatter(body);
-  const lines = content.split("\n").map((l) => l.trim()).filter((l) => l !== "");
-  const first = lines.find((l) => !l.startsWith("#"));
+export const summarizeProfilePage = (body: string): string => {
+  const first = stripFrontmatter(body).split("\n").map((l) => l.trim()).find((l) => l !== "" && !l.startsWith("#"));
   return first ? (first.length > 80 ? `${first.slice(0, 80)}…` : first) : "";
-}
+};
 
-/** Pull a one-line summary from a state card body: the first non-empty line of
- *  the "现在到哪了" section if present, else the first non-empty content line
- *  after the frontmatter. Falls back to "" — a card with no readable summary
- *  still renders its id (recency is the signal, not the summary).
- */
 export function summarizeStateCard(body: string): string {
-  const content = stripFrontmatter(body);
-  const lines = content.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const lines = stripFrontmatter(body).split("\n").map((l) => l.trim()).filter((l) => l !== "");
   const idx = lines.findIndex((l) => l.startsWith("## 现在到哪了"));
   if (idx >= 0) {
     for (let i = idx + 1; i < lines.length; i++) {
-      const l = lines[i];
+      const l = lines[i]!;
       if (l.startsWith("##")) break;
-      if (l.length > 0) return l.length > 80 ? `${l.slice(0, 80)}…` : l;
+      if (l.length) return l.length > 80 ? `${l.slice(0, 80)}…` : l;
     }
   }
-  // Fallback: first content line that isn't a heading or a section marker.
   const first = lines.find((l) => !l.startsWith("#") && !l.startsWith("- [[") && !l.startsWith("**"));
   return first ? (first.length > 80 ? `${first.slice(0, 80)}…` : first) : "";
 }
 
-/** Max recent knowledge entries (decisions/lessons/knowledge) in session-start. */
-export const MAX_RECENT_KNOWLEDGE = 5;
-
-export interface RecentKnowledgeEntry {
-  slug: string;
-  /** First non-heading content line (truncated). */
-  summary: string;
-  updatedAt: string;
-}
-
-/** Collect recent decisions, lessons, and knowledge pages for session-start
- *  injection. Gives the AI awareness of what was learned in prior sessions,
- *  not just the current state — the missing "越用越懂我" signal. Never throws.
- *
- *  A slot is only spent on a page that may serve as the CURRENT answer, using
- *  the shared classifier (`core/contracts/memory.ts`) rather than a local rule:
- *  gbrain-derived evidence (atoms/extracts), weekly projections and inactive
- *  pages are skipped and the next candidate fills the slot.
- *
- *  Scope, measured on the live brain (2026-10-28): `list_pages tag=knowledge`
- *  returns 44 rows, none of them `atoms/*` — gbrain's extract pass does not tag
- *  its output with the routing tag, so the derived guard is a structural
- *  invariant (a derived page that ever carries the tag must not answer), not a
- *  fix for today's data. The `weekly` guard also covers today's data only at
- *  the margin.
- *
- *  `activity:maintenance` is NOT filtered here and must not be: it marks a
- *  housekeeping WRITE (excluded from the write-count ledger per write), and the
- *  live brain carries it on 38 pages (15 state / 17 asset / 3 record / 2 lesson
- *  / 1 decision). Filtering on it would drop 3 real knowledge candidates purely
- *  because housekeeping touched them last. */
-export async function collectRecentKnowledge(
-  gbrain: GbrainDeps,
-  opts: { budget?: ContextReadBudget } = {},
-): Promise<ContextCollection<RecentKnowledgeEntry>> {
-  return collectRecent<RecentKnowledgeEntry>(gbrain, opts.budget ?? createContextReadBudget(), {
-    kind: "knowledge",
-    tag: "knowledge",
-    pageSize: PAGE_SIZE.knowledge,
-    maxPages: MAX_PAGES,
-    target: MAX_RECENT_KNOWLEDGE,
+export const collectRecentKnowledge = (gbrain: GbrainDeps, opts: { budget?: ContextReadBudget } = {}): Promise<ContextCollection<RecentKnowledgeEntry>> =>
+  collectRecent(gbrain, opts.budget ?? createContextReadBudget(), {
+    kind: "knowledge", tag: "knowledge", pageSize: PAGE_SIZE.knowledge, maxPages: MAX_PAGES, target: MAX_RECENT_KNOWLEDGE,
     matches: (row) => RECENT_KNOWLEDGE_SLUG.test(row.slug) || memoryRole(row.slug) === "knowledge",
     acceptsBody: (body, row) => classifyMemoryPage(row.slug, parseNoteTags(body)) === "canonical",
-    build: (row, content) => ({
-      slug: row.slug,
-      summary: content === undefined ? "" : summarizeProfilePage(content),
-      updatedAt: row.updatedAt,
-    }),
+    build: (row, content) => ({ slug: row.slug, summary: content === undefined ? "" : summarizeProfilePage(content), updatedAt: row.updatedAt }),
   });
-}

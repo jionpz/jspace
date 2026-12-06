@@ -1,6 +1,3 @@
-// cli/commands/init.ts — one-step `jspace init` orchestration:
-// workbench template + optional `--filehub` init/register + `--integration` +
-// machine-global skill sync + best-effort local harness detection & wiring.
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -22,26 +19,15 @@ import { backupConfig, writeConfigAtomic } from "./harness.ts";
 import { b, optS } from "./helpers.ts";
 import { embeddedSkillAssets, userSkillsRoot } from "./skills.ts";
 
-export interface DetectHarnessDeps {
-  homedir: () => string;
-  exists: (p: string) => boolean;
-  binInstalled: (cmd: string) => boolean;
-}
-
+export interface DetectHarnessDeps { homedir: () => string; exists: (p: string) => boolean; binInstalled: (cmd: string) => boolean; }
 export interface OneStepInitDeps {
-  initWorkbench: typeof initWorkbench;
-  filehubInit: typeof filehubInit;
-  installGlobalSkills: (names: string[]) => string[];
-  detectHarnesses: () => string[];
+  initWorkbench: typeof initWorkbench; filehubInit: typeof filehubInit;
+  installGlobalSkills: (names: string[]) => string[]; detectHarnesses: () => string[];
   wireOneHarness: (harness: string, wbRoot: string) => { ok: boolean; line: string };
-  resolvePath: (p: string) => string;
-  expandTilde: (p: string) => string;
-  isCompiled: () => boolean;
-  devRoot: () => string;
-  materialize: typeof materializeTree;
-  filehubReadme: typeof filehubReadme;
-  manifest: typeof BUNDLE_MANIFEST;
-  globalSkillNames: () => string[];
+  resolvePath: (p: string) => string; expandTilde: (p: string) => string;
+  isCompiled: () => boolean; devRoot: () => string;
+  materialize: typeof materializeTree; filehubReadme: typeof filehubReadme;
+  manifest: typeof BUNDLE_MANIFEST; globalSkillNames: () => string[];
 }
 
 function defaultBinInstalled(cmd: string): boolean {
@@ -49,32 +35,15 @@ function defaultBinInstalled(cmd: string): boolean {
   return resolved !== cmd && isExecutableFile(resolved, process.platform);
 }
 
-/** Detect installed session harnesses from PATH headless binaries or declared
- *  machine config roots without touching or mutating anything. */
 export function detectInstalledHarnesses(
-  deps: DetectHarnessDeps = {
-    homedir,
-    exists: existsSync,
-    binInstalled: defaultBinInstalled,
-  },
+  deps: DetectHarnessDeps = { homedir, exists: existsSync, binInstalled: defaultBinInstalled },
 ): string[] {
-  const home = deps.homedir();
-  const detected: string[] = [];
+  const home = deps.homedir(), detected: string[] = [];
   for (const name of wireHarnessNames()) {
-    const cap = getCapability(name);
-    const bin = cap.headless?.[0];
-    const hasBin = typeof bin === "string" && deps.binInstalled(bin);
-    const cfgPath = cap.mcp_config?.path;
-    const expandedCfg = cfgPath
-      ? cfgPath.startsWith("~/") || cfgPath.startsWith("~\\")
-        ? join(home, cfgPath.slice(2))
-        : cfgPath
-      : null;
-    const hasCfg = expandedCfg !== null && deps.exists(expandedCfg);
-    const hasAppDir = name === "cursor" && deps.exists(join(home, ".cursor"));
-    const hasOpencodeDir = name === "opencode" && deps.exists(join(home, ".config", "opencode"));
-    const hasPiDir = name === "pi" && deps.exists(join(home, ".pi", "agent"));
-    if (hasBin || hasCfg || hasAppDir || hasOpencodeDir || hasPiDir) {
+    const cap = getCapability(name), bin = cap.headless?.[0], cfgPath = cap.mcp_config?.path;
+    const expandedCfg = cfgPath ? (cfgPath.startsWith("~/") || cfgPath.startsWith("~\\") ? join(home, cfgPath.slice(2)) : cfgPath) : null;
+    const extraDir = name === "cursor" ? join(home, ".cursor") : name === "opencode" ? join(home, ".config", "opencode") : name === "pi" ? join(home, ".pi", "agent") : null;
+    if ((typeof bin === "string" && deps.binInstalled(bin)) || (expandedCfg !== null && deps.exists(expandedCfg)) || (extraDir !== null && deps.exists(extraDir))) {
       detected.push(name);
     }
   }
@@ -85,39 +54,17 @@ function defaultInstallGlobalSkills(names: string[]): string[] {
   if (names.length === 0) return [];
   const root = userSkillsRoot();
   const deps: InstallDeps = {
-    ...embeddedSkillAssets(),
-    userSkillsRoot: () => root,
-    writeFile: (abs, content) => writeBytesAtomic(abs, content),
-    exists: existsSync,
-    readFile: (p) => {
-      try {
-        return readFileSync(p, "utf-8");
-      } catch {
-        return null;
-      }
-    },
-    dryRun: false,
+    ...embeddedSkillAssets(), userSkillsRoot: () => root, writeFile: (abs, content) => writeBytesAtomic(abs, content),
+    exists: existsSync, readFile: (p) => { try { return readFileSync(p, "utf-8"); } catch { return null; } }, dryRun: false,
   };
-  const r = installSkills(deps, names, { refresh: false });
-  const createdCount = r.skills.reduce((sum, s) => sum + s.created.length, 0);
-  if (createdCount === 0) {
-    return [`jspace: ok: machine-global skills already present in ${root} (${names.join(", ")})`];
-  }
-  return [`jspace: ok: synced ${createdCount} machine-global skill file(s) to ${root} (${names.join(", ")})`];
+  const createdCount = installSkills(deps, names, { refresh: false }).skills.reduce((sum, s) => sum + s.created.length, 0);
+  return [createdCount === 0 ? `jspace: ok: machine-global skills already present in ${root} (${names.join(", ")})` : `jspace: ok: synced ${createdCount} machine-global skill file(s) to ${root} (${names.join(", ")})`];
 }
 
 function defaultWireDeps(): HarnessWireDeps {
   return {
-    readFile: (p) => {
-      try {
-        return readFileSync(p, "utf-8");
-      } catch {
-        return null;
-      }
-    },
-    writeFile: writeConfigAtomic,
-    backup: backupConfig,
-    homedir,
+    readFile: (p) => { try { return readFileSync(p, "utf-8"); } catch { return null; } },
+    writeFile: writeConfigAtomic, backup: backupConfig, homedir,
     resolveWorkbenchSkillsDir: (r) => join(r, ".jspace", "skills"),
     ensureResolverFile: (skillsDir) => {
       const p = join(skillsDir, "RESOLVER.md");
@@ -126,154 +73,67 @@ function defaultWireDeps(): HarnessWireDeps {
       writeFileSync(p, "", "utf-8");
       return true;
     },
-    resolveGbrainBin: () =>
-      defaultGbrainBin(
-        process.env.GBRAIN_BIN,
-        (name) => resolveHarnessBin(name, process.platform),
-        (p) => isExecutableFile(p, process.platform),
-      ),
+    resolveGbrainBin: () => defaultGbrainBin(process.env.GBRAIN_BIN, (n) => resolveHarnessBin(n, process.platform), (p) => isExecutableFile(p, process.platform)),
     dryRun: false,
   };
 }
 
 function defaultWireOneHarness(harness: string, wbRoot: string): { ok: boolean; line: string } {
   const r = wireHarness(harness, defaultWireDeps(), wbRoot);
-  if (r.ok) {
-    return {
-      ok: true,
-      line:
-        r.status === "already-wired"
-          ? `jspace: ok: ${harness} gbrain already wired → ${r.skillsDir}`
-          : `jspace: ok: wired ${harness} gbrain → ${r.skillsDir}`,
-    };
-  }
-  return {
-    ok: false,
-    line: `jspace: info: ${harness} detected, skipped auto-wire (${r.reason}); finish later with: jspace harness wire --harness ${harness} --dir ${wbRoot}`,
-  };
+  if (r.ok) return { ok: true, line: r.status === "already-wired" ? `jspace: ok: ${harness} gbrain already wired → ${r.skillsDir}` : `jspace: ok: wired ${harness} gbrain → ${r.skillsDir}` };
+  return { ok: false, line: `jspace: info: ${harness} detected, skipped auto-wire (${r.reason}); finish later with: jspace harness wire --harness ${harness} --dir ${wbRoot}` };
 }
 
 function defaultDeps(): OneStepInitDeps {
   return {
-    initWorkbench,
-    filehubInit,
-    installGlobalSkills: defaultInstallGlobalSkills,
-    detectHarnesses: () => detectInstalledHarnesses(),
-    wireOneHarness: defaultWireOneHarness,
-    resolvePath,
-    expandTilde,
-    isCompiled,
-    devRoot,
-    materialize: materializeTree,
-    filehubReadme,
-    manifest: BUNDLE_MANIFEST,
-    globalSkillNames: () => SKILLS_MANIFEST.global.map((s) => s.name),
+    initWorkbench, filehubInit, installGlobalSkills: defaultInstallGlobalSkills, detectHarnesses: () => detectInstalledHarnesses(),
+    wireOneHarness: defaultWireOneHarness, resolvePath, expandTilde, isCompiled, devRoot,
+    materialize: materializeTree, filehubReadme, manifest: BUNDLE_MANIFEST, globalSkillNames: () => SKILLS_MANIFEST.global.map((s) => s.name),
   };
 }
 
 function validateDryRunTarget(target: string, force: boolean, filehubTarget: string | undefined): void {
-  if (existsSync(target) && !statSync(target).isDirectory()) {
-    fail(`target is not a directory: ${target}`);
-  }
-  if (existsSync(target) && readdirSync(target).length > 0 && !force) {
-    fail(`target directory is not empty: ${target} (use --force to initialize anyway)`);
-  }
-  if (existsSync(join(target, MARKER_FILE))) {
-    fail(`target is already a JSpace workbench: ${target} (use jspace workspace upgrade to update it)`);
-  }
-  const legacyRoot = [join(target, "hub.json"), join(target, ".jspace.json")].some((p) => existsSync(p));
-  if (legacyRoot && !existsSync(join(target, CONFIG_DIR, "marker.json"))) {
+  if (existsSync(target) && !statSync(target).isDirectory()) fail(`target is not a directory: ${target}`);
+  if (existsSync(target) && readdirSync(target).length > 0 && !force) fail(`target directory is not empty: ${target} (use --force to initialize anyway)`);
+  if (existsSync(join(target, MARKER_FILE))) fail(`target is already a JSpace workbench: ${target} (use jspace workspace upgrade to update it)`);
+  if ([join(target, "hub.json"), join(target, ".jspace.json")].some((p) => existsSync(p)) && !existsSync(join(target, CONFIG_DIR, "marker.json"))) {
     fail(`legacy layout files present at ${target} (root hub.json/.jspace.json); remove them and re-run init`);
   }
-  if (filehubTarget !== undefined && existsSync(filehubTarget) && !statSync(filehubTarget).isDirectory()) {
-    fail(`not a directory: ${filehubTarget}`);
-  }
+  if (filehubTarget !== undefined && existsSync(filehubTarget) && !statSync(filehubTarget).isDirectory()) fail(`not a directory: ${filehubTarget}`);
 }
 
-/** `jspace init` handler — exported for isolated behavior tests with injected deps. */
-export function initHandler(
-  ctx: CmdContext,
-  args: Record<string, unknown>,
-  deps: OneStepInitDeps = defaultDeps(),
-): CmdResult {
-  const force = b(args.force);
-  const dryRun = b(args.dryRun) || ctx.dryRun;
-  const noWire = b(args.noWire);
-  const filehubArg = optS(args.filehub);
+export function initHandler(ctx: CmdContext, args: Record<string, unknown>, deps: OneStepInitDeps = defaultDeps()): CmdResult {
+  const force = b(args.force), dryRun = b(args.dryRun) || ctx.dryRun, noWire = b(args.noWire), filehubArg = optS(args.filehub);
   const target = deps.resolvePath(deps.expandTilde(ctx.root));
-  const filehubTarget =
-    filehubArg !== undefined ? deps.resolvePath(deps.expandTilde(filehubArg)) : undefined;
+  const filehubTarget = filehubArg !== undefined ? deps.resolvePath(deps.expandTilde(filehubArg)) : undefined;
 
   if (dryRun) {
     validateDryRunTarget(target, force, filehubTarget);
     const lines = [`jspace: dry-run: would initialize workbench at ${target}`];
-    if (filehubTarget !== undefined) {
-      lines.push(`jspace: dry-run: would initialize & register filehub at ${filehubTarget}`);
-    }
+    if (filehubTarget !== undefined) lines.push(`jspace: dry-run: would initialize & register filehub at ${filehubTarget}`);
     if (!noWire) {
       const globalNames = deps.globalSkillNames();
-      if (globalNames.length > 0) {
-        lines.push(`jspace: dry-run: would sync global skills (${globalNames.join(", ")}) -> ~/.agents/skills/`);
-      }
+      if (globalNames.length > 0) lines.push(`jspace: dry-run: would sync global skills (${globalNames.join(", ")}) -> ~/.agents/skills/`);
       const detected = deps.detectHarnesses();
-      lines.push(
-        detected.length > 0
-          ? `jspace: dry-run: would auto-wire detected harness(es): ${detected.join(", ")}`
-          : "jspace: dry-run: no installed harness detected for auto-wire",
-      );
+      lines.push(detected.length > 0 ? `jspace: dry-run: would auto-wire detected harness(es): ${detected.join(", ")}` : "jspace: dry-run: no installed harness detected for auto-wire");
     }
     lines.push("jspace: dry-run: no files or machine configs were changed");
     return { lines };
   }
 
-  const initialized = deps.initWorkbench(ctx.root, force, {
-    resolvePath: deps.resolvePath,
-    expandTilde: deps.expandTilde,
-    isCompiled: deps.isCompiled,
-    devRoot: deps.devRoot,
-    materialize: deps.materialize,
-    manifest: deps.manifest,
-  });
-  const lines = [...initialized.lines];
+  const lines = [...deps.initWorkbench(ctx.root, force, { resolvePath: deps.resolvePath, expandTilde: deps.expandTilde, isCompiled: deps.isCompiled, devRoot: deps.devRoot, materialize: deps.materialize, manifest: deps.manifest }).lines];
   const warnings: string[] = [];
-
   if (filehubArg !== undefined) {
-    const fhResult = deps.filehubInit(
-      filehubArg,
-      true,
-      undefined,
-      {
-        resolvePath: deps.resolvePath,
-        expandTilde: deps.expandTilde,
-        filehubReadme: deps.filehubReadme,
-        devRoot: deps.devRoot,
-        wbRoot: target,
-      },
-      false,
-    );
-    lines.push(...fhResult.lines);
+    lines.push(...deps.filehubInit(filehubArg, true, undefined, { resolvePath: deps.resolvePath, expandTilde: deps.expandTilde, filehubReadme: deps.filehubReadme, devRoot: deps.devRoot, wbRoot: target }, false).lines);
   }
-
   if (!noWire) {
-    try {
-      lines.push(...deps.installGlobalSkills(deps.globalSkillNames()));
-    } catch (e) {
-      warnings.push(`global skill sync skipped: ${e instanceof Error ? e.message : String(e)}`);
-    }
+    try { lines.push(...deps.installGlobalSkills(deps.globalSkillNames())); } catch (e) { warnings.push(`global skill sync skipped: ${e instanceof Error ? e.message : String(e)}`); }
     const detected = deps.detectHarnesses();
-    if (detected.length === 0) {
-      lines.push("jspace: info: no installed harness detected; wire later with: jspace harness wire --harness <name> --dir " + target);
-    } else {
-      for (const h of detected) {
-        try {
-          lines.push(deps.wireOneHarness(h, target).line);
-        } catch (e) {
-          warnings.push(`${h} auto-wire skipped: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      }
+    if (detected.length === 0) lines.push(`jspace: info: no installed harness detected; wire later with: jspace harness wire --harness <name> --dir ${target}`);
+    else for (const h of detected) {
+      try { lines.push(deps.wireOneHarness(h, target).line); } catch (e) { warnings.push(`${h} auto-wire skipped: ${e instanceof Error ? e.message : String(e)}`); }
     }
   }
-
   return { lines, ...(warnings.length > 0 ? { warnings } : {}) };
 }
 

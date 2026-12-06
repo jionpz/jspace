@@ -1,5 +1,3 @@
-// cli/commands/project.ts — `jspace project` command family, hosting low-frequency
-// domain / resource / filehub / inbox governance subcommands.
 import type { CommandSpec } from "../../application/commands/command.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { readWorkbenchState, type WorkbenchStateReads } from "../../adapters/fs/workbench-state.ts";
@@ -14,65 +12,36 @@ import { projectAdd, projectList, projectListStatus, projectSetStatus } from "..
 import { resourceAdd, resourceList, resourceRemove } from "../../application/registry/resource.ts";
 import { devRoot, expandTilde, filehubReadme } from "../embed.ts";
 import { resolvePath } from "../paths.ts";
-import { b, s } from "./helpers.ts";
+import { b, optS, s } from "./helpers.ts";
 
 const domainSpec: CommandSpec = {
-  name: "domain",
-  summary: "manage workbench domains",
-  commandArgName: "domain_command",
+  name: "domain", summary: "manage workbench domains", commandArgName: "domain_command",
   children: [
+    { name: "list", summary: "list domains", features: { json: true, dir: true }, handler: (ctx, args) => domainList(ctx.root, b(args.json)) },
     {
-      name: "list",
-      summary: "list domains",
-      features: { json: true, dir: true },
-      handler: (ctx, args) => domainList(ctx.root, b(args.json)),
-    },
-    {
-      name: "add",
-      summary: "add a domain",
-      positionals: [{ name: "id", required: true, help: "domain id (lowercase letters, digits, and hyphens)" }],
+      name: "add", summary: "add a domain", positionals: [{ name: "id", required: true, help: "domain id (lowercase letters, digits, and hyphens)" }],
       features: { dir: true, dryRun: true },
       options: [
         { name: "--path", takesValue: true, help: "relative path inside the workbench (default: workspace/<id>)" },
         { name: "--tag", dest: "tags", takesValue: true, repeatable: true, help: "domain tag (repeatable)" },
         { name: "--purpose", takesValue: true, help: "domain purpose" },
       ],
-      handler: (ctx, args) =>
-        domainAdd(
-          ctx.root,
-          s(args.id),
-          args.path === undefined ? undefined : s(args.path),
-          args.tags as string[] | undefined,
-          args.purpose === undefined ? undefined : s(args.purpose),
-          b(args.dryRun),
-        ),
+      handler: (ctx, args) => domainAdd(ctx.root, s(args.id), optS(args.path), args.tags as string[] | undefined, optS(args.purpose), b(args.dryRun)),
     },
     {
-      name: "remove",
-      summary: "remove a domain",
-      positionals: [{ name: "id", required: true, help: "domain id" }],
-      features: { dir: true, dryRun: true },
-      options: [{ name: "--purge", takesValue: false, help: "also delete the domain directory" }],
+      name: "remove", summary: "remove a domain", positionals: [{ name: "id", required: true, help: "domain id" }],
+      features: { dir: true, dryRun: true }, options: [{ name: "--purge", takesValue: false, help: "also delete the domain directory" }],
       handler: (ctx, args) => domainRemove(ctx.root, s(args.id), b(args.purge), b(args.dryRun)),
     },
   ],
 };
 
 const resourceSpec: CommandSpec = {
-  name: "resource",
-  summary: "manage workbench resources",
-  commandArgName: "resource_command",
+  name: "resource", summary: "manage workbench resources", commandArgName: "resource_command",
   children: [
+    { name: "list", summary: "list resources", features: { json: true, dir: true }, handler: (ctx, args) => resourceList(ctx.root, b(args.json)) },
     {
-      name: "list",
-      summary: "list resources",
-      features: { json: true, dir: true },
-      handler: (ctx, args) => resourceList(ctx.root, b(args.json)),
-    },
-    {
-      name: "add",
-      summary: "add a resource",
-      positionals: [{ name: "id", required: true, help: "resource id" }],
+      name: "add", summary: "add a resource", positionals: [{ name: "id", required: true, help: "resource id" }],
       features: { dir: true, dryRun: true },
       options: [
         { name: "--domain", takesValue: true, required: true, help: "owning domain id" },
@@ -82,91 +51,41 @@ const resourceSpec: CommandSpec = {
         { name: "--tag", dest: "tags", takesValue: true, repeatable: true, help: "resource tag (repeatable)" },
         { name: "--notes", takesValue: true, help: "resource notes" },
       ],
-      groups: [
-        { id: "ep", members: ["--path", "--url"], required: true, message: "one of the arguments --path --url is required" },
-      ],
-      handler: (ctx, args) =>
-        resourceAdd(
-          ctx.root,
-          s(args.id),
-          s(args.domain),
-          args.type === undefined ? undefined : s(args.type),
-          args.path === undefined ? undefined : s(args.path),
-          args.url === undefined ? undefined : s(args.url),
-          args.tags as string[] | undefined,
-          args.notes === undefined ? undefined : s(args.notes),
-          b(args.dryRun),
-        ),
+      groups: [{ id: "ep", members: ["--path", "--url"], required: true, message: "one of the arguments --path --url is required" }],
+      handler: (ctx, args) => resourceAdd(ctx.root, s(args.id), s(args.domain), optS(args.type), optS(args.path), optS(args.url), args.tags as string[] | undefined, optS(args.notes), b(args.dryRun)),
     },
     {
-      name: "remove",
-      summary: "remove a resource",
-      positionals: [{ name: "id", required: true, help: "resource id" }],
-      features: { dir: true, dryRun: true },
-      handler: (ctx, args) => resourceRemove(ctx.root, s(args.id), b(args.dryRun)),
+      name: "remove", summary: "remove a resource", positionals: [{ name: "id", required: true, help: "resource id" }],
+      features: { dir: true, dryRun: true }, handler: (ctx, args) => resourceRemove(ctx.root, s(args.id), b(args.dryRun)),
     },
   ],
 };
 
 function registrySnapshot(state: WorkbenchStateReads): { projects: readonly FilehubRegistryProject[] | null; issue?: string } {
   if (state.hub.status === "ok") return { projects: state.hub.value.projects };
-  if (state.hub.status === "missing") {
-    return { projects: null, issue: ".jspace/hub.json is missing; project ownership and asset roots are unverified" };
-  }
-  return {
-    projects: null,
-    issue: state.hub.issues.map((e) => `${e.path}: ${e.message} (${e.code})`).join("; "),
-  };
+  if (state.hub.status === "missing") return { projects: null, issue: ".jspace/hub.json is missing; project ownership and asset roots are unverified" };
+  return { projects: null, issue: state.hub.issues.map((e) => `${e.path}: ${e.message} (${e.code})`).join("; ") };
 }
 
 const filehubSpec: CommandSpec = {
-  name: "filehub",
-  summary: "manage the filehub (asset layer); nav repair lives in `jspace doctor --fix`",
-  commandArgName: "filehub_command",
+  name: "filehub", summary: "manage the filehub (asset layer); nav repair lives in `jspace doctor --fix`", commandArgName: "filehub_command",
   children: [
     {
-      name: "init",
-      summary: "create a file management center skeleton",
-      positionals: [{ name: "root", required: true, help: "filehub root directory" }],
+      name: "init", summary: "create a file management center skeleton", positionals: [{ name: "root", required: true, help: "filehub root directory" }],
       features: { dir: true, dryRun: true },
-      options: [
-        { name: "--register", takesValue: false, help: "also register as type=filehub in hub.json" },
-        { name: "--domain", takesValue: true, help: "owning domain id (default: files)" },
-      ],
-      handler: (ctx, args) =>
-        filehubInit(s(args.root), b(args.register), args.domain === undefined ? undefined : s(args.domain), {
-          resolvePath,
-          expandTilde,
-          filehubReadme,
-          devRoot,
-          wbRoot: ctx.root,
-        }, b(args.dryRun)),
+      options: [{ name: "--register", takesValue: false, help: "also register as type=filehub in hub.json" }, { name: "--domain", takesValue: true, help: "owning domain id (default: files)" }],
+      handler: (ctx, args) => filehubInit(s(args.root), b(args.register), optS(args.domain), { resolvePath, expandTilde, filehubReadme, devRoot, wbRoot: ctx.root }, b(args.dryRun)),
     },
     {
-      name: "upgrade",
-      summary: "upgrade the README contract block",
-      positionals: [{ name: "path", help: "filehub root (default: registered primary path)" }],
+      name: "upgrade", summary: "upgrade the README contract block", positionals: [{ name: "path", help: "filehub root (default: registered primary path)" }],
       features: { dir: true, dryRun: true },
-      handler: (ctx, args) =>
-        filehubUpgrade(args.path === undefined ? undefined : s(args.path), {
-          resolvePath,
-          expandTilde,
-          filehubReadme,
-          wbRoot: ctx.root,
-        }, b(args.dryRun)),
+      handler: (ctx, args) => filehubUpgrade(optS(args.path), { resolvePath, expandTilde, filehubReadme, wbRoot: ctx.root }, b(args.dryRun)),
     },
     {
-      name: "check",
-      summary: "audit filehub asset pointers and owner indexes (also available via `jspace doctor --deep`)",
-      features: { dir: true, json: true },
+      name: "check", summary: "audit filehub asset pointers and owner indexes (also available via `jspace doctor --deep`)", features: { dir: true, json: true },
       handler: async (ctx) => {
-        const state = readWorkbenchState(ctx.root);
-        const reg = registrySnapshot(state);
-        const report = await filehubCheck(realGbrain(), {
-          root: resolveFilehubRoot(ctx.root),
-          projects: reg.projects,
-          ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}),
-        });
+        const reg = registrySnapshot(readWorkbenchState(ctx.root));
+        const report = await filehubCheck(realGbrain(), { root: resolveFilehubRoot(ctx.root), projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) });
         if (ctx.json) return { lines: [], data: report, ...(report.status === "ok" ? {} : { exitCode: 1 }) };
         const rendered = renderFilehubCheck(report);
         return { lines: rendered.lines, data: report, ...(rendered.exitCode !== undefined ? { exitCode: rendered.exitCode } : {}) };
@@ -176,42 +95,21 @@ const filehubSpec: CommandSpec = {
 };
 
 const inboxSpec: CommandSpec = {
-  name: "inbox",
-  summary: "inspect and annotate files waiting in _inbox",
-  commandArgName: "inbox_command",
+  name: "inbox", summary: "inspect and annotate files waiting in _inbox", commandArgName: "inbox_command",
   children: [
+    { name: "status", summary: "list inbox files with blocker status (read-only)", features: { json: true, dir: true }, handler: (ctx, args) => inboxStatus(ctx.root, b(args.json), readJournals(ctx.root).records) },
     {
-      name: "status",
-      summary: "list inbox files with blocker status (read-only)",
-      features: { json: true, dir: true },
-      handler: (ctx, args) => inboxStatus(ctx.root, b(args.json), readJournals(ctx.root).records),
-    },
-    {
-      name: "block",
-      summary: "record why an inbox entry cannot be archived yet",
-      positionals: [{ name: "entry", required: true, help: "top-level inbox entry name" }],
+      name: "block", summary: "record why an inbox entry cannot be archived yet", positionals: [{ name: "entry", required: true, help: "top-level inbox entry name" }],
       features: { dir: true, dryRun: true, json: true },
       options: [
         { name: "--reason", takesValue: true, required: true, metavar: "CODE", help: "owner_ambiguous or source_unverified" },
         { name: "--missing", takesValue: true, required: true, help: "short description of the evidence gap" },
         { name: "--candidates", takesValue: true, help: "comma-separated project:<id>/area:<id> candidates" },
       ],
-      handler: (ctx, args) =>
-        inboxBlock(
-          ctx.root,
-          s(args.entry),
-          s(args.reason),
-          s(args.missing),
-          args.candidates === undefined ? undefined : s(args.candidates).split(",").map((c) => c.trim()).filter(Boolean),
-          b(args.dryRun),
-          b(args.json),
-          readJournals(ctx.root).records,
-        ),
+      handler: (ctx, args) => inboxBlock(ctx.root, s(args.entry), s(args.reason), s(args.missing), args.candidates === undefined ? undefined : s(args.candidates).split(",").map((c) => c.trim()).filter(Boolean), b(args.dryRun), b(args.json), readJournals(ctx.root).records),
     },
     {
-      name: "retry",
-      summary: "clear cached blocker state for an inbox entry",
-      positionals: [{ name: "entry", required: true, help: "top-level inbox entry name" }],
+      name: "retry", summary: "clear cached blocker state for an inbox entry", positionals: [{ name: "entry", required: true, help: "top-level inbox entry name" }],
       features: { dir: true, dryRun: true, json: true },
       handler: (ctx, args) => inboxRetry(ctx.root, s(args.entry), b(args.dryRun), b(args.json), readJournals(ctx.root).records),
     },
@@ -219,49 +117,24 @@ const inboxSpec: CommandSpec = {
 };
 
 export const projectSpec: CommandSpec = {
-  name: "project",
-  summary: "manage projects, domains, resources, filehub, and _inbox",
-  commandArgName: "project_command",
+  name: "project", summary: "manage projects, domains, resources, filehub, and _inbox", commandArgName: "project_command",
   children: [
     {
-      name: "list",
-      summary: "list projects (--status: include gbrain state cards)",
-      features: { json: true, dir: true },
+      name: "list", summary: "list projects (--status: include gbrain state cards)", features: { json: true, dir: true },
       options: [{ name: "--status", takesValue: false, help: "overview from gbrain state cards + hub" }],
-      handler: async (ctx, args) =>
-        b(args.status)
-          ? projectListStatus(ctx.root, b(args.json), realGbrain(undefined, PROJECT_COLLECT_TIMEOUT_MS))
-          : projectList(ctx.root, b(args.json)),
+      handler: async (ctx, args) => b(args.status) ? projectListStatus(ctx.root, b(args.json), realGbrain(undefined, PROJECT_COLLECT_TIMEOUT_MS)) : projectList(ctx.root, b(args.json)),
     },
     {
-      name: "add",
-      summary: "register a project id",
-      positionals: [{ name: "id", required: true, help: "project id (lowercase letters, digits, and hyphens)" }],
+      name: "add", summary: "register a project id", positionals: [{ name: "id", required: true, help: "project id (lowercase letters, digits, and hyphens)" }],
       features: { dir: true, dryRun: true },
-      options: [
-        { name: "--domain", takesValue: true, help: "owning domain id (default: files)" },
-        { name: "--asset-rel-path", dest: "assetRelPath", takesValue: true, help: "asset root rel path under filehub (default: projects/<id>)" },
-      ],
-      handler: (ctx, args) =>
-        projectAdd(
-          ctx.root,
-          s(args.id),
-          args.domain === undefined ? undefined : s(args.domain),
-          args.assetRelPath === undefined ? undefined : s(args.assetRelPath),
-          b(args.dryRun),
-        ),
+      options: [{ name: "--domain", takesValue: true, help: "owning domain id (default: files)" }, { name: "--asset-rel-path", dest: "assetRelPath", takesValue: true, help: "asset root rel path under filehub (default: projects/<id>)" }],
+      handler: (ctx, args) => projectAdd(ctx.root, s(args.id), optS(args.domain), optS(args.assetRelPath), b(args.dryRun)),
     },
     {
-      name: "set-status",
-      summary: "set project status (active | archived)",
-      features: { json: true, dir: true, dryRun: true },
-      positionals: [{ name: "id", required: true, help: "project id" }],
-      options: [{ name: "--status", takesValue: true, required: true, metavar: "STATUS", help: "active or archived" }],
+      name: "set-status", summary: "set project status (active | archived)", features: { json: true, dir: true, dryRun: true },
+      positionals: [{ name: "id", required: true, help: "project id" }], options: [{ name: "--status", takesValue: true, required: true, metavar: "STATUS", help: "active or archived" }],
       handler: (ctx, args) => projectSetStatus(ctx.root, s(args.id), s(args.status), b(args.dryRun), b(args.json)),
     },
-    domainSpec,
-    resourceSpec,
-    filehubSpec,
-    inboxSpec,
+    domainSpec, resourceSpec, filehubSpec, inboxSpec,
   ],
 };
