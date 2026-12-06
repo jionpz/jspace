@@ -238,12 +238,8 @@ jobs:
         run: bunx tsc --noEmit
       - name: Tests (scheduler convergence, state contracts, import boundary)
         run: bun test
-      - name: Skills / generated-asset freshness
-        run: bun run scripts/check-skills.ts
-      - name: Manifest source integrity (committed)
-        run: bun run scripts/check-manifest-integrity.ts
-      - name: Harness consistency (capabilities.yaml ↔ code/docs/templates)
-        run: bun run scripts/check-harness-consistency.ts
+      - name: Verify assets (manifest, skills, freshness, harness consistency)
+        run: bun run scripts/verify-assets.ts
 
   release:
     # R6 (issue #7 P0): tag publishes must pass the full test gate (tsc + bun

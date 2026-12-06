@@ -8,9 +8,35 @@ import { extname, join, relative, resolve, sep } from "node:path";
 import { ownershipFor } from "../application/workspace/ownership.ts";
 import { sha256Of } from "../core/shared/hash.ts";
 import { decodeSkillsManifest } from "../core/contracts/skills.ts";
-import { renderAgentsBlocks } from "./skill-frontmatter.ts";
+import { parseMarkdown } from "../core/markdown/frontmatter.ts";
+import { inspectManagedBlock, replaceManagedBlock } from "../core/markdown/managed-block.ts";
 import { VERSION } from "../cli/version.generated.ts";
-import { readManifestJson, staleManifestPaths } from "./asset-integrity.ts";
+
+const BRAIN_BEGIN = "<!-- JSPACE-BRAIN-OPS:BEGIN -->";
+const BRAIN_END = "<!-- JSPACE-BRAIN-OPS:END -->";
+
+function renderAgentsBlocks(repoRoot: string, skillNames: string[]): string {
+  const rows = skillNames
+    .map((name) => {
+      const parsed = parseMarkdown(readFileSync(join(repoRoot, "skills", name, "SKILL.md"), "utf-8"));
+      if (!parsed.hasFrontmatter) throw new Error(`skills/${name}/SKILL.md has no frontmatter`);
+      const fmName = parsed.fields.name ?? "";
+      if (fmName !== name) throw new Error(`skills/${name}/SKILL.md frontmatter name "${fmName}" != "${name}"`);
+      if (!parsed.fields.description) throw new Error(`skills/${name}/SKILL.md missing description`);
+      const triggers = parsed.lists.triggers ?? [];
+      return triggers.length > 0 ? `- **${fmName}**: ${triggers.join(" | ")}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+  const agentsPath = join(repoRoot, "templates", "workbench", "AGENTS.md");
+  const agents = readFileSync(agentsPath, "utf-8");
+  if (inspectManagedBlock(agents, BRAIN_BEGIN, BRAIN_END).kind !== "ok") {
+    throw new Error(`marker pair not found in templates/workbench/AGENTS.md (${BRAIN_BEGIN})`);
+  }
+  const rendered = replaceManagedBlock(agents, BRAIN_BEGIN, BRAIN_END, `${BRAIN_BEGIN}\n${rows}\n${BRAIN_END}`);
+  writeFileSync(agentsPath, rendered, "utf-8");
+  return rendered;
+}
 
 const repoRoot = resolve(import.meta.dir, "..");
 
@@ -101,12 +127,11 @@ function missingAllowed(): boolean {
   return v === "1" || v === "true";
 }
 if (!missingAllowed()) {
-  // Read the previous round's committed manifest from the pure JSON twin
-  // (issue #7 P3.16) — no TS regex, no comment/quote fragile matching.
   const oldPaths = existsSync(manifestJsonPath)
-    ? readManifestJson(manifestJsonPath).files.map((f) => f.path)
+    ? (JSON.parse(readFileSync(manifestJsonPath, "utf-8")) as { files: { path: string }[] }).files.map((f) => f.path)
     : [];
-  const stale = staleManifestPaths(oldPaths, assets.keys());
+  const have = new Set(assets.keys());
+  const stale = [...new Set(oldPaths)].filter((p) => !have.has(p));
   if (stale.length > 0) {
     console.error("gen-assets: stale manifest paths with no source on disk (source deleted without regenerating):");
     for (const p of stale) console.error(`  ${p}`);
