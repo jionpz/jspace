@@ -28,27 +28,13 @@ export const SKILLS_MANIFEST: SkillsManifestV1 = {
       "scope": "workbench"
     },
     {
-      "name": "workbench-retro",
+      "name": "weekly-review",
       "version": "1",
       "scope": "workbench",
       "entrypoints": [
-        "weekly"
-      ]
-    },
-    {
-      "name": "weekly-report",
-      "version": "1",
-      "scope": "workbench",
-      "entrypoints": [
-        "weekly"
-      ]
-    },
-    {
-      "name": "memory-consolidate",
-      "version": "1",
-      "scope": "workbench",
-      "entrypoints": [
-        "weekly"
+        "report",
+        "consolidate",
+        "retro"
       ]
     }
   ],

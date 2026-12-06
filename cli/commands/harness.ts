@@ -99,7 +99,7 @@ function initHandler(ctx: CmdContext, args: Record<string, unknown>): CmdResult 
 
 function validateHarness(v: string): string | null {
   if (WIRE_HARNESSES.includes(v)) return null;
-  if (v === "codex") return `unsupported harness for harness wire: ${v} (supported: ${WIRE_HARNESSES.join(", ")}; codex has no JSpace-managed MCP config — see skills/jspace-use/references/harness-codex.md)`;
+  if (v === "codex") return `unsupported harness for harness wire: ${v} (supported: ${WIRE_HARNESSES.join(", ")}; codex has no JSpace-managed MCP config — see skills/jspace-use/references/harnesses.md)`;
   return `unsupported harness for harness wire: ${v} (supported: ${WIRE_HARNESSES.join(", ")})`;
 }
 

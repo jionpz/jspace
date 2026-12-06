@@ -182,8 +182,8 @@ test("prune removes proofs and preserves user content", () => {
     mkdirSync(join(other, ".jspace", "skills", "asset-ingest"), { recursive: true });
     symlinkSync(join(other, ".jspace", "skills", "asset-ingest"), join(user, "asset-ingest"));
     // official copy
-    mkdirSync(join(user, "weekly-report"));
-    writeOfficialCopy(join(user, "weekly-report"), "weekly-report");
+    mkdirSync(join(user, "weekly-review"));
+    writeOfficialCopy(join(user, "weekly-review"), "weekly-review");
     // user-owned
     mkdirSync(join(user, "memory-writeback"));
     writeFileSync(join(user, "memory-writeback", "SKILL.md"), "# mine\n");
@@ -191,10 +191,10 @@ test("prune removes proofs and preserves user content", () => {
     const r = pruneWorkbenchSkillsFromUserLevel({
       userRoot: user,
       workbenchRoot: wb,
-      names: [NAME, "asset-ingest", "weekly-report", "memory-writeback", "jspace-use"],
+      names: [NAME, "asset-ingest", "weekly-review", "memory-writeback", "jspace-use"],
     });
 
-    expect(r.removed.map((x) => x.name).sort()).toEqual(["asset-ingest", NAME, "weekly-report"]);
+    expect(r.removed.map((x) => x.name).sort()).toEqual(["asset-ingest", NAME, "weekly-review"]);
     expect(r.preserved.map((x) => x.name)).toEqual(["memory-writeback"]);
     expect(r.skipped).toEqual([]);
 
@@ -221,8 +221,8 @@ test("legacyCursorSkillLinks sees a DANGLING ~/.cursor/skills link", () => {
     const dir = join(home, ".cursor", "skills");
     mkdirSync(dir, { recursive: true });
     symlinkSync(join(home, ".agents", "skills", "memory-recall"), join(dir, "memory-recall"));
-    writeFileSync(join(dir, "weekly-report"), "");
-    expect(legacyCursorSkillLinks(home).sort()).toEqual(["memory-recall", "weekly-report"]);
+    writeFileSync(join(dir, "weekly-review"), "");
+    expect(legacyCursorSkillLinks(home).sort()).toEqual(["memory-recall", "weekly-review"]);
     expect(existsSync(join(dir, "memory-recall"))).toBe(false); // dangling, as in production
     expect(legacyCursorSkillLinks(join(home, "nohome"))).toEqual([]);
   } finally {

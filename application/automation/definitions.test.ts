@@ -105,6 +105,34 @@ test("resolveCronPrompt passes prose prompts through unchanged", () => {
   expect(resolveCronPrompt(prose, "/wb", ctx())).toBe("生成本周周报");
 });
 
+test("legacy weekly skill targets alias transparently to weekly-review entrypoints", () => {
+  const reviewManifest: SkillsManifestV1 = {
+    schema_version: 1,
+    workbench: [{ name: "weekly-review", version: "1", scope: "workbench", entrypoints: ["report", "consolidate", "retro"], description: "" }],
+    global: [],
+  };
+  const reviewBundle: DistributionManifestV1 = {
+    schema_version: 1,
+    bundle_version: "1.1.0",
+    files: [{ path: "skills/weekly-review/SKILL.md", sha256: sha256Of(NEW_SKILL), ownership: "managed" }],
+  };
+  const reviewCtx: SkillTargetContext = {
+    skillsManifest: reviewManifest,
+    bundleManifest: reviewBundle,
+    readFile: (p) => (p.replace(/\\/g, "/").endsWith(".jspace/skills/weekly-review/SKILL.md") ? NEW_SKILL : null),
+    recorded: {},
+    diffBundle,
+  };
+  for (const [legacySkill, expectedEp] of [["weekly-report", "report"], ["memory-consolidate", "consolidate"], ["workbench-retro", "retro"]] as const) {
+    const r = compileSkillTarget({ kind: "skill", skill: legacySkill, entrypoint: "weekly", input: "run" }, "/wb", reviewCtx);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.prompt).toContain(join("/wb", ".jspace/skills/weekly-review/SKILL.md"));
+      expect(r.prompt).toContain(`${expectedEp} 流程`);
+    }
+  }
+});
+
 test("resolveCronPrompt throws (fail) on an invalid skill target", () => {
   const stale = { ...targetCron(), target: { ...targetCron().target!, skill: "nope" } };
   expect(() => resolveCronPrompt(stale, "/wb", ctx())).toThrow(/jspace update/);

@@ -1,6 +1,6 @@
 ---
 name: memory-writeback
-description: "会话结束或阶段收口时,把持久事实分类写入 gbrain:状态卡 CAS 覆盖,决策/经验/知识追加,并在写后读回验证。Use when 收工/写回记忆/记一下本次进展。Do NOT use for 文件本体归位(→asset-ingest)、用户问句召回(→memory-recall)或周快照(→memory-consolidate)。"
+description: "会话结束或阶段收口时,把持久事实分类写入 gbrain:状态卡 CAS 覆盖,决策/经验/知识追加,并在写后读回验证。Use when 收工/写回记忆/记一下本次进展。Do NOT use for 文件本体归位(→asset-ingest)、用户问句召回(→memory-recall)或周期归纳(→weekly-review)。"
 triggers:
   - "收工"
   - "写回记忆"
@@ -10,114 +10,54 @@ triggers:
   - "writeback"
 ---
 
-# memory-writeback - 会话事实写回
+# memory-writeback — 会话事实写回
 
-把本次会话产生的持久事实写进 gbrain。目标是让下一次会话少走弯路,不是复制聊天记录。没有持久事实时静默结束。
+在会话收口或重要节点处，把真正值得跨会话保留的持久事实沉淀进 gbrain，让下次启动零成本接续。只写经得起复检的事实、决策与教训；没有持久变化则静默结束。
 
 ## 触发 / 非目标
 
-- 用:收工、阶段完成、重要决策已定、教训已提炼、用户纠正归位偏好。
-- 不用:资料本体移动和资产指针 → `asset-ingest`;读侧召回 → `memory-recall`;周期快照 → `memory-consolidate`;项目任务、bug、迭代详情 → 项目原生载体。
-- 可写不代表必须写:只对未来会话有复用价值的持久事实才写。
+- 用：收工、milestone 完成、核心方案拍板、踩坑教训提炼、或用户明确纠正了文件归位偏好。
+- 不用：搬动/入库文件本体 → `asset-ingest`；只读问题 → `memory-recall`；每周定期巩固/周报 → `weekly-review`；代码仓库内的详尽 task/issue → 留给项目自己的任务载体。
 
 ## 输入与前置
 
-- 本次会话可确认的事实、证据、时间范围和归属项目。
-- 写入前读取相关工作台状态、项目规范、现有 state、相关 decision/lesson 和 `profile/filing-prefs`。
-- 运行模式必须明确:交互会话写 `source:session`;`source` frontmatter 写实际 harness;内容出处显式选择 `user_said|tool_output|inferred`。
+- 本次会话产生的持久变动：项目最新状态、拍板理由、防重踩教训、跨项目可复用方法、或归位偏好。
+- 默认使用会话 provenance tag：`source:session`（仅无头定时任务使用 `source:cron`）。
 
 ## 权威引用
 
-- 本 skill 内引用一律以 skill 根为基准(`$SKILL_DIR` 指本 skill 目录);跨 skill 用 `../<skill>/...`。
-- 唯一记忆契约、页 envelope、生命周期、`Supersedes` 和 pending:`../jspace-use/references/gbrain.md`
-- 分类树、slug 派生、晋升和取代细则:`references/writeback.md`
-- Golden run:`references/example-writeback.md`
+- 本 skill 内：`references/writeback.md`（状态卡三段模板、决策/教训/知识/偏好页格式与 CAS 规则）。
+- 跨 skill：`../jspace-use/references/gbrain.md` §3–7（页 envelope、唯一来源 tag、CAS 与 `pending` 暂存规范）。
 
 ## 写集
 
-- `project/<id>/state`:项目认知卡,CAS 覆盖。
-- `project/<id>/decisions/<topic>`:决策,追加。
-- `project/<id>/lessons/<topic>`:项目经验,追加。
-- `knowledge/<domain>/<topic>`:有第二项目真实复用证据的跨项目知识,追加。
-- `profile/<topic>` / `profile/filing-prefs`:工作台偏好,CAS 覆盖。
-- `records/project/<id>/<date>-<topic>`:稀疏事件,追加。
-- `.jspace/state/pending/*.APPLY.json`:仅在安全写入暂不可用时暂存。
-- 不写:资产本体、owner index、项目任务系统、周快照/周报/retro、历史来源 tag。
+- `project/<id>/state`（CAS 覆写最新三段认知卡：`在做什么 / 现在到哪 / 下一步`）
+- `project/<id>/decisions/<slug>`、`project/<id>/lessons/<slug>`、`records/project/<id>/<slug>`、`knowledge/<domain>/<slug>`、`profile/<topic>`（均为 append-only 新页；纠错发新页 + `Supersedes: [[old]]` + 旧页 CAS 退场）。
 
 ## 输出
 
-每次写回报告:
-
-| 字段 | 内容 |
-|---|---|
-| 决策 | 写 / 不写,以及理由 |
-| 页面 | slug、创建/替换、intent |
-| 证据 | request id、committed receipt、revision |
-| 验证 | 读回后的 slug、tags、source、owner |
-| 未决 | pending、冲突、失败或无需写入 |
+- 写入/更新的每个页 slug、operation (`create|replace`)、读回确认后的 `revision` 与 `tags`。
 
 ## 主流程
 
-1. **扫描**:列出本次持久事实;无关闲聊、一次性命令和可从原件直接恢复的细节不写。
-2. **分类与归属**:按 `writeback.md` 分类,确定 project/area 和稳定 slug;归属不明先查 registry、域 README 和既有 state。
-3. **先保全再覆盖**:state 中将被移除、但仍能解释历史的决定或事件,先写 decision/record;随后生成新的三段式认知卡。
-4. **读取现状**:替换前 `get_page(include_content:true)` 取得最新 `revision`;追加页先检查 slug 是否已存在,避免重复。
-   追加页还要按 `writeback.md` 第 5 节做**写前查重**:先按稳定主题检索并逐页读回,再在「复用 / 取代 / 冲突待验证 / 不晋升」中作出判断。用户纠错必须走 `Supersedes` 取代流程,不能只再追加一条普通页。
-5. **构造完整页**:frontmatter 必须含实际 `source`、owner 字段、路由 tag,且恰好一个 `source:session`/`source:cron`;描述性 `type` 保持真实值,路由只用 slug + tags。
-6. **结构化写入**:用新的稳定 request id 调用 `gbrain call put_page`;替换时携带读到的完整页正文和 `expected_revision`。
-7. **处理响应丢失**:先 `get_write_request` 找 committed 回执,再读目标页;不得换新 request id 重发不同正文。
-8. **读回验证**:核对 receipt、revision、完整正文、tags、owner 和 `Supersedes` 方向。`put_page` 的 tags 是合并语义;若读回同时含 `source:session` 与 `source:cron`,用 `remove_tag`(带 `expected_revision` + 新 request id)删除不属于本次运行模式的 tag,再读回确认只剩一个。
-9. **有产出文件**:不在此移动;转 `asset-ingest`。
-
-### 写页最小请求
-
-```bash
-request_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
-jq -n \
-  --arg slug "<slug>" \
-  --rawfile content page.md \
-  --arg request_id "$request_id" \
-  --arg content_origin user_said \
-  '{slug:$slug,content:$content,request_id:$request_id,content_origin:$content_origin}' \
-  > request.json
-gbrain call put_page "$(cat request.json)"
-gbrain call get_page "$(jq -cn --arg slug "<slug>" '{slug:$slug,include_content:true}')"
-```
-
-替换请求在 JSON 中加 `"expected_revision": "<opaque-revision>"`；revision 是不透明字符串（当前为 UUID），不得转成数字。
+1. **筛选与分类**：剔除一次性过程输出与废话，只保留跨会话仍有价值的变更，并判定对应 namespace（现状 → state；拍板 → decision；踩坑 → lesson；归位偏好 → `profile/filing-prefs`；通识方法 → knowledge）。
+2. **执行写入（优先使用 `jspace remember` CLI 或结构化 `put_page`）**：
+   ```bash
+   jspace remember "<结论摘要>" --project <id> [--kind state|decision|lesson|record|knowledge|profile] [--title "..."]
+   ```
+   - 若直接调用 `gbrain call put_page` 覆写 `state` 或旧页状态，务必先 `get_page(include_content:true)` 取最新正文与 `expected_revision`，在保留历史链路的基础上合成新正文，绝不盲覆或传无效 `source_id`。
+   - 为每页附加 `project`、`source: <harness>` 与唯一来源 tag `source:session`（若合并保留了 `source:cron` 须用 `remove_tag` 清理）。
+3. **写后读回验证**：对每一处写操作执行 `get_page(include_content:true)` 核对 revision 与关键字段一致。
 
 ## 完成证据
 
-- 写侧返回 committed receipt,或响应丢失后由 `get_write_request` 证明已提交;
-- 目标页可读回,revision 与 receipt 一致;
-- 页面的 `source`、owner、tags、正文和 slug 均符合契约;
-- 状态覆盖没有创建重复页,追加页没有覆盖旧正文,`Supersedes` 是由新页指向旧页;
-- 每个结论都能指出对应 slug 和验证输出。
-
-进程 exit 0、只写 pending、只改 journal、列表中出现结果或 agent 自述,都不等于完成。
+- 每个声称写回的页都有真实 revision 读回记录；仅 `pending stage`、提醒触发或 agent 口头总结不算写回完成。
 
 ## 失败与恢复
 
-- 锁冲突、超时或响应不确定:先生成完整页,再 `jspace pending stage`;`create` 不允许 target 已存在,`replace` 必须带 stage 时的 revision。
-- pending staged / terminal_failed 不等于成功;只有 apply 后读回通过才继续下游。
-- revision conflict:重新读取并合并新事实;不得用旧正文覆盖,也不得伪造“最新”时间。
-- 写入后发现内容错误:写新页并声明 `Supersedes`,再用 CAS 更新旧页生命周期;历史正文不改。
-- embedding 不可达:写仍可成功,页内 `embed_skip: true`,并提示检索降级;写入证据仍以回执和读回为准。
+- gbrain 临时锁冲突/超时：`jspace remember` 会自动暂存到工作台 pending 队列，事后通过 `jspace doctor --fix` 幂等提交。
+- 响应丢失：先查 `gbrain call get_write_request` 确认回执状态，再读页核对，不换新 `request_id` 盲目重发。
 
 ## 转交
 
-- 文件本体或 asset 指针 → `asset-ingest`
-- 周内归纳 → `memory-consolidate`
-- 人读周报 → `weekly-report`
-- 检索/现行页解释 → `memory-recall`
-- gbrain 二进制、数据库或 harness 接线 → `jspace-use`
-
-## 自检
-
-```bash
-gbrain call get_page '{"slug":"<slug>","include_content":true}'
-jspace pending list
-jspace memory check --json
-```
-
-没有持久事实时,本 skill 的输出应为空,不创建占位页,不发提醒。
+- 需要把产出的文件归位 filehub → `asset-ingest` | 仅需查看记忆 → `memory-recall` | 周期归纳整理 → `weekly-review`
