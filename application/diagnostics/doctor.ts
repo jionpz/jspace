@@ -22,7 +22,6 @@ import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 import { deepAuditWorkbench } from "./deep-audit.ts";
 import { repairWorkbench, type DoctorFixDeps, type DoctorFixResult } from "./fix.ts";
 import type { CronHealthDeps } from "./deps.ts";
-import { checkJstackIntegration } from "../integrations/jstack.ts";
 
 export type { CronHealthDeps, CronLike } from "./deps.ts";
 export type { DoctorFixDeps, DoctorFixResult };
@@ -54,7 +53,6 @@ export function doctorWorkbench(root: string, cron: CronHealthDeps, verbose = fa
     ...checkPending(root),
     ...checkIngest(root),
     ...checkSkills(root, cron),
-    ...checkJstackIntegration(root),
     ...checkDomains(root, reads.hub.status === "ok" ? reads.hub.value : null),
     ...checkGBrain(root, cron),
     ...checkCursorSkills(cron),

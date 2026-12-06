@@ -1,11 +1,4 @@
-// cli/commands/registry.ts — top-level CommandSpec tree (root assembly).
-//
-// Single source for the whole command surface. Command families live in their
-// own files (domain / resource / project / cron / ingest / pending / workspace);
-// this file only owns the top-level init + doctor commands and the COMMANDS
-// order (which fixes the help listing). Handlers bind CommandSpec args to
-// application use cases; cron scheduling reconciles through the automation
-// layer + scheduler adapters (dry-run and real install share one engine).
+// cli/commands/registry.ts — top-level CommandSpec tree (8 primary commands + workspace + protocol context).
 import type { CommandSpec } from "../../application/commands/command.ts";
 import { doctorCommandRun } from "../../application/diagnostics/doctor.ts";
 import { skillProjections } from "../../application/workspace/manifest.ts";
@@ -14,21 +7,14 @@ import { SKILLS_MANIFEST } from "../skills.generated.ts";
 import { b, cronDeps } from "./helpers.ts";
 import { initSpec } from "./init.ts";
 import { statusSpec } from "./status.ts";
-import { addSpec } from "./add.ts";
 import { briefSpec } from "./brief.ts";
+import { addSpec } from "./add.ts";
 import { rememberSpec } from "./remember.ts";
-import { domainSpec } from "./domain.ts";
-import { resourceSpec } from "./resource.ts";
-import { filehubSpec, inboxSpec, projectSpec } from "./project.ts";
+import { projectSpec } from "./project.ts";
 import { cronSpec } from "./cron.ts";
-import { ingestSpec } from "./ingest.ts";
-import { pendingSpec } from "./pending.ts";
 import { updateSpec, workspaceSpec } from "./workspace.ts";
 import { contextSpec } from "./context.ts";
-import { installHandler, skillsSpec } from "./skills.ts";
-import { harnessSpec } from "./harness.ts";
-import { memorySpec } from "./memory.ts";
-import { integrationSpec } from "./integration.ts";
+import { installHandler } from "./skills.ts";
 
 const doctorSpec: CommandSpec = {
   name: "doctor",
@@ -62,8 +48,22 @@ const doctorSpec: CommandSpec = {
     ),
 };
 
+function retiredTopCommand(name: string, replacement: string): CommandSpec {
+  return {
+    name,
+    summary: `retired (use ${replacement})`,
+    features: { dir: true, json: true },
+    positionals: [{ name: "args", rest: true, help: "legacy arguments" }],
+    handler: () => ({
+      exitCode: 1,
+      lines: [],
+      errors: [`"jspace ${name}" is retired; use ${replacement}`],
+    }),
+  };
+}
+
 const WORKBENCH_SECTION = "workbench commands";
-const PROTOCOL_SECTION = "protocol & recovery commands (used by skills / hooks)";
+const PROTOCOL_SECTION = "protocol & maintenance (used by hooks / migrations)";
 
 const withSection = (section: string, spec: CommandSpec): CommandSpec => ({ ...spec, section });
 
@@ -73,20 +73,20 @@ export const COMMANDS: CommandSpec[] = [
   withSection(WORKBENCH_SECTION, briefSpec),
   withSection(WORKBENCH_SECTION, addSpec),
   withSection(WORKBENCH_SECTION, rememberSpec),
+  withSection(WORKBENCH_SECTION, projectSpec),
+  withSection(WORKBENCH_SECTION, cronSpec),
   withSection(WORKBENCH_SECTION, doctorSpec),
   withSection(WORKBENCH_SECTION, workspaceSpec),
-  withSection(WORKBENCH_SECTION, updateSpec),
-  withSection(WORKBENCH_SECTION, harnessSpec),
-  withSection(WORKBENCH_SECTION, skillsSpec),
-  withSection(WORKBENCH_SECTION, cronSpec),
-  withSection(WORKBENCH_SECTION, domainSpec),
-  withSection(WORKBENCH_SECTION, resourceSpec),
-  withSection(WORKBENCH_SECTION, projectSpec),
-  withSection(WORKBENCH_SECTION, filehubSpec),
-  withSection(WORKBENCH_SECTION, inboxSpec),
-  withSection(WORKBENCH_SECTION, integrationSpec),
-  withSection(PROTOCOL_SECTION, ingestSpec),
-  withSection(PROTOCOL_SECTION, pendingSpec),
   withSection(PROTOCOL_SECTION, contextSpec),
-  withSection(PROTOCOL_SECTION, memorySpec),
+  withSection(PROTOCOL_SECTION, updateSpec),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("ingest", '"jspace add <path> --to <owner>"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("pending", '"jspace doctor --fix"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("memory", '"jspace remember" / "jspace doctor --deep"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("domain", '"jspace project domain"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("resource", '"jspace project resource"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("filehub", '"jspace project filehub" / "jspace doctor --fix"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("inbox", '"jspace project inbox"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("skills", '"jspace doctor --fix" / "jspace workspace skills"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("harness", '"jspace init" / "jspace workspace harness"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("integration", '"workspace"')),
 ];

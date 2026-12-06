@@ -1,9 +1,4 @@
-// core/contracts/ingest.ts — durable asset-ingest journal contract.
-//
-// A journal records the exact owner/path/slug/index plan and the evidence that
-// proves each external checkpoint. `gbrain` and `index` are checkpoints, not
-// claims supplied by the caller; a committed journal therefore carries verified
-// evidence for both before the inbox source may be removed.
+// core/contracts/ingest.ts — durable asset-ingest journal contract (v2 single-file & v3 bundle).
 import {
   checkNoUnknownFields,
   failure,
@@ -20,32 +15,27 @@ import { isAbsolutePath, portabilityIssues } from "./paths.ts";
 
 export const INGEST_OWNER_KINDS = ["project", "area"] as const;
 export type IngestOwnerKind = (typeof INGEST_OWNER_KINDS)[number];
-
 export const INGEST_STATUSES = ["staged", "gbrain", "index", "committed", "failed"] as const;
 export type IngestStatus = (typeof INGEST_STATUSES)[number];
-
 export const INGEST_STEPS = ["staged", "gbrain", "index", "committed"] as const;
 export type IngestStep = (typeof INGEST_STEPS)[number];
-
-/** Schema-3 bundle journals have an explicit pre-copy `copying` state. */
-export const INGEST_BUNDLE_STATUSES = [
-  "copying",
-  "staged",
-  "gbrain",
-  "index",
-  "committed",
-  "failed",
-] as const;
+export const INGEST_BUNDLE_STATUSES = ["copying", "staged", "gbrain", "index", "committed", "failed"] as const;
 export type IngestBundleStatus = (typeof INGEST_BUNDLE_STATUSES)[number];
-
 export const INGEST_BUNDLE_STEPS = ["copying", "staged", "gbrain", "index", "committed"] as const;
 export type IngestBundleStep = (typeof INGEST_BUNDLE_STEPS)[number];
 
-const SHA256_PATTERN = /^[0-9a-f]{64}$/;
+const SHA256_RE = /^[0-9a-f]{64}$/;
+const V2_FIELDS = [
+  "schema_version", "id", "source", "target", "relPath", "ownerKind", "ownerId", "slug",
+  "indexPath", "indexEntry", "sourceHash", "targetHash", "status", "failedStep",
+  "failureReason", "gbrainEvidence", "indexEvidence", "createdAt", "updatedAt",
+] as const;
+const V3_FIELDS = [
+  ...V2_FIELDS, "kind", "sourcePolicy", "manifestRelPath", "manifestSha256", "aggregateSha256", "operation",
+] as const;
 
 export interface IngestGbrainEvidence {
   verifiedAt: string;
-  /** Opaque CAS token from gbrain (currently a UUID string). */
   revision: string;
   contentHash: string;
   slug: string;
@@ -53,8 +43,6 @@ export interface IngestGbrainEvidence {
   ownerId: string;
   relPath: string;
   tags: string[];
-  /** Optional page-declared digest of the archived source bytes (`source_sha256`).
-   *  When present it must equal the journal targetHash; older pages may omit it. */
   sourceSha256?: string;
 }
 
@@ -65,14 +53,8 @@ export interface IngestIndexEvidence {
   line: string;
 }
 
-export interface IngestBundleOperation {
-  /** Fencing token owned by the copier that last left `copying`. */
-  token: string;
-  pid: number;
-}
+export interface IngestBundleOperation { token: string; pid: number; }
 
-/** Bundle page readback adds the flat bundle scalars; entry digest identity is
- *  still `sourceSha256` and the whole-tree identity is `bundleSha256`. */
 export interface IngestBundleGbrainEvidence extends IngestGbrainEvidence {
   assetKind: "bundle";
   bundleRoot: string;
@@ -85,11 +67,8 @@ export interface IngestBundleJournalV3 {
   schema_version: 3;
   kind: "bundle";
   id: string;
-  /** Inbox directory (retained after commit). */
   source: string;
-  /** Bundle directory under the owner root. */
   target: string;
-  /** Bundle-relative entry file, also the asset page/index target. */
   relPath: string;
   ownerKind: IngestOwnerKind;
   ownerId: string;
@@ -134,381 +113,153 @@ export interface IngestJournalV2 {
   updatedAt: string;
 }
 
-/** Every runtime-readable journal record (v1 is retired). */
 export type IngestJournal = IngestJournalV2 | IngestBundleJournalV3;
 
-function absolutePathIssue(value: string): string | null {
-  if (!isAbsolutePath(value)) return "must be an absolute path";
-  if (value.split(/[\\/]+/).some((segment) => segment === "." || segment === "..")) {
-    return "must not contain . or .. segments";
-  }
-  return null;
-}
+const absIssue = (v: string): string | null =>
+  !isAbsolutePath(v) ? "must be an absolute path"
+    : v.split(/[\\/]+/).some((s) => s === "." || s === "..") ? "must not contain . or .. segments" : null;
 
-function singleSegmentIssue(value: string): string | null {
-  if (value.length === 0) return "must be a non-empty segment";
-  if (value !== value.trim()) return "must not have leading or trailing whitespace";
-  if (value === "." || value === "..") return "must not be . or ..";
-  if (/[\\/]/.test(value)) return "must be one path segment";
-  return null;
-}
+const segIssue = (v: string): string | null =>
+  !v ? "must be a non-empty segment"
+    : v !== v.trim() ? "must not have leading or trailing whitespace"
+    : v === "." || v === ".." ? "must not be . or .."
+    : /[\\/]/.test(v) ? "must be one path segment" : null;
 
-function portableRelativeIssue(value: string): string | null {
-  const issues = portabilityIssues(value);
-  if (issues.length > 0) return issues.join("; ");
-  if (value.split("/").some((segment) => segment.length === 0)) {
-    return "must not contain empty path segments";
-  }
-  return null;
-}
+const relIssue = (v: string): string | null => {
+  const issues = portabilityIssues(v);
+  if (issues.length) return issues.join("; ");
+  return v.split("/").some((s) => s.length === 0) ? "must not contain empty path segments" : null;
+};
 
-function slugIssue(slug: string, ownerId: string): string | null {
+const slugIssue = (slug: string, ownerId: string, exactThree: boolean): string | null => {
   if (slug.includes("\\")) return "must use / separators";
-  const segments = slug.split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    return "must not contain empty, . or .. segments";
-  }
-  if (segments.length < 3 || segments[0] !== "assets" || segments[1] !== ownerId) {
-    return `must begin with assets/${ownerId}/ and name a semantic page`;
+  const parts = slug.split("/");
+  if (parts.some((s) => !s || s === "." || s === "..")) return "must not contain empty, . or .. segments";
+  if ((exactThree ? parts.length !== 3 : parts.length < 3) || parts[0] !== "assets" || parts[1] !== ownerId) {
+    return exactThree ? `must match assets/${ownerId}/<semantic>` : `must begin with assets/${ownerId}/ and name a semantic page`;
   }
   return null;
-}
+};
 
-function bundleSlugIssue(slug: string, ownerId: string): string | null {
-  if (slug.includes("\\")) return "must use / separators";
-  const segments = slug.split("/");
-  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
-    return "must not contain empty, . or .. segments";
-  }
-  if (segments.length !== 3 || segments[0] !== "assets" || segments[1] !== ownerId) {
-    return `must match assets/${ownerId}/<semantic>`;
-  }
-  return null;
-}
-
-function readSha256(
-  obj: Record<string, unknown>,
-  key: string,
-  prefix: string,
-  code: string,
-  issues: IssueCollector,
-): string | undefined {
-  const value = readRequiredString(obj, key, prefix, code, issues);
-  if (value !== undefined && !SHA256_PATTERN.test(value)) {
+function readSha(obj: Record<string, unknown>, key: string, prefix: string, code: string, issues: IssueCollector, optional = false): string | undefined {
+  if (optional && obj[key] === undefined) return undefined;
+  const val = optional ? obj[key] : readRequiredString(obj, key, prefix, code, issues);
+  if (typeof val === "string" && !SHA256_RE.test(val)) {
     issues.add(code, `${prefix}.${key}`, "must be a 64-character lowercase sha256 hex digest");
     return undefined;
   }
-  return value;
-}
-
-function readOptionalSha256(
-  obj: Record<string, unknown>,
-  key: string,
-  prefix: string,
-  code: string,
-  issues: IssueCollector,
-): string | undefined {
-  const value = obj[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !SHA256_PATTERN.test(value)) {
+  if (optional && typeof val !== "string") {
     issues.add(code, `${prefix}.${key}`, "must be a 64-character lowercase sha256 hex digest");
     return undefined;
   }
-  return value;
+  return typeof val === "string" ? val : undefined;
 }
 
-function decodeGbrainEvidence(
-  value: unknown,
-  journal: Record<string, unknown>,
-  issues: IssueCollector,
-  bundle: boolean,
-): IngestGbrainEvidence | IngestBundleGbrainEvidence | undefined {
-  const prefix = "ingest.gbrainEvidence";
-  if (!isRecord(value)) {
-    issues.add("ingest.gbrainEvidence.invalid", prefix, "gbrainEvidence must be an object");
-    return undefined;
-  }
+function addIfIssue(issues: IssueCollector, code: string, path: string, msg: string | null): void {
+  if (msg !== null) issues.add(code, path, msg);
+}
+
+function decodeGbrainEvidence(value: unknown, journal: Record<string, unknown>, issues: IssueCollector, bundle: boolean): IngestGbrainEvidence | IngestBundleGbrainEvidence | undefined {
+  const p = "ingest.gbrainEvidence";
+  if (!isRecord(value)) { issues.add(`${p}.invalid`, p, "gbrainEvidence must be an object"); return undefined; }
   const before = issues.issues.length;
-  checkNoUnknownFields(
-    value,
-    [
-      "verifiedAt",
-      "revision",
-      "contentHash",
-      "slug",
-      "ownerKind",
-      "ownerId",
-      "relPath",
-      "tags",
-      "sourceSha256",
-      ...(bundle
-        ? ["assetKind", "bundleRoot", "bundleManifest", "bundleSha256", "bundleManifestSha256"]
-        : []),
-    ],
-    prefix,
-    "ingest.gbrainEvidence.unknown-field",
-    issues,
-  );
-  const verifiedAt = readRequiredString(value, "verifiedAt", prefix, "ingest.gbrainEvidence.verifiedAt.invalid", issues);
-  const revision = readRequiredString(
-    value,
-    "revision",
-    prefix,
-    "ingest.gbrainEvidence.revision.invalid",
-    issues,
-  );
-  const contentHash = readSha256(
-    value,
-    "contentHash",
-    prefix,
-    "ingest.gbrainEvidence.contentHash.invalid",
-    issues,
-  );
-  const slug = readRequiredString(value, "slug", prefix, "ingest.gbrainEvidence.slug.invalid", issues);
-  const ownerKind = readEnum(
-    issues,
-    "ingest.gbrainEvidence.ownerKind.invalid",
-    `${prefix}.ownerKind`,
-    value.ownerKind,
-    INGEST_OWNER_KINDS,
-  );
-  const ownerId = readRequiredString(value, "ownerId", prefix, "ingest.gbrainEvidence.ownerId.invalid", issues);
-  const relPath = readRequiredString(value, "relPath", prefix, "ingest.gbrainEvidence.relPath.invalid", issues);
-  const sourceSha256 = readOptionalSha256(
-    value,
-    "sourceSha256",
-    prefix,
-    "ingest.gbrainEvidence.sourceSha256.invalid",
-    issues,
-  );
+  checkNoUnknownFields(value, [
+    "verifiedAt", "revision", "contentHash", "slug", "ownerKind", "ownerId", "relPath", "tags", "sourceSha256",
+    ...(bundle ? ["assetKind", "bundleRoot", "bundleManifest", "bundleSha256", "bundleManifestSha256"] : []),
+  ], p, `${p}.unknown-field`, issues);
+
+  const verifiedAt = readRequiredString(value, "verifiedAt", p, `${p}.verifiedAt.invalid`, issues);
+  const revision = readRequiredString(value, "revision", p, `${p}.revision.invalid`, issues);
+  const contentHash = readSha(value, "contentHash", p, `${p}.contentHash.invalid`, issues);
+  const slug = readRequiredString(value, "slug", p, `${p}.slug.invalid`, issues);
+  const ownerKind = readEnum(issues, `${p}.ownerKind.invalid`, `${p}.ownerKind`, value.ownerKind, INGEST_OWNER_KINDS);
+  const ownerId = readRequiredString(value, "ownerId", p, `${p}.ownerId.invalid`, issues);
+  const relPath = readRequiredString(value, "relPath", p, `${p}.relPath.invalid`, issues);
+  const sourceSha256 = readSha(value, "sourceSha256", p, `${p}.sourceSha256.invalid`, issues, true);
 
   const tags: string[] = [];
-  if (
-    !Array.isArray(value.tags) ||
-    value.tags.length === 0 ||
-    !value.tags.every((tag) => typeof tag === "string" && tag.length > 0)
-  ) {
-    issues.add("ingest.gbrainEvidence.tags.invalid", `${prefix}.tags`, "tags must be a non-empty array of non-empty strings");
+  if (!Array.isArray(value.tags) || value.tags.length === 0 || !value.tags.every((t) => typeof t === "string" && t.length > 0)) {
+    issues.add(`${p}.tags.invalid`, `${p}.tags`, "tags must be a non-empty array of non-empty strings");
   } else {
     tags.push(...(value.tags as string[]));
-    if (!tags.includes("asset")) {
-      issues.add("ingest.gbrainEvidence.tags.asset", `${prefix}.tags`, "tags must include asset");
+    if (!tags.includes("asset")) issues.add(`${p}.tags.asset`, `${p}.tags`, "tags must include asset");
+  }
+
+  if (ownerId !== undefined) addIfIssue(issues, `${p}.ownerId.invalid`, `${p}.ownerId`, segIssue(ownerId));
+  if (relPath !== undefined) addIfIssue(issues, `${p}.relPath.invalid`, `${p}.relPath`, relIssue(relPath));
+  if (slug !== undefined && ownerId !== undefined) addIfIssue(issues, `${p}.slug.invalid`, `${p}.slug`, slugIssue(slug, ownerId, false));
+
+  for (const [k, v] of [["ownerKind", ownerKind], ["ownerId", ownerId], ["relPath", relPath], ["slug", slug]] as const) {
+    if (journal[k] !== undefined && v !== undefined && v !== journal[k]) {
+      issues.add(`${p}.${k}.mismatch`, `${p}.${k}`, `must match the journal ${k}`);
     }
   }
-
-  if (ownerId !== undefined) {
-    const ownerIssue = singleSegmentIssue(ownerId);
-    if (ownerIssue !== null) issues.add("ingest.gbrainEvidence.ownerId.invalid", `${prefix}.ownerId`, ownerIssue);
-  }
-  if (relPath !== undefined) {
-    const relIssue = portableRelativeIssue(relPath);
-    if (relIssue !== null) issues.add("ingest.gbrainEvidence.relPath.invalid", `${prefix}.relPath`, relIssue);
-  }
-  if (slug !== undefined && ownerId !== undefined) {
-    const pageIssue = slugIssue(slug, ownerId);
-    if (pageIssue !== null) issues.add("ingest.gbrainEvidence.slug.invalid", `${prefix}.slug`, pageIssue);
+  if (sourceSha256 !== undefined && typeof journal.targetHash === "string" && sourceSha256 !== journal.targetHash) {
+    issues.add(`${p}.sourceSha256.mismatch`, `${p}.sourceSha256`, "must match the journal targetHash");
   }
 
-  if (journal.ownerKind !== undefined && ownerKind !== undefined && ownerKind !== journal.ownerKind) {
-    issues.add("ingest.gbrainEvidence.ownerKind.mismatch", `${prefix}.ownerKind`, "must match the journal ownerKind");
-  }
-  if (journal.ownerId !== undefined && ownerId !== undefined && ownerId !== journal.ownerId) {
-    issues.add("ingest.gbrainEvidence.ownerId.mismatch", `${prefix}.ownerId`, "must match the journal ownerId");
-  }
-  if (journal.relPath !== undefined && relPath !== undefined && relPath !== journal.relPath) {
-    issues.add("ingest.gbrainEvidence.relPath.mismatch", `${prefix}.relPath`, "must match the journal relPath");
-  }
-  if (journal.slug !== undefined && slug !== undefined && slug !== journal.slug) {
-    issues.add("ingest.gbrainEvidence.slug.mismatch", `${prefix}.slug`, "must match the journal slug");
-  }
-  if (
-    sourceSha256 !== undefined &&
-    typeof journal.targetHash === "string" &&
-    sourceSha256 !== journal.targetHash
-  ) {
-    issues.add(
-      "ingest.gbrainEvidence.sourceSha256.mismatch",
-      `${prefix}.sourceSha256`,
-      "must match the journal targetHash",
-    );
-  }
-
-  let bundleFields:
-    | Pick<IngestBundleGbrainEvidence, "assetKind" | "bundleRoot" | "bundleManifest" | "bundleSha256" | "bundleManifestSha256">
-    | undefined;
+  let extra: Partial<IngestBundleGbrainEvidence> = {};
   if (bundle) {
-    if (value.assetKind !== "bundle") {
-      issues.add("ingest.gbrainEvidence.assetKind", `${prefix}.assetKind`, "must be bundle");
-    }
-    const bundleRoot = readRequiredString(
-      value,
-      "bundleRoot",
-      prefix,
-      "ingest.gbrainEvidence.bundleRoot",
-      issues,
-    );
-    const bundleManifest = readRequiredString(
-      value,
-      "bundleManifest",
-      prefix,
-      "ingest.gbrainEvidence.bundleManifest",
-      issues,
-    );
-    const bundleSha256 = readSha256(
-      value,
-      "bundleSha256",
-      prefix,
-      "ingest.gbrainEvidence.bundleSha256",
-      issues,
-    );
-    const bundleManifestSha256 = readSha256(
-      value,
-      "bundleManifestSha256",
-      prefix,
-      "ingest.gbrainEvidence.bundleManifestSha256",
-      issues,
-    );
-    if (bundleRoot !== undefined) {
-      const issue = portableRelativeIssue(bundleRoot);
-      if (issue !== null) issues.add("ingest.gbrainEvidence.bundleRoot", `${prefix}.bundleRoot`, issue);
-    }
+    if (value.assetKind !== "bundle") issues.add(`${p}.assetKind`, `${p}.assetKind`, "must be bundle");
+    const bundleRoot = readRequiredString(value, "bundleRoot", p, `${p}.bundleRoot`, issues);
+    const bundleManifest = readRequiredString(value, "bundleManifest", p, `${p}.bundleManifest`, issues);
+    const bundleSha256 = readSha(value, "bundleSha256", p, `${p}.bundleSha256`, issues);
+    const bundleManifestSha256 = readSha(value, "bundleManifestSha256", p, `${p}.bundleManifestSha256`, issues);
+    if (bundleRoot !== undefined) addIfIssue(issues, `${p}.bundleRoot`, `${p}.bundleRoot`, relIssue(bundleRoot));
     if (bundleManifest !== undefined) {
-      const issue = portableRelativeIssue(bundleManifest);
-      if (issue !== null) issues.add("ingest.gbrainEvidence.bundleManifest", `${prefix}.bundleManifest`, issue);
+      addIfIssue(issues, `${p}.bundleManifest`, `${p}.bundleManifest`, relIssue(bundleManifest));
       if (typeof journal.manifestRelPath === "string" && bundleManifest !== journal.manifestRelPath) {
-        issues.add(
-          "ingest.gbrainEvidence.bundleManifest.mismatch",
-          `${prefix}.bundleManifest`,
-          "must match the journal manifestRelPath",
-        );
+        issues.add(`${p}.bundleManifest.mismatch`, `${p}.bundleManifest`, "must match the journal manifestRelPath");
       }
     }
-    if (typeof journal.aggregateSha256 === "string" && bundleSha256 !== undefined && bundleSha256 !== journal.aggregateSha256) {
-      issues.add(
-        "ingest.gbrainEvidence.bundleSha256.mismatch",
-        `${prefix}.bundleSha256`,
-        "must match the journal aggregateSha256",
-      );
+    if (typeof journal.aggregateSha256 === "string" && bundleSha256 && bundleSha256 !== journal.aggregateSha256) {
+      issues.add(`${p}.bundleSha256.mismatch`, `${p}.bundleSha256`, "must match the journal aggregateSha256");
     }
-    if (typeof journal.manifestSha256 === "string" && bundleManifestSha256 !== undefined && bundleManifestSha256 !== journal.manifestSha256) {
-      issues.add(
-        "ingest.gbrainEvidence.bundleManifestSha256.mismatch",
-        `${prefix}.bundleManifestSha256`,
-        "must match the journal manifestSha256",
-      );
+    if (typeof journal.manifestSha256 === "string" && bundleManifestSha256 && bundleManifestSha256 !== journal.manifestSha256) {
+      issues.add(`${p}.bundleManifestSha256.mismatch`, `${p}.bundleManifestSha256`, "must match the journal manifestSha256");
     }
-    bundleFields = {
-      assetKind: "bundle",
-      bundleRoot: bundleRoot as string,
-      bundleManifest: bundleManifest as string,
-      bundleSha256: bundleSha256 as string,
-      bundleManifestSha256: bundleManifestSha256 as string,
-    };
+    extra = { assetKind: "bundle", bundleRoot, bundleManifest, bundleSha256, bundleManifestSha256 };
   }
 
   if (issues.issues.length !== before) return undefined;
   return {
-    verifiedAt: verifiedAt as string,
-    revision: revision as string,
-    contentHash: contentHash as string,
-    slug: slug as string,
-    ownerKind: ownerKind as IngestOwnerKind,
-    ownerId: ownerId as string,
-    relPath: relPath as string,
-    tags,
+    verifiedAt: verifiedAt!, revision: revision!, contentHash: contentHash!, slug: slug!,
+    ownerKind: ownerKind!, ownerId: ownerId!, relPath: relPath!, tags,
     ...(sourceSha256 !== undefined ? { sourceSha256 } : {}),
-    ...(bundleFields ?? {}),
+    ...extra,
   };
 }
 
-function decodeIndexEvidence(
-  value: unknown,
-  journal: Record<string, unknown>,
-  issues: IssueCollector,
-): IngestIndexEvidence | undefined {
-  const prefix = "ingest.indexEvidence";
-  if (!isRecord(value)) {
-    issues.add("ingest.indexEvidence.invalid", prefix, "indexEvidence must be an object");
-    return undefined;
-  }
+function decodeIndexEvidence(value: unknown, journal: Record<string, unknown>, issues: IssueCollector): IngestIndexEvidence | undefined {
+  const p = "ingest.indexEvidence";
+  if (!isRecord(value)) { issues.add(`${p}.invalid`, p, "indexEvidence must be an object"); return undefined; }
   const before = issues.issues.length;
-  checkNoUnknownFields(
-    value,
-    ["verifiedAt", "path", "contentHash", "line"],
-    prefix,
-    "ingest.indexEvidence.unknown-field",
-    issues,
-  );
-  const verifiedAt = readRequiredString(value, "verifiedAt", prefix, "ingest.indexEvidence.verifiedAt.invalid", issues);
-  const path = readRequiredString(value, "path", prefix, "ingest.indexEvidence.path.invalid", issues);
-  const contentHash = readSha256(value, "contentHash", prefix, "ingest.indexEvidence.contentHash.invalid", issues);
-  const line = readRequiredString(value, "line", prefix, "ingest.indexEvidence.line.invalid", issues);
-
-  if (path !== undefined) {
-    const pathIssue = portableRelativeIssue(path);
-    if (pathIssue !== null) issues.add("ingest.indexEvidence.path.invalid", `${prefix}.path`, pathIssue);
-  }
-  if (line !== undefined && /[\r\n]/.test(line)) {
-    issues.add("ingest.indexEvidence.line.invalid", `${prefix}.line`, "line must be one physical line");
-  }
+  checkNoUnknownFields(value, ["verifiedAt", "path", "contentHash", "line"], p, `${p}.unknown-field`, issues);
+  const verifiedAt = readRequiredString(value, "verifiedAt", p, `${p}.verifiedAt.invalid`, issues);
+  const path = readRequiredString(value, "path", p, `${p}.path.invalid`, issues);
+  const contentHash = readSha(value, "contentHash", p, `${p}.contentHash.invalid`, issues);
+  const line = readRequiredString(value, "line", p, `${p}.line.invalid`, issues);
+  if (path !== undefined) addIfIssue(issues, `${p}.path.invalid`, `${p}.path`, relIssue(path));
+  if (line !== undefined && /[\r\n]/.test(line)) issues.add(`${p}.line.invalid`, `${p}.line`, "line must be one physical line");
   if (journal.indexPath !== undefined && path !== undefined && path !== journal.indexPath) {
-    issues.add("ingest.indexEvidence.path.mismatch", `${prefix}.path`, "must match the journal indexPath");
+    issues.add(`${p}.path.mismatch`, `${p}.path`, "must match the journal indexPath");
   }
   if (journal.indexEntry !== undefined && line !== undefined && line !== journal.indexEntry) {
-    issues.add("ingest.indexEvidence.line.mismatch", `${prefix}.line`, "must match the journal indexEntry");
+    issues.add(`${p}.line.mismatch`, `${p}.line`, "must match the journal indexEntry");
   }
-
-  if (issues.issues.length !== before) return undefined;
-  return {
-    verifiedAt: verifiedAt as string,
-    path: path as string,
-    contentHash: contentHash as string,
-    line: line as string,
-  };
+  return issues.issues.length === before ? { verifiedAt: verifiedAt!, path: path!, contentHash: contentHash!, line: line! } : undefined;
 }
 
-export function decodeIngestJournal(input: unknown): DecodeResult<IngestJournalV2> {
+function decodeJournalImpl<T extends IngestJournal>(input: unknown, bundle: boolean): DecodeResult<T> {
   const issues = new IssueCollector();
-  if (!isRecord(input)) {
-    issues.add("ingest.root.type", "ingest", "ingest journal must be an object");
+  if (!isRecord(input)) { issues.add("ingest.root.type", "ingest", "ingest journal must be an object"); return failure(issues.issues); }
+  if (!bundle && input.schema_version === 1) {
+    issues.add("ingest.version.unsupported", "ingest.schema_version", "ingest schema v1 is retired; migrate with jspace <= v1.0.45 or remove obsolete v1 records");
     return failure(issues.issues);
   }
-  if (input.schema_version === 1) {
-    issues.add(
-      "ingest.version.unsupported",
-      "ingest.schema_version",
-      "ingest schema v1 is retired and no longer auto-migrated; migrate with jspace <= v1.0.45 or remove obsolete v1 records",
-    );
-    return failure(issues.issues);
-  }
-  checkNoUnknownFields(
-    input,
-    [
-      "schema_version",
-      "id",
-      "source",
-      "target",
-      "relPath",
-      "ownerKind",
-      "ownerId",
-      "slug",
-      "indexPath",
-      "indexEntry",
-      "sourceHash",
-      "targetHash",
-      "status",
-      "failedStep",
-      "failureReason",
-      "gbrainEvidence",
-      "indexEvidence",
-      "createdAt",
-      "updatedAt",
-    ],
-    "ingest",
-    "ingest.unknown-field",
-    issues,
-  );
-  readVersion(issues, "ingest.version.unsupported", "ingest.schema_version", input.schema_version, [2]);
+  checkNoUnknownFields(input, bundle ? V3_FIELDS : V2_FIELDS, "ingest", "ingest.unknown-field", issues);
+  readVersion(issues, "ingest.version.unsupported", "ingest.schema_version", input.schema_version, [bundle ? 3 : 2]);
+  if (bundle && input.kind !== "bundle") issues.add("ingest.kind.invalid", "ingest.kind", "schema-3 journals must declare kind bundle");
   readUuid(issues, "ingest.id.invalid", "ingest.id", input.id);
 
   const source = readRequiredString(input, "source", "ingest", "ingest.source.invalid", issues);
@@ -519,463 +270,125 @@ export function decodeIngestJournal(input: unknown): DecodeResult<IngestJournalV
   const slug = readRequiredString(input, "slug", "ingest", "ingest.slug.invalid", issues);
   const indexPath = readRequiredString(input, "indexPath", "ingest", "ingest.indexPath.invalid", issues);
   const indexEntry = readRequiredString(input, "indexEntry", "ingest", "ingest.indexEntry.invalid", issues);
-  const sourceHash = readSha256(input, "sourceHash", "ingest", "ingest.sourceHash.invalid", issues);
-  const targetHash = readSha256(input, "targetHash", "ingest", "ingest.targetHash.invalid", issues);
-  const status = readEnum(issues, "ingest.status.invalid", "ingest.status", input.status, INGEST_STATUSES);
-  const failedStep =
-    input.failedStep === undefined
-      ? undefined
-      : readEnum(issues, "ingest.failedStep.invalid", "ingest.failedStep", input.failedStep, INGEST_STEPS);
-  const failureReason =
-    input.failureReason === undefined
-      ? undefined
-      : readRequiredString(input, "failureReason", "ingest", "ingest.failureReason.invalid", issues);
+  const sourceHash = readSha(input, "sourceHash", "ingest", "ingest.sourceHash.invalid", issues);
+  const targetHash = readSha(input, "targetHash", "ingest", "ingest.targetHash.invalid", issues, bundle);
+  const status = readEnum(issues, "ingest.status.invalid", "ingest.status", input.status, bundle ? INGEST_BUNDLE_STATUSES : INGEST_STATUSES);
+  const failedStep = input.failedStep === undefined ? undefined : readEnum(issues, "ingest.failedStep.invalid", "ingest.failedStep", input.failedStep, bundle ? INGEST_BUNDLE_STEPS : INGEST_STEPS);
+  const failureReason = input.failureReason === undefined ? undefined : readRequiredString(input, "failureReason", "ingest", "ingest.failureReason.invalid", issues);
   const createdAt = readRequiredString(input, "createdAt", "ingest", "ingest.createdAt.invalid", issues);
   const updatedAt = readRequiredString(input, "updatedAt", "ingest", "ingest.updatedAt.invalid", issues);
 
-  if (source !== undefined) {
-    const issue = absolutePathIssue(source);
-    if (issue !== null) issues.add("ingest.source.invalid", "ingest.source", issue);
-  }
-  if (target !== undefined) {
-    const issue = absolutePathIssue(target);
-    if (issue !== null) issues.add("ingest.target.invalid", "ingest.target", issue);
-  }
-  if (relPath !== undefined) {
-    const issue = portableRelativeIssue(relPath);
-    if (issue !== null) issues.add("ingest.relPath.invalid", "ingest.relPath", issue);
-  }
-  if (indexPath !== undefined) {
-    const issue = portableRelativeIssue(indexPath);
-    if (issue !== null) issues.add("ingest.indexPath.invalid", "ingest.indexPath", issue);
-  }
-  if (indexEntry !== undefined && /[\r\n]/.test(indexEntry)) {
-    issues.add("ingest.indexEntry.invalid", "ingest.indexEntry", "must be one physical line");
-  }
-  if (ownerId !== undefined) {
-    const issue = singleSegmentIssue(ownerId);
-    if (issue !== null) issues.add("ingest.ownerId.invalid", "ingest.ownerId", issue);
-  }
-  if (slug !== undefined && ownerId !== undefined) {
-    const issue = slugIssue(slug, ownerId);
-    if (issue !== null) issues.add("ingest.slug.invalid", "ingest.slug", issue);
-  }
+  if (source !== undefined) addIfIssue(issues, "ingest.source.invalid", "ingest.source", absIssue(source));
+  if (target !== undefined) addIfIssue(issues, "ingest.target.invalid", "ingest.target", absIssue(target));
+  if (relPath !== undefined) addIfIssue(issues, "ingest.relPath.invalid", "ingest.relPath", relIssue(relPath));
+  if (indexPath !== undefined) addIfIssue(issues, "ingest.indexPath.invalid", "ingest.indexPath", relIssue(indexPath));
+  if (indexEntry !== undefined && /[\r\n]/.test(indexEntry)) issues.add("ingest.indexEntry.invalid", "ingest.indexEntry", "must be one physical line");
+  if (ownerId !== undefined) addIfIssue(issues, "ingest.ownerId.invalid", "ingest.ownerId", segIssue(ownerId));
+  if (slug !== undefined && ownerId !== undefined) addIfIssue(issues, "ingest.slug.invalid", "ingest.slug", slugIssue(slug, ownerId, bundle));
   if (sourceHash !== undefined && targetHash !== undefined && sourceHash !== targetHash) {
-    issues.add(
-      "ingest.hashes.mismatch",
-      "ingest.targetHash",
-      "sourceHash and targetHash must match: ingest stages an exact copy",
-    );
+    issues.add("ingest.hashes.mismatch", "ingest.targetHash", "sourceHash and targetHash must match");
   }
+
+  let manifestRelPath: string | undefined;
+  let manifestSha256: string | undefined;
+  let aggregateSha256: string | undefined;
+  let operation: IngestBundleOperation | undefined;
+  if (bundle) {
+    if (input.sourcePolicy !== "retain") issues.add("ingest.sourcePolicy.invalid", "ingest.sourcePolicy", "bundle journals must retain the inbox source");
+    manifestRelPath = readRequiredString(input, "manifestRelPath", "ingest", "ingest.manifestRelPath.invalid", issues);
+    manifestSha256 = readSha(input, "manifestSha256", "ingest", "ingest.manifestSha256.invalid", issues);
+    aggregateSha256 = readSha(input, "aggregateSha256", "ingest", "ingest.aggregateSha256.invalid", issues);
+    if (manifestRelPath !== undefined) {
+      addIfIssue(issues, "ingest.manifestRelPath.invalid", "ingest.manifestRelPath", relIssue(manifestRelPath));
+      if (!manifestRelPath.endsWith(".json")) issues.add("ingest.manifestRelPath.invalid", "ingest.manifestRelPath", "must be a .json manifest path");
+      if (target !== undefined) {
+        const t = target.replace(/\\/g, "/").replace(/\/+$/, ""), m = manifestRelPath.replace(/\\/g, "/");
+        if (m === t || m.startsWith(`${t}/`)) issues.add("ingest.manifestRelPath.invalid", "ingest.manifestRelPath", "manifest must live outside the bundle root");
+      }
+    }
+    if (input.operation !== undefined) {
+      if (!isRecord(input.operation)) {
+        issues.add("ingest.operation.invalid", "ingest.operation", "operation must be an object");
+      } else {
+        checkNoUnknownFields(input.operation, ["token", "pid"], "ingest.operation", "ingest.operation.unknown-field", issues);
+        const token = readRequiredString(input.operation, "token", "ingest.operation", "ingest.operation.token.invalid", issues);
+        const pid = input.operation.pid;
+        if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
+          issues.add("ingest.operation.pid.invalid", "ingest.operation.pid", "pid must be a positive integer");
+        } else if (token !== undefined) operation = { token, pid };
+      }
+    }
+  }
+
+  const gbrainEvidence = input.gbrainEvidence === undefined ? undefined : decodeGbrainEvidence(input.gbrainEvidence, input, issues, bundle);
+  const indexEvidence = input.indexEvidence === undefined ? undefined : decodeIndexEvidence(input.indexEvidence, input, issues);
 
   if (status === "failed") {
-    if (failedStep === undefined) {
-      issues.add("ingest.failedStep.required", "ingest.failedStep", "failed journal requires failedStep");
+    if (failedStep === undefined) issues.add("ingest.failedStep.required", "ingest.failedStep", "failed journal requires failedStep");
+    if (failureReason === undefined) issues.add("ingest.failureReason.required", "ingest.failureReason", "failed journal requires failureReason");
+  } else if (status !== undefined) {
+    if (failedStep !== undefined) issues.add("ingest.failedStep.unexpected", "ingest.failedStep", "non-failed journal must not carry failedStep");
+    if (failureReason !== undefined) issues.add("ingest.failureReason.unexpected", "ingest.failureReason", "non-failed journal must not carry failureReason");
+  }
+
+  if (!bundle) {
+    if ((status === "gbrain" || status === "index" || status === "committed") && !gbrainEvidence) {
+      issues.add("ingest.gbrainEvidence.required", "ingest.gbrainEvidence", `${status} checkpoint requires verified gbrain evidence`);
     }
-    if (failureReason === undefined) {
-      issues.add("ingest.failureReason.required", "ingest.failureReason", "failed journal requires failureReason");
+    if ((status === "index" || status === "committed") && !indexEvidence) {
+      issues.add("ingest.indexEvidence.required", "ingest.indexEvidence", `${status} journal requires verified index evidence`);
+    }
+    if (status === "staged" && gbrainEvidence !== undefined) {
+      issues.add("ingest.gbrainEvidence.unexpected", "ingest.gbrainEvidence", "staged journal must not carry gbrain evidence");
     }
   } else if (status !== undefined) {
-    if (failedStep !== undefined) {
-      issues.add("ingest.failedStep.unexpected", "ingest.failedStep", "non-failed journal must not carry failedStep");
+    if (status === "copying" && !operation) issues.add("ingest.operation.required", "ingest.operation", "copying requires operation");
+    if (status !== "copying" && !(status === "failed" && failedStep === "copying") && operation) {
+      issues.add("ingest.operation.unexpected", "ingest.operation", "unexpected copier operation");
     }
-    if (failureReason !== undefined) {
-      issues.add("ingest.failureReason.unexpected", "ingest.failureReason", "non-failed journal must not carry failureReason");
+    if ((status === "copying" || (status === "failed" && failedStep === "copying")) && targetHash !== undefined) {
+      issues.add("ingest.targetHash.unexpected", "ingest.targetHash", "copying must not claim targetHash");
+    } else if (status !== "copying" && !(status === "failed" && failedStep === "copying") && targetHash === undefined) {
+      issues.add("ingest.targetHash.required", "ingest.targetHash", "requires targetHash");
     }
-  }
-
-  const gbrainEvidence =
-    input.gbrainEvidence === undefined
-      ? undefined
-      : decodeGbrainEvidence(input.gbrainEvidence, input, issues, false);
-  const indexEvidence =
-    input.indexEvidence === undefined ? undefined : decodeIndexEvidence(input.indexEvidence, input, issues);
-
-  if (status === "gbrain" && gbrainEvidence === undefined) {
-    issues.add("ingest.gbrainEvidence.required", "ingest.gbrainEvidence", "gbrain checkpoint requires verified evidence");
-  }
-  if ((status === "index" || status === "committed") && gbrainEvidence === undefined) {
-    issues.add("ingest.gbrainEvidence.required", "ingest.gbrainEvidence", `${status} journal requires verified gbrain evidence`);
-  }
-  if ((status === "index" || status === "committed") && indexEvidence === undefined) {
-    issues.add("ingest.indexEvidence.required", "ingest.indexEvidence", `${status} journal requires verified index evidence`);
-  }
-  if (status === "staged" && gbrainEvidence !== undefined) {
-    issues.add("ingest.gbrainEvidence.unexpected", "ingest.gbrainEvidence", "staged journal must not carry gbrain evidence");
+    if ((status === "gbrain" || status === "index" || status === "committed") && !gbrainEvidence) {
+      issues.add("ingest.gbrainEvidence.required", "ingest.gbrainEvidence", `${status} requires gbrainEvidence`);
+    }
+    if ((status === "index" || status === "committed") && !indexEvidence) {
+      issues.add("ingest.indexEvidence.required", "ingest.indexEvidence", `${status} requires indexEvidence`);
+    }
+    if ((status === "copying" || status === "staged") && (gbrainEvidence || indexEvidence)) {
+      issues.add("ingest.evidence.unexpected", "ingest.gbrainEvidence", `${status} must not carry checkpoint evidence`);
+    }
+    if (status === "failed" && (failedStep === "copying" || failedStep === "staged") && gbrainEvidence) {
+      issues.add("ingest.gbrainEvidence.unexpected", "ingest.gbrainEvidence", "failure before gbrain must not carry evidence");
+    }
+    if (status === "failed" && (failedStep === "copying" || failedStep === "staged" || failedStep === "gbrain") && indexEvidence) {
+      issues.add("ingest.indexEvidence.unexpected", "ingest.indexEvidence", "failure before index must not carry evidence");
+    }
   }
 
   if (!issues.ok) return failure(issues.issues);
-  return success({
-    schema_version: 2,
-    id: input.id as string,
-    source: source as string,
-    target: target as string,
-    relPath: relPath as string,
-    ownerKind: ownerKind as IngestOwnerKind,
-    ownerId: ownerId as string,
-    slug: slug as string,
-    indexPath: indexPath as string,
-    indexEntry: indexEntry as string,
-    sourceHash: sourceHash as string,
-    targetHash: targetHash as string,
-    status: status as IngestStatus,
+  const base = {
+    id: input.id as string, source: source!, target: target!, relPath: relPath!, ownerKind: ownerKind!, ownerId: ownerId!,
+    slug: slug!, indexPath: indexPath!, indexEntry: indexEntry!, sourceHash: sourceHash!,
     ...(failedStep !== undefined ? { failedStep } : {}),
     ...(failureReason !== undefined ? { failureReason } : {}),
     ...(gbrainEvidence !== undefined ? { gbrainEvidence } : {}),
     ...(indexEvidence !== undefined ? { indexEvidence } : {}),
-    createdAt: createdAt as string,
-    updatedAt: updatedAt as string,
-  });
-}
-
-/** Strict schema-3 bundle journal decoder. v2 journals stay on their original
- *  decoder; neither shape accepts the other's fields. */
-export function decodeIngestBundleJournal(input: unknown): DecodeResult<IngestBundleJournalV3> {
-  const issues = new IssueCollector();
-  if (!isRecord(input)) {
-    issues.add("ingest.root.type", "ingest", "ingest journal must be an object");
-    return failure(issues.issues);
-  }
-  checkNoUnknownFields(
-    input,
-    [
-      "schema_version",
-      "kind",
-      "id",
-      "source",
-      "target",
-      "relPath",
-      "ownerKind",
-      "ownerId",
-      "slug",
-      "indexPath",
-      "indexEntry",
-      "sourcePolicy",
-      "manifestRelPath",
-      "manifestSha256",
-      "aggregateSha256",
-      "sourceHash",
-      "targetHash",
-      "status",
-      "operation",
-      "failedStep",
-      "failureReason",
-      "gbrainEvidence",
-      "indexEvidence",
-      "createdAt",
-      "updatedAt",
-    ],
-    "ingest",
-    "ingest.unknown-field",
-    issues,
-  );
-  readVersion(issues, "ingest.version.unsupported", "ingest.schema_version", input.schema_version, [3]);
-  if (input.kind !== "bundle") {
-    issues.add("ingest.kind.invalid", "ingest.kind", "schema-3 journals must declare kind bundle");
-  }
-  readUuid(issues, "ingest.id.invalid", "ingest.id", input.id);
-
-  const source = readRequiredString(input, "source", "ingest", "ingest.source.invalid", issues);
-  const target = readRequiredString(input, "target", "ingest", "ingest.target.invalid", issues);
-  const relPath = readRequiredString(input, "relPath", "ingest", "ingest.relPath.invalid", issues);
-  const ownerKind = readEnum(
-    issues,
-    "ingest.ownerKind.invalid",
-    "ingest.ownerKind",
-    input.ownerKind,
-    INGEST_OWNER_KINDS,
-  );
-  const ownerId = readRequiredString(input, "ownerId", "ingest", "ingest.ownerId.invalid", issues);
-  const slug = readRequiredString(input, "slug", "ingest", "ingest.slug.invalid", issues);
-  const indexPath = readRequiredString(input, "indexPath", "ingest", "ingest.indexPath.invalid", issues);
-  const indexEntry = readRequiredString(input, "indexEntry", "ingest", "ingest.indexEntry.invalid", issues);
-  const sourcePolicy = input.sourcePolicy;
-  if (sourcePolicy !== "retain") {
-    issues.add("ingest.sourcePolicy.invalid", "ingest.sourcePolicy", "bundle journals must retain the inbox source");
-  }
-  const manifestRelPath = readRequiredString(
-    input,
-    "manifestRelPath",
-    "ingest",
-    "ingest.manifestRelPath.invalid",
-    issues,
-  );
-  const manifestSha256 = readSha256(
-    input,
-    "manifestSha256",
-    "ingest",
-    "ingest.manifestSha256.invalid",
-    issues,
-  );
-  const aggregateSha256 = readSha256(
-    input,
-    "aggregateSha256",
-    "ingest",
-    "ingest.aggregateSha256.invalid",
-    issues,
-  );
-  const sourceHash = readSha256(input, "sourceHash", "ingest", "ingest.sourceHash.invalid", issues);
-  const targetHash = readOptionalSha256(
-    input,
-    "targetHash",
-    "ingest",
-    "ingest.targetHash.invalid",
-    issues,
-  );
-  const status = readEnum(
-    issues,
-    "ingest.status.invalid",
-    "ingest.status",
-    input.status,
-    INGEST_BUNDLE_STATUSES,
-  );
-  const failedStep =
-    input.failedStep === undefined
-      ? undefined
-      : readEnum(
-          issues,
-          "ingest.failedStep.invalid",
-          "ingest.failedStep",
-          input.failedStep,
-          INGEST_BUNDLE_STEPS,
-        );
-  const failureReason =
-    input.failureReason === undefined
-      ? undefined
-      : readRequiredString(input, "failureReason", "ingest", "ingest.failureReason.invalid", issues);
-  const createdAt = readRequiredString(input, "createdAt", "ingest", "ingest.createdAt.invalid", issues);
-  const updatedAt = readRequiredString(input, "updatedAt", "ingest", "ingest.updatedAt.invalid", issues);
-
-  if (source !== undefined) {
-    const issue = absolutePathIssue(source);
-    if (issue !== null) issues.add("ingest.source.invalid", "ingest.source", issue);
-  }
-  if (target !== undefined) {
-    const issue = absolutePathIssue(target);
-    if (issue !== null) issues.add("ingest.target.invalid", "ingest.target", issue);
-  }
-  if (relPath !== undefined) {
-    const issue = portableRelativeIssue(relPath);
-    if (issue !== null) issues.add("ingest.relPath.invalid", "ingest.relPath", issue);
-  }
-  if (indexPath !== undefined) {
-    const issue = portableRelativeIssue(indexPath);
-    if (issue !== null) issues.add("ingest.indexPath.invalid", "ingest.indexPath", issue);
-  }
-  if (indexEntry !== undefined && /[\r\n]/.test(indexEntry)) {
-    issues.add("ingest.indexEntry.invalid", "ingest.indexEntry", "must be one physical line");
-  }
-  if (ownerId !== undefined) {
-    const issue = singleSegmentIssue(ownerId);
-    if (issue !== null) issues.add("ingest.ownerId.invalid", "ingest.ownerId", issue);
-  }
-  if (slug !== undefined && ownerId !== undefined) {
-    const issue = bundleSlugIssue(slug, ownerId);
-    if (issue !== null) issues.add("ingest.slug.invalid", "ingest.slug", issue);
-  }
-  if (manifestRelPath !== undefined) {
-    const issue = portableRelativeIssue(manifestRelPath);
-    if (issue !== null) issues.add("ingest.manifestRelPath.invalid", "ingest.manifestRelPath", issue);
-    if (!manifestRelPath.endsWith(".json")) {
-      issues.add("ingest.manifestRelPath.invalid", "ingest.manifestRelPath", "must be a .json manifest path");
-    }
-    if (target !== undefined) {
-      const targetRel = target.replace(/\\/g, "/");
-      const normalized = manifestRelPath.replace(/\\/g, "/");
-      if (
-        normalized === targetRel ||
-        normalized.startsWith(`${targetRel.replace(/\/+$/, "")}/`)
-      ) {
-        issues.add(
-          "ingest.manifestRelPath.invalid",
-          "ingest.manifestRelPath",
-          "manifest must live outside the bundle root",
-        );
-      }
-    }
-  }
-  if (sourceHash !== undefined && targetHash !== undefined && sourceHash !== targetHash) {
-    issues.add(
-      "ingest.hashes.mismatch",
-      "ingest.targetHash",
-      "entry sourceHash and targetHash must match: the entry file is copied byte-for-byte",
-    );
-  }
-
-  let operation: IngestBundleOperation | undefined;
-  if (input.operation !== undefined) {
-    if (!isRecord(input.operation)) {
-      issues.add("ingest.operation.invalid", "ingest.operation", "operation must be an object");
-    } else {
-      const opPrefix = "ingest.operation";
-      checkNoUnknownFields(
-        input.operation,
-        ["token", "pid"],
-        opPrefix,
-        "ingest.operation.unknown-field",
-        issues,
-      );
-      const token = readRequiredString(
-        input.operation,
-        "token",
-        opPrefix,
-        "ingest.operation.token.invalid",
-        issues,
-      );
-      const pid = input.operation.pid;
-      if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
-        issues.add("ingest.operation.pid.invalid", `${opPrefix}.pid`, "pid must be a positive integer");
-      }
-      if (token !== undefined && typeof pid === "number") {
-        operation = { token, pid };
-      }
-    }
-  }
-
-  const gbrainEvidence =
-    input.gbrainEvidence === undefined
-      ? undefined
-      : decodeGbrainEvidence(input.gbrainEvidence, input, issues, true);
-  const indexEvidence =
-    input.indexEvidence === undefined
-      ? undefined
-      : decodeIndexEvidence(input.indexEvidence, input, issues);
-
-  if (status === "copying") {
-    if (operation === undefined) {
-      issues.add("ingest.operation.required", "ingest.operation", "copying journal requires an operation owner");
-    }
-    if (targetHash !== undefined) {
-      issues.add(
-        "ingest.targetHash.unexpected",
-        "ingest.targetHash",
-        "copying journal must not claim a completed entry copy",
-      );
-    }
-    if (gbrainEvidence !== undefined || indexEvidence !== undefined) {
-      issues.add(
-        "ingest.evidence.unexpected",
-        "ingest.gbrainEvidence",
-        "copying journal must not carry gbrain/index evidence",
-      );
-    }
-    if (failedStep !== undefined || failureReason !== undefined) {
-      issues.add("ingest.failed.unexpected", "ingest.failedStep", "copying journal is not failed");
-    }
-  } else if (status === "staged") {
-    if (operation !== undefined) {
-      issues.add("ingest.operation.unexpected", "ingest.operation", "staged journal no longer owns a copier");
-    }
-    if (targetHash === undefined) {
-      issues.add("ingest.targetHash.required", "ingest.targetHash", "staged journal requires the entry copy digest");
-    }
-    if (gbrainEvidence !== undefined || indexEvidence !== undefined) {
-      issues.add(
-        "ingest.evidence.unexpected",
-        "ingest.gbrainEvidence",
-        "staged journal must not carry gbrain/index evidence",
-      );
-    }
-    if (failedStep !== undefined || failureReason !== undefined) {
-      issues.add("ingest.failed.unexpected", "ingest.failedStep", "staged journal is not failed");
-    }
-  } else if (status !== undefined && status !== "failed") {
-    if (operation !== undefined) {
-      issues.add("ingest.operation.unexpected", "ingest.operation", "only a copying journal owns a copier");
-    }
-    if (targetHash === undefined) {
-      issues.add(
-        "ingest.targetHash.required",
-        "ingest.targetHash",
-        `${status} journal requires the entry copy digest`,
-      );
-    }
-    if (failedStep !== undefined || failureReason !== undefined) {
-      issues.add("ingest.failed.unexpected", "ingest.failedStep", `${status} journal is not failed`);
-    }
-    if ((status === "gbrain" || status === "index" || status === "committed") && gbrainEvidence === undefined) {
-      issues.add("ingest.gbrainEvidence.required", "ingest.gbrainEvidence", `${status} journal requires gbrain evidence`);
-    }
-    if ((status === "index" || status === "committed") && indexEvidence === undefined) {
-      issues.add("ingest.indexEvidence.required", "ingest.indexEvidence", `${status} journal requires index evidence`);
-    }
-  } else if (status === "failed") {
-    if (failedStep === undefined) {
-      issues.add("ingest.failedStep.required", "ingest.failedStep", "failed journal requires failedStep");
-    }
-    if (failureReason === undefined) {
-      issues.add("ingest.failureReason.required", "ingest.failureReason", "failed journal requires failureReason");
-    }
-    if (failedStep === "copying") {
-      if (targetHash !== undefined) {
-        issues.add(
-          "ingest.targetHash.unexpected",
-          "ingest.targetHash",
-          "a copy that failed in copying must not claim a completed entry copy",
-        );
-      }
-    } else if (targetHash === undefined) {
-      issues.add("ingest.targetHash.required", "ingest.targetHash", `${failedStep} failure requires the entry digest`);
-    }
-    if (failedStep !== "copying" && operation !== undefined) {
-      issues.add(
-        "ingest.operation.unexpected",
-        "ingest.operation",
-        "only failedStep=copying retains the copier operation for resume",
-      );
-    }
-    if ((failedStep === "copying" || failedStep === "staged") && gbrainEvidence !== undefined) {
-      issues.add(
-        "ingest.gbrainEvidence.unexpected",
-        "ingest.gbrainEvidence",
-        "failure before the gbrain checkpoint must not synthesize evidence",
-      );
-    }
-    if (
-      (failedStep === "copying" || failedStep === "staged" || failedStep === "gbrain") &&
-      indexEvidence !== undefined
-    ) {
-      issues.add(
-        "ingest.indexEvidence.unexpected",
-        "ingest.indexEvidence",
-        "failure before the index checkpoint must not synthesize evidence",
-      );
-    }
-  }
-
-  if (!issues.ok) return failure(issues.issues);
-  return success({
-    schema_version: 3,
-    kind: "bundle",
-    id: input.id as string,
-    source: source as string,
-    target: target as string,
-    relPath: relPath as string,
-    ownerKind: ownerKind as IngestOwnerKind,
-    ownerId: ownerId as string,
-    slug: slug as string,
-    indexPath: indexPath as string,
-    indexEntry: indexEntry as string,
-    sourcePolicy: "retain",
-    manifestRelPath: manifestRelPath as string,
-    manifestSha256: manifestSha256 as string,
-    aggregateSha256: aggregateSha256 as string,
-    sourceHash: sourceHash as string,
-    ...(targetHash !== undefined ? { targetHash } : {}),
-    status: status as IngestBundleStatus,
+    createdAt: createdAt!, updatedAt: updatedAt!,
+  };
+  return success((bundle ? {
+    ...base, schema_version: 3, kind: "bundle", sourcePolicy: "retain",
+    manifestRelPath: manifestRelPath!, manifestSha256: manifestSha256!, aggregateSha256: aggregateSha256!,
+    ...(targetHash !== undefined ? { targetHash } : {}), status: status as IngestBundleStatus,
     ...(operation !== undefined ? { operation } : {}),
-    ...(failedStep !== undefined ? { failedStep } : {}),
-    ...(failureReason !== undefined ? { failureReason } : {}),
-    ...(gbrainEvidence !== undefined ? { gbrainEvidence: gbrainEvidence as IngestBundleGbrainEvidence } : {}),
-    ...(indexEvidence !== undefined ? { indexEvidence } : {}),
-    createdAt: createdAt as string,
-    updatedAt: updatedAt as string,
-  });
+  } : {
+    ...base, schema_version: 2, targetHash: targetHash!, status: status as IngestStatus,
+  }) as T);
 }
 
-/** List/doctor/status dispatcher: v2 keeps its original decoder, v3 uses the
- *  bundle decoder; schema 1 is retired and rejected. */
-export function decodeIngestJournalRecord(input: unknown): DecodeResult<IngestJournal> {
-  if (isRecord(input) && input.schema_version === 3) return decodeIngestBundleJournal(input);
-  return decodeIngestJournal(input);
-}
+export const decodeIngestJournal = (input: unknown): DecodeResult<IngestJournalV2> => decodeJournalImpl(input, false);
+export const decodeIngestBundleJournal = (input: unknown): DecodeResult<IngestBundleJournalV3> => decodeJournalImpl(input, true);
+export const decodeIngestJournalRecord = (input: unknown): DecodeResult<IngestJournal> =>
+  isRecord(input) && input.schema_version === 3 ? decodeIngestBundleJournal(input) : decodeIngestJournal(input);

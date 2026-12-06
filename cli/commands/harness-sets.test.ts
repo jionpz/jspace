@@ -26,7 +26,7 @@ describe("harness wire option derives from capabilities", () => {
 
   test("every derived harness passes argument parsing", () => {
     for (const h of wireHarnessNames()) {
-      expect(() => parse(["harness", "wire", "--harness", h], ROOT)).not.toThrow();
+      expect(() => parse(["workspace", "harness", "wire", "--harness", h], ROOT)).not.toThrow();
     }
   });
 
@@ -34,7 +34,7 @@ describe("harness wire option derives from capabilities", () => {
     for (const bad of ["codex", "nope"]) {
       let caught: ArgError | undefined;
       try {
-        parse(["harness", "wire", "--harness", bad], ROOT);
+        parse(["workspace", "harness", "wire", "--harness", bad], ROOT);
       } catch (e) {
         caught = e instanceof ArgError ? e : undefined;
       }

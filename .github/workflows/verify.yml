@@ -37,15 +37,8 @@ jobs:
       # to gitignore keeps its bundle bytes until the next regen; local guards
       # pass because the file is still on disk, only a clean clone reds). Runs
       # before gen-assets so it asserts the committed manifest. The git checks
-      # (ls-files / check-ignore) are the part the old inline path-exists check
-      # could never catch; the fs half replaces that inline regex.
-      - name: Manifest source integrity (committed; exists + tracked + not ignored)
-        run: bun run scripts/check-manifest-integrity.ts
-
-      - name: Asset freshness (gen-assets must be a no-op, incl. skills manifest)
-        run: |
-          bun run scripts/gen-assets.ts
-          git diff --exit-code -- cli/assets.generated.ts cli/manifest.generated.ts cli/manifest.json cli/skills.generated.ts adapters/harness/capabilities.generated.ts templates/workbench/AGENTS.md
+      - name: Verify assets (manifest, skills, freshness, harness consistency)
+        run: bun run scripts/verify-assets.ts
 
       # P1-1: catch a bumped package.json with a stale cli/version.generated.ts.
       # Not a full `gen-version && diff` — dev builds embed `git describe`'s
@@ -71,10 +64,7 @@ jobs:
           grep -q "already succeeded today" application/automation/execute.ts
           grep -q "no such cron" application/automation/execute.ts
 
-      # P5: harness support surfaces (capabilities.yaml ↔ code/docs/templates)
-      # must stay in sync — adding a harness but forgetting a doc/list turns red.
-      - name: Harness consistency (capabilities.yaml ↔ code/docs/templates)
-        run: bun run scripts/check-harness-consistency.ts
+      # Harness & asset checks covered in Verify assets above.
 
       - name: Type check
         run: bunx tsc --noEmit
@@ -84,9 +74,6 @@ jobs:
 
       - name: Cross-skill reference reachability
         run: bun test cli/assets-reachability.test.ts
-
-      - name: Skill self-checks (C1–C5)
-        run: bun run scripts/check-skills.ts
 
       - name: Office extraction tests
         run: python3 skills/asset-ingest/scripts/office-extract.test.py
@@ -115,12 +102,14 @@ jobs:
           OUT=$(bun run cli/main.ts doctor --dir /tmp/jspace-verify --json)
           if echo "$OUT" | grep -q "cron.daemon_unverifiable"; then echo "unexpected sandbox downgrade on real host"; exit 1; fi
           if echo "$OUT" | grep -q "cron.crontab_unverifiable"; then echo "unexpected sandbox downgrade on real host"; exit 1; fi
-          bun run cli/main.ts domain add files --dir /tmp/jspace-verify
+          bun run cli/main.ts project domain add files --dir /tmp/jspace-verify
           # filehub init --register creates the domain + registers type=filehub + binds;
           # do NOT also resource-add "filehub" (filehub-path binding would collide).
-          bun run cli/main.ts filehub init /tmp/jspace-fh --register --dir /tmp/jspace-verify
+          bun run cli/main.ts project filehub init /tmp/jspace-fh --register --dir /tmp/jspace-verify
           mkdir -p /tmp/jspace-fh/projects/acme
-          bun run cli/main.ts resource add acme --domain files --type project --path /tmp/jspace-fh/projects/acme --dir /tmp/jspace-verify
+          bun run cli/main.ts project resource add acme --domain files --type project --path /tmp/jspace-fh/projects/acme --dir /tmp/jspace-verify
+          bun run cli/main.ts status --dir /tmp/jspace-verify
+          bun run cli/main.ts doctor --fix --dry-run --dir /tmp/jspace-verify
           # rehearsal: skill-target validate + argv, asserted (not a silent pass).
           # template crons ship disabled by default, so enable before the dry-run.
           bun run cli/main.ts cron enable inbox-tidy --dir /tmp/jspace-verify
@@ -180,19 +169,11 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
-      # Same committed-manifest guard as ubuntu: a clean checkout must not have
-      # a source file that is untracked/ignored but still baked into the bundle.
-      - name: Manifest source integrity (committed; exists + tracked + not ignored)
-        run: bun run scripts/check-manifest-integrity.ts
-
-      - name: Harness consistency (capabilities.yaml ↔ code/docs/templates)
-        run: bun run scripts/check-harness-consistency.ts
+      - name: Verify assets (manifest, skills, freshness, harness consistency)
+        run: bun run scripts/verify-assets.ts
 
       - name: Type check
         run: bunx tsc --noEmit
 
       - name: Unit tests
         run: bun test
-
-      - name: Skill self-checks (C1–C5)
-        run: bun run scripts/check-skills.ts

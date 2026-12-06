@@ -5,7 +5,7 @@
 // this layer as almost entirely unexercised.
 // Run: bun test cli/handler-wiring.test.ts
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initWorkbench } from "../application/workspace/init.ts";
@@ -64,39 +64,22 @@ test("unknown cron subcommand fails at the parser (ArgError, not a handler crash
   expect(() => parse(["cron", "nope"], ROOT)).toThrow();
 });
 
-test("filehub refresh is parser-wired and rebuilds only derived navigation", () => {
-  const fh = join(wb, "filehub");
-  run(["filehub", "init", fh, "--register"]);
-  mkdirSync(join(fh, "projects", "acme"), { recursive: true });
-  writeFileSync(join(fh, "projects", "acme", "index.md"), "# Acme\n");
-
-  const first = run(["filehub", "refresh"]);
-  expect(first.exitCode).toBeUndefined();
-  expect(existsSync(join(fh, "README.md"))).toBe(true);
-  expect(existsSync(join(fh, "projects", "README.md"))).toBe(true);
-
-  const second = run(["filehub", "refresh", "--json"]);
-  expect(second.exitCode).toBeUndefined();
-  expect((second.data as { changed: boolean }).changed).toBe(false);
-  // the static contract block is untouched by refresh
-  expect(readFileSync(join(fh, "README.md"), "utf-8")).toContain("filehub-contract-version:");
-});
-
-test("ingest list --json on a fresh workbench is a stable empty shape", () => {
-  const { data } = run(["ingest", "list", "--json"]);
-  const shape = data as { journals: unknown[] };
-  expect(Array.isArray(shape.journals)).toBe(true);
-  expect(shape.journals).toHaveLength(0);
-});
-
-test("retired ingest subcommands fail with asset add migration hint and add flags reach handler", () => {
-  const retired = run(["ingest", "begin", "_inbox/doc.md"]);
-  expect(retired.exitCode).toBe(1);
-  expect(retired.errors.join("\n")).toContain("jspace add");
-
-  const retiredAdvance = run(["ingest", "advance", "id-1"]);
-  expect(retiredAdvance.exitCode).toBe(1);
-  expect(retiredAdvance.errors.join("\n")).toContain("jspace add");
+test("retired top-level commands fail with migration hints", () => {
+  for (const [cmd, expected] of [
+    ["ingest", "jspace add"],
+    ["pending", "jspace doctor --fix"],
+    ["memory", "jspace remember"],
+    ["domain", "jspace project domain"],
+    ["resource", "jspace project resource"],
+    ["filehub", "jspace project filehub"],
+    ["inbox", "jspace project inbox"],
+    ["skills", "jspace doctor --fix"],
+    ["harness", "jspace init"],
+  ] as const) {
+    const r = run([cmd]);
+    expect(r.exitCode).toBe(1);
+    expect(r.errors.join("\n")).toContain(expected);
+  }
 
   const parsedAdd = parse(
     [
@@ -118,29 +101,6 @@ test("retired ingest subcommands fail with asset add migration hint and add flag
   expect(args.to).toBe("acme");
   expect(args.entry).toBe("README.md");
   expect(args.slug).toBe("assets/acme/bundle");
-});
-
-test("memory period --json is the parser-wired reporting clock", () => {
-  const { data, exitCode } = run([
-    "memory",
-    "period",
-    "--json",
-    "--week",
-    "2026-10-05",
-    "--timezone",
-    "Asia/Shanghai",
-    "--now",
-    "2026-10-19T10:00:00Z",
-  ]);
-  expect(exitCode).toBeUndefined();
-  expect(data).toMatchObject({
-    week_start: "2026-10-05",
-    week_end_exclusive: "2026-10-12",
-    observed_through: "2026-10-12T00:00:00+08:00",
-    status: "complete",
-    is_current_week: false,
-  });
-  expect(run(["memory", "period", "--json", "--week", "2026-10-20", "--now", "2026-10-19T10:00:00Z"]).exitCode).toBe(2);
 });
 
 test("cron failures via the parser: needs attention -> exitCode 1 + data", () => {
@@ -211,79 +171,24 @@ test("init --dir creates a real workbench (marker present)", () => {
   rmSync(target, { recursive: true, force: true });
 });
 
-test("domain add --tag lands tags in hub (issue #8 #2)", () => {
-  run(["domain", "add", "work", "--tag", "alpha", "--tag", "beta"]);
+test("project domain add --tag lands tags in hub (issue #8 #2)", () => {
+  run(["project", "domain", "add", "work", "--tag", "alpha", "--tag", "beta"]);
   const hub = loadHub(wb);
   const d = hub.domains.find((x) => x.id === "work");
   expect(d?.tags).toEqual(["alpha", "beta"]);
 });
 
-test("domain add --tag dedupes through cleanTags (issue #8 #2)", () => {
-  run(["domain", "add", "work", "--tag", "work", "--tag", "work"]);
+test("project domain add --tag dedupes through cleanTags (issue #8 #2)", () => {
+  run(["project", "domain", "add", "work", "--tag", "work", "--tag", "work"]);
   const hub = loadHub(wb);
   expect(hub.domains.find((x) => x.id === "work")?.tags).toEqual(["work"]);
 });
 
-test("resource add --tag lands tags in hub (issue #8 #2)", () => {
-  run(["domain", "add", "work"]);
-  run(["resource", "add", "proj", "--domain", "work", "--path", join(wb, "assets"), "--tag", "x"]);
+test("project resource add --tag lands tags in hub (issue #8 #2)", () => {
+  run(["project", "domain", "add", "work"]);
+  run(["project", "resource", "add", "proj", "--domain", "work", "--path", join(wb, "assets"), "--tag", "x"]);
   const hub = loadHub(wb);
   expect(hub.resources.find((r) => r.id === "proj")?.tags).toEqual(["x"]);
-});
-
-test("ingest run flags reach the parser with expected defaults and validation", () => {
-  const parsed = parse(
-    [
-      "ingest",
-      "run",
-      "_inbox/doc.txt",
-      "--target",
-      "projects/acme/2026-10-18-doc.txt",
-      "--slug",
-      "assets/acme/doc",
-      "--owner-kind",
-      "project",
-      "--owner-id",
-      "acme",
-      "--index-line",
-      "| projects/acme/2026-10-18-doc.txt | document | 2026-10-18 | assets/acme/doc |",
-      "--page-file",
-      "/tmp/page.md",
-      "--expected-revision",
-      "rev-1",
-      "--json",
-    ],
-    ROOT,
-  );
-  if (parsed.kind !== "run") throw new Error("expected run");
-  expect(parsed.spec.name).toBe("run");
-  expect(parsed.args.page_file).toBe("/tmp/page.md");
-  expect(parsed.args.expectedRevision).toBe("rev-1");
-  expect(parsed.args.json).toBe(true);
-  expect(() =>
-    parse(
-      [
-        "ingest",
-        "run",
-        "_inbox/doc.txt",
-        "--target",
-        "projects/acme/2026-10-18-doc.txt",
-        "--slug",
-        "assets/acme/doc",
-        "--owner-kind",
-        "project",
-        "--owner-id",
-        "acme",
-        "--index-line",
-        "| projects/acme/2026-10-18-doc.txt | document | 2026-10-18 | assets/acme/doc |",
-        "--page-file",
-        "/tmp/page.md",
-        "--origin",
-        "bogus",
-      ],
-      ROOT,
-    ),
-  ).toThrow(/--origin must be/);
 });
 
 test("brief and remember specs parse positionals, options, and validation errors", () => {
