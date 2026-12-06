@@ -1,0 +1,126 @@
+// application/diagnostics/status.ts — compact daily dashboard (`jspace status`).
+import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
+import type { CmdResult } from "../commands/command.ts";
+import { readIncidents } from "../automation/incidents.ts";
+import { readJournals } from "../ingest/journal.ts";
+import { readEnvelopes } from "../pending/envelope.ts";
+import { inboxStatus } from "../registry/inbox.ts";
+import { matchProjectFromCwd } from "../registry/project-cwd.ts";
+import { doctorWorkbench, type CronHealthDeps } from "./doctor.ts";
+
+export interface StatusData {
+  root: string;
+  health: { status: "ok" | "attention" | "failed"; errors: number; warnings: number; infos: number };
+  inbox: { total: number; actionable: number; blocked: number; stale: number; archived: number };
+  pending: { actionable: number; retryable: number; terminal: number; damaged: number };
+  cron: { openIncidents: Array<{ cronId: string; failureClass: string; openedAt: string }> };
+  projects: {
+    focusedProject?: string;
+    active: string[];
+  };
+  nextCommand: string;
+}
+
+export function statusWorkbench(
+  root: string,
+  cron: CronHealthDeps,
+  cwd: string,
+  json: boolean,
+): CmdResult {
+  const doc = doctorWorkbench(root, cron, false);
+  const docData = doc.data as { errors: string[]; warnings: string[]; infos: string[] };
+  const errCount = docData.errors.length;
+  const warnCount = docData.warnings.length;
+  const infoCount = docData.infos.length;
+  const healthStatus = errCount > 0 ? "failed" : warnCount > 0 ? "attention" : "ok";
+
+  const journals = readJournals(root).records;
+  const inboxRes = inboxStatus(root, true, journals).data as
+    | {
+        count?: number;
+        actionableCount?: number;
+        blockedCount?: number;
+        staleCount?: number;
+        archivedCount?: number;
+      }
+    | undefined;
+  const inbox = {
+    total: inboxRes?.count ?? 0,
+    actionable: inboxRes?.actionableCount ?? inboxRes?.count ?? 0,
+    blocked: inboxRes?.blockedCount ?? 0,
+    stale: inboxRes?.staleCount ?? 0,
+    archived: inboxRes?.archivedCount ?? 0,
+  };
+
+  const envRead = readEnvelopes(root);
+  const retryable = envRead.records.filter((e) => e.status === "staged").length;
+  const terminal = envRead.records.filter((e) => e.status === "terminal_failed").length;
+  const pending = {
+    actionable: retryable + terminal,
+    retryable,
+    terminal,
+    damaged: envRead.issues.length,
+  };
+
+  const openIncidents = readIncidents(root)
+    .records.filter((i) => i.status === "open")
+    .map((i) => ({ cronId: i.cronId, failureClass: i.failureClass, openedAt: i.openedAt }));
+
+  const reads = readWorkbenchState(root);
+  const activeProjects = reads.hub.status === "ok"
+    ? reads.hub.value.projects.filter((p) => p.status === "active").map((p) => p.id)
+    : [];
+  const focused = matchProjectFromCwd(root, cwd)?.projectId;
+
+  const diagCodes = new Set(
+    ((docData as { diagnostics?: Array<{ code: string }> }).diagnostics ?? []).map((d) => d.code),
+  );
+  const hasMechanicalFix =
+    pending.retryable > 0 ||
+    diagCodes.has("filehub.contract_stale") ||
+    diagCodes.has("skills.projection_broken") ||
+    diagCodes.has("skills.global_missing");
+
+  let nextCommand = "jspace doctor --deep";
+  if (hasMechanicalFix) {
+    nextCommand = "jspace doctor --fix";
+  } else if (errCount > 0) {
+    nextCommand = "jspace doctor --verbose";
+  } else if (openIncidents.length > 0) {
+    nextCommand = "jspace cron failures";
+  } else if (pending.terminal > 0) {
+    nextCommand = "jspace pending list";
+  } else if (inbox.actionable > 0) {
+    nextCommand = "jspace add <path> --to <owner>";
+  } else if (focused) {
+    nextCommand = `jspace brief ${focused}`;
+  } else if (activeProjects.length > 0) {
+    nextCommand = `jspace brief ${activeProjects[0]}`;
+  }
+
+  const data: StatusData = {
+    root,
+    health: { status: healthStatus, errors: errCount, warnings: warnCount, infos: infoCount },
+    inbox,
+    pending,
+    cron: { openIncidents },
+    projects: {
+      ...(focused ? { focusedProject: focused } : {}),
+      active: activeProjects,
+    },
+    nextCommand,
+  };
+
+  if (json) return { lines: [], data };
+
+  const lines = [
+    `JSpace Status (${root})`,
+    `  health:   ${healthStatus} (${errCount} error, ${warnCount} warning, ${infoCount} info)`,
+    `  inbox:    ${inbox.actionable} actionable (${inbox.blocked} blocked, ${inbox.stale} stale, ${inbox.archived} archived)`,
+    `  pending:  ${pending.retryable} retryable, ${pending.terminal} terminal${pending.damaged > 0 ? `, ${pending.damaged} damaged` : ""}`,
+    `  cron:     ${openIncidents.length === 0 ? "0 open failures" : `${openIncidents.length} open failure(s): ${openIncidents.map((i) => `${i.cronId}[${i.failureClass}]`).join(", ")}`}`,
+    `  projects: ${activeProjects.length === 0 ? "(none)" : activeProjects.join(", ")}${focused ? ` [cwd: ${focused}]` : ""}`,
+    `  next:     ${nextCommand}`,
+  ];
+  return { lines, data };
+}
