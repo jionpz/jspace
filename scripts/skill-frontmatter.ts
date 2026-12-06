@@ -10,6 +10,8 @@
 // everything outside is hand-written prose preserved verbatim.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseMarkdown } from "../core/markdown/frontmatter.ts";
+import { inspectManagedBlock, replaceManagedBlock } from "../core/markdown/managed-block.ts";
 
 // Renamed from the historical TRELLIS-BRAIN-OPS (pre-jspace naming). Safe
 // because (verified against gbrain source, src/core/check-resolvable.ts
@@ -36,42 +38,13 @@ const BRAIN_END = "<!-- JSPACE-BRAIN-OPS:END -->";
  * all other keys are ignored. Returns null when the file has no frontmatter.
  */
 export function parseSkillFrontmatter(raw: string): SkillFrontmatter | null {
-  // Normalize CRLF checkouts (Windows git autocrlf) before parsing — frontmatter
-  // fences must be recognized identically on every platform, not just LF.
-  const text = raw.replace(/\r\n/g, "\n");
-  if (!text.startsWith("---\n")) return null;
-  const end = text.indexOf("\n---", 4);
-  if (end < 0) return null;
-  const fm = text.slice(4, end);
-  let name = "";
-  let description = "";
-  const triggers: string[] = [];
-  let inTriggers = false;
-  for (const line of fm.split("\n")) {
-    if (line.startsWith("name:")) {
-      name = line.slice("name:".length).trim();
-    } else if (line.startsWith("description:")) {
-      const v = line.slice("description:".length).trim();
-      // Unquote a single-line `"..."` value; no multi-line descriptions.
-      if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) {
-        description = v.slice(1, -1);
-      } else {
-        description = v;
-      }
-    } else if (line.startsWith("triggers:")) {
-      inTriggers = true;
-    } else if (inTriggers) {
-      const m = line.match(/^\s*-\s*(.+)$/);
-      if (m) {
-        let v = m[1].trim();
-        if (v.startsWith('"') && v.endsWith('"') && v.length >= 2) v = v.slice(1, -1);
-        triggers.push(v);
-      } else {
-        inTriggers = false; // block ended (e.g. next top-level key)
-      }
-    }
-  }
-  return { name, description, triggers };
+  const parsed = parseMarkdown(raw);
+  if (!parsed.hasFrontmatter) return null;
+  return {
+    name: parsed.fields.name ?? "",
+    description: parsed.fields.description ?? "",
+    triggers: parsed.lists.triggers ?? [],
+  };
 }
 
 function renderBrainRows(skills: SkillFrontmatter[]): string {
@@ -83,12 +56,11 @@ function renderBrainRows(skills: SkillFrontmatter[]): string {
 
 /** Replace the content between begin/end markers (inclusive of the marker lines). */
 function replaceBlock(content: string, begin: string, end: string, body: string): string {
-  const startIdx = content.indexOf(begin);
-  const endIdx = content.indexOf(end);
-  if (startIdx < 0 || endIdx < 0) {
+  const state = inspectManagedBlock(content, begin, end);
+  if (state.kind !== "ok") {
     throw new Error(`marker pair not found in templates/workbench/AGENTS.md (${begin})`);
   }
-  return `${content.slice(0, startIdx)}${begin}\n${body}\n${end}${content.slice(endIdx + end.length)}`;
+  return replaceManagedBlock(content, begin, end, `${begin}\n${body}\n${end}`);
 }
 
 /**

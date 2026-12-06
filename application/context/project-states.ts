@@ -25,6 +25,7 @@ import {
   type ProjectStateInventory,
 } from "../gbrain/project-state-cards.ts";
 import { classifyMemoryPage, memoryRole } from "../../core/contracts/memory.ts";
+import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
 
 export { listProjectStates, parseStateCard, type ProjectOverview, type ProjectStateInventory };
 
@@ -222,29 +223,10 @@ export interface ProfileState {
   updatedAt: string;
 }
 
-/** Parse the `tags:` entry from a gbrain note frontmatter (minimal YAML subset).
- *  Accepts both styles the store actually contains:
- *    tags: [project, source:session]      (inline flow)
- *    tags:\n  - project\n  - 'source:session'  (block sequence)
- *  Only the inline form was parsed before, so every block-style page silently
- *  lost its tags — `status:archived` / `weekly` / `status:superseded` gates
- *  never fired for them. Quotes are stripped, not preserved.
- */
+/** Parse the `tags:` entry from a gbrain note frontmatter via the canonical
+ *  core/markdown parser. */
 export function parseNoteTags(body: string): string[] {
-  if (!body.startsWith("---")) return [];
-  const end = body.indexOf("\n---", 3);
-  if (end < 0) return [];
-  const fm = body.slice(3, end);
-  const inline = fm.match(/^tags:[ \t]*\[([^\]]*)\]/m);
-  if (inline) return inline[1].split(",").map((t) => t.trim()).filter(Boolean);
-  const block = fm.match(/^tags:[ \t]*\n((?:[ \t]+-[^\n]*\n?)*)/m);
-  if (!block) return [];
-  return block[1]
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith("-"))
-    .map((l) => l.slice(1).trim().replace(/^[\'"]|[\'"]$/g, ""))
-    .filter(Boolean);
+  return parseMarkdown(body).tags;
 }
 
 /** True when the note carries `status:archived` (retrieval-side lifecycle tag). */

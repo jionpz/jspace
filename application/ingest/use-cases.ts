@@ -43,6 +43,8 @@ import type {
   IngestStep,
 } from "../../core/contracts/ingest.ts";
 import { fail } from "../../core/shared/errors.ts";
+import { findFrontmatterRange, parseMarkdown } from "../../core/markdown/frontmatter.ts";
+import { provenanceTags } from "../../core/contracts/memory.ts";
 import { withPendingMutationLock } from "../lock.ts";
 import { applyPending } from "../pending/apply.ts";
 import { readEnvelopes, stageEnvelope } from "../pending/envelope.ts";
@@ -193,12 +195,12 @@ function resolveOwner(
   } catch (error) {
     fail(`area index is unreadable: ${indexPath}: ${(error as Error).message}`);
   }
-  const fields = parseFrontmatter(indexRaw);
-  const declaredType = (fields.get("type") ?? "").trim();
+  const { fields } = parseMarkdown(indexRaw);
+  const declaredType = (fields.type ?? "").trim();
   if (declaredType !== "" && declaredType !== "area-index") {
     fail(`area index type must be "area-index" or omitted: ${indexPath} declares ${declaredType}`);
   }
-  const declaredOwner = (fields.get("owner") ?? fields.get("area") ?? "").trim();
+  const declaredOwner = (fields.owner ?? fields.area ?? "").trim();
   if (declaredOwner !== "" && declaredOwner !== ownerId) {
     fail(`area index owner must be ${ownerId}: ${indexPath} declares ${declaredOwner}`);
   }
@@ -507,39 +509,6 @@ export function ingestBegin(root: string, args: IngestBeginArgs): CmdResult {
   };
 }
 
-function parseFrontmatter(content: string): Map<string, string> {
-  const fields = new Map<string, string>();
-  if (!content.startsWith("---")) return fields;
-  const end = content.indexOf("\n---", 3);
-  if (end < 0) return fields;
-  for (const raw of content.slice(3, end).split(/\r?\n/)) {
-    const match = raw.match(/^([A-Za-z0-9_-]+):[ \t]*(.*)$/);
-    if (!match) continue;
-    const value = match[2].trim().replace(/^['"]|['"]$/g, "");
-    fields.set(match[1], value);
-  }
-  return fields;
-}
-
-function parseTags(content: string): string[] {
-  if (!content.startsWith("---")) return [];
-  const end = content.indexOf("\n---", 3);
-  if (end < 0) return [];
-  const frontmatter = content.slice(3, end);
-  const inline = frontmatter.match(/^tags:[ \t]*\[([^\]]*)\]/m);
-  if (inline) {
-    return inline[1].split(",").map((tag) => tag.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
-  }
-  const block = frontmatter.match(/^tags:[ \t]*\n((?:[ \t]+-[^\n]*\n?)*)/m);
-  if (!block) return [];
-  return block[1]
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith("-"))
-    .map((line) => line.slice(1).trim().replace(/^['"]|['"]$/g, ""))
-    .filter(Boolean);
-}
-
 interface AssetPageMetadata {
   tags: string[];
   sourceSha256?: string;
@@ -562,20 +531,19 @@ function requireAssetMetadata(
   content: string,
   fh: string,
 ): AssetPageMetadata {
-  const fields = parseFrontmatter(content);
-  const tags = parseTags(content);
-  if (fields.get("project") !== journal.ownerId) {
+  const { fields, tags } = parseMarkdown(content);
+  if (fields.project !== journal.ownerId) {
     fail(`gbrain page project must be ${journal.ownerId}`);
   }
   const pageRelPath = expectedPageRelPath(journal, fh);
-  if (fields.get("rel_path") !== pageRelPath) {
+  if (fields.rel_path !== pageRelPath) {
     fail(`gbrain page rel_path must be ${pageRelPath}`);
   }
-  const declaredOwnerKind = fields.get("owner_kind");
+  const declaredOwnerKind = fields.owner_kind;
   if (declaredOwnerKind !== undefined && declaredOwnerKind !== journal.ownerKind) {
     fail(`gbrain page owner_kind must be ${journal.ownerKind}`);
   }
-  const declaredDigest = fields.get("source_sha256");
+  const declaredDigest = fields.source_sha256;
   if (declaredDigest !== undefined) {
     if (!/^[0-9a-f]{64}$/.test(declaredDigest)) {
       fail("gbrain page source_sha256 must be a 64-character lowercase sha256 digest");
@@ -594,14 +562,13 @@ function requireAssetMetadata(
     }
   }
   if (!tags.includes("asset")) fail("gbrain asset page tags must include asset");
-  const provenance = tags.filter((tag) => tag === "source:session" || tag === "source:cron");
-  if (provenance.length !== 1) {
+  if (provenanceTags(tags).length !== 1) {
     fail("gbrain asset page tags must include exactly one of source:session or source:cron");
   }
 
   let bundle: AssetPageMetadata["bundle"];
   if (journal.schema_version === 3) {
-    const assetKind = fields.get("asset_kind");
+    const assetKind = fields.asset_kind;
     if (assetKind !== "bundle") fail("gbrain bundle page asset_kind must be bundle");
     const rootRelPath = relative(fh, journal.target).replace(/\\/g, "/");
     const expected: Array<[string, string]> = [
@@ -611,7 +578,7 @@ function requireAssetMetadata(
       ["bundle_manifest_sha256", journal.manifestSha256],
     ];
     for (const [field, value] of expected) {
-      const actual = fields.get(field);
+      const actual = fields[field];
       if (actual === undefined) fail(`gbrain bundle page requires ${field}`);
       if (actual !== value) fail(`gbrain bundle page ${field} must equal ${value}`);
     }
@@ -625,7 +592,7 @@ function requireAssetMetadata(
       bundleSha256: journal.aggregateSha256,
       bundleManifestSha256: journal.manifestSha256,
     };
-  } else if (fields.get("asset_kind") === "bundle") {
+  } else if (fields.asset_kind === "bundle") {
     fail("asset_kind bundle is only valid for a schema-3 bundle ingest journal");
   }
   return {
@@ -846,48 +813,32 @@ function isTransientGbrainCode(code: GbrainErrorCode): boolean {
   return TRANSIENT_GBRAIN_CODES.has(code);
 }
 
-function frontmatterEndIndex(content: string): { openLen: number; closeLineStart: number } | null {
-  const open = content.match(/^---\r?\n/);
-  if (!open) return null;
-  const openLen = open[0].length;
-  const rest = content.slice(openLen);
-  const close = rest.match(/^(---\r?(?:\n|$))/m) ?? rest.match(/\r?\n---(?=\r?\n|$)/);
-  if (!close || close.index === undefined) return null;
-  if (rest.slice(close.index, close.index + 3) === "---") {
-    return { openLen, closeLineStart: openLen + close.index };
-  }
-  const newlineLen = rest[close.index] === "\r" ? 2 : 1;
-  return { openLen, closeLineStart: openLen + close.index + newlineLen };
-}
-
 function preflightPageContent(rawPage: string, plan: ValidatedPlan, args: IngestRunArgs): void {
-  if (!frontmatterEndIndex(rawPage)) {
+  if (!findFrontmatterRange(rawPage)) {
     fail("page-file must start with a valid YAML frontmatter block (--- ... ---)");
   }
-  const fields = parseFrontmatter(rawPage);
-  const tags = parseTags(rawPage);
-  if (fields.get("project") !== args.ownerId) {
+  const { fields, tags } = parseMarkdown(rawPage);
+  if (fields.project !== args.ownerId) {
     fail(`gbrain page project must be ${args.ownerId}`);
   }
-  const declaredOwnerKind = fields.get("owner_kind");
+  const declaredOwnerKind = fields.owner_kind;
   if (declaredOwnerKind !== undefined && declaredOwnerKind !== args.ownerKind) {
     fail(`gbrain page owner_kind must be ${args.ownerKind}`);
   }
-  if (fields.get("rel_path") !== plan.expectedRelPath) {
+  if (fields.rel_path !== plan.expectedRelPath) {
     fail(`gbrain page rel_path must be ${plan.expectedRelPath}`);
   }
   if (!tags.includes("asset")) {
     fail("gbrain asset page tags must include asset");
   }
-  const provenance = tags.filter((tag) => tag === "source:session" || tag === "source:cron");
-  if (provenance.length !== 1) {
+  if (provenanceTags(tags).length !== 1) {
     fail("gbrain asset page tags must include exactly one of source:session or source:cron");
   }
-  const declaredDigest = fields.get("source_sha256");
+  const declaredDigest = fields.source_sha256;
   if (declaredDigest !== undefined && !/^[0-9a-f]{64}$/.test(declaredDigest)) {
     fail("gbrain page source_sha256 must be a 64-character lowercase sha256 digest");
   }
-  if (plan.kind === "single" && fields.get("asset_kind") === "bundle") {
+  if (plan.kind === "single" && fields.asset_kind === "bundle") {
     fail("asset_kind bundle is only valid for a bundle ingest");
   }
 }
@@ -897,14 +848,14 @@ function stampMechanicalAssetFrontmatter(
   journal: IngestJournalV2 | IngestBundleJournalV3,
   fh: string,
 ): string {
-  const fm = frontmatterEndIndex(rawPage);
+  const fm = findFrontmatterRange(rawPage);
   if (!fm) fail("page-file must start with a valid YAML frontmatter block (--- ... ---)");
-  const fields = parseFrontmatter(rawPage);
+  const { fields } = parseMarkdown(rawPage);
   const targetHash = journal.targetHash;
   if (!targetHash) fail(`ingest ${journal.id}: journal targetHash is missing`);
 
   const inject: string[] = [];
-  const declaredDigest = fields.get("source_sha256");
+  const declaredDigest = fields.source_sha256;
   if (declaredDigest !== undefined) {
     if (declaredDigest !== targetHash) {
       fail("gbrain page source_sha256 must equal the journal targetHash");
@@ -923,7 +874,7 @@ function stampMechanicalAssetFrontmatter(
       ["bundle_manifest_sha256", journal.manifestSha256],
     ];
     for (const [key, expectedValue] of bundleFields) {
-      const actual = fields.get(key);
+      const actual = fields[key];
       if (actual !== undefined) {
         if (actual !== expectedValue) fail(`gbrain bundle page ${key} must equal ${expectedValue}`);
       } else {
