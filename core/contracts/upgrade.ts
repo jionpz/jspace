@@ -31,19 +31,6 @@ export const UPGRADE_ACTIONS = [
   "conflict",
 ] as const;
 
-/** Historical journals used `delete` for the same file operation now called
- *  `remove`. This decoder exists only in the explicit upgrade migration path. */
-export const LEGACY_UPGRADE_ACTIONS = [
-  "create",
-  "update",
-  "delete",
-  "remove",
-  "block-update",
-  "migrate",
-  "migrate-forward",
-  "conflict",
-] as const;
-
 export interface UpgradePlanStep {
   action: string;
   rel: string;
@@ -59,19 +46,6 @@ export interface UpgradeJournalV1 {
 }
 
 export function decodeUpgradeJournal(input: unknown): DecodeResult<UpgradeJournalV1> {
-  return decodeUpgradeJournalWithActions(input, UPGRADE_ACTIONS);
-}
-
-/** Explicit migration decoder. It accepts the retired `delete` action so an
- *  upgrade can rewrite historical journals to the canonical `remove` value. */
-export function decodeLegacyUpgradeJournal(input: unknown): DecodeResult<UpgradeJournalV1> {
-  return decodeUpgradeJournalWithActions(input, LEGACY_UPGRADE_ACTIONS);
-}
-
-function decodeUpgradeJournalWithActions(
-  input: unknown,
-  actions: readonly string[],
-): DecodeResult<UpgradeJournalV1> {
   const issues = new IssueCollector();
   if (!isRecord(input)) {
     issues.add("upgrade.root.type", "upgrade", "upgrade journal must be an object");
@@ -96,7 +70,7 @@ function decodeUpgradeJournalWithActions(
         issues.add("upgrade.plan.invalid", `upgrade.plan.${i}`, `plan[${i}] must be { action: string; rel: string }`);
         continue;
       }
-      readEnum(issues, "upgrade.plan.invalid", `upgrade.plan.${i}.action`, step.action, actions);
+      readEnum(issues, "upgrade.plan.invalid", `upgrade.plan.${i}.action`, step.action, UPGRADE_ACTIONS);
     }
   }
   if (!issues.ok) return failure(issues.issues);

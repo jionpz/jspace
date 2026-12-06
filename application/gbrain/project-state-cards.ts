@@ -3,7 +3,10 @@
 // and `context` without creating a dependency from business submodules into
 // the `context/` aggregator.
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
+import { stripFrontmatter } from "../../core/markdown/frontmatter.ts";
 import { listPageInventory } from "./page-inventory.ts";
+
+export { stripFrontmatter };
 
 export const PROJECT_STATE_SLUG = /^project\/([^/]+)\/state$/;
 const PROJECT_INVENTORY_PAGE_SIZE = 100;
@@ -30,12 +33,6 @@ export interface ProjectStateInventory {
     pages: number;
     scanned: number;
   };
-}
-
-export function stripFrontmatter(body: string): string {
-  if (!body.startsWith("---")) return body;
-  const end = body.indexOf("\n---", 3);
-  return end >= 0 ? body.slice(end + 4) : body;
 }
 
 /** Extract the three skeleton sentences + related-project ids from a state card. */

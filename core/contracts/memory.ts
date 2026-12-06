@@ -3,6 +3,8 @@
 // used by the memory contract plus inline/block `tags` lists. Type values stay
 // descriptive; routing is derived from slug + tags.
 
+import { parseMarkdown } from "../markdown/frontmatter.ts";
+
 export type MemoryRole =
   | "project-state"
   | "project-decision"
@@ -23,80 +25,10 @@ export interface ParsedMemoryMarkdown {
   body: string;
 }
 
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-/** Split frontmatter/body. A missing or malformed frontmatter block yields the
- *  original text as body and no fields/tags. */
+/** Split frontmatter/body via the canonical core/markdown parser. */
 export function parseMemoryMarkdown(raw: string): ParsedMemoryMarkdown {
-  const text = raw.replace(/\r\n/g, "\n");
-  const lines = text.split("\n");
-  if (lines[0] !== "---") return { fields: {}, tags: [], lists: {}, body: text };
-  const end = lines.indexOf("---", 1);
-  if (end < 0) return { fields: {}, tags: [], lists: {}, body: text };
-
-  const fields: Record<string, string> = {};
-  const tags: string[] = [];
-  const lists: Record<string, string[]> = {};
-  for (let i = 1; i < end; i++) {
-    const line = lines[i];
-    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
-    if (/^[ \t]/.test(line)) continue;
-    const match = line.match(/^([A-Za-z0-9_-]+):[ \t]*(.*)$/);
-    if (!match) continue;
-    const key = match[1];
-    const value = match[2];
-    const inline = value.match(/^\[(.*)\]$/);
-    if (inline) {
-      const items = inline[1].split(",").map((item) => unquote(item)).filter(Boolean);
-      lists[key] = items;
-      if (key === "tags") tags.push(...items);
-      continue;
-    }
-    if (value.trim() === "") {
-      const items: string[] = [];
-      let next = i + 1;
-      while (next < end) {
-        const l = lines[next];
-        // Blank lines and full-line comments are legal inside a YAML block
-        // sequence. Skipping them (instead of stopping) matters: a comment in
-        // `support_paths` used to silently truncate the rest of the list, so the
-        // dropped files surfaced far away as confusing `asset.unindexed`
-        // warnings instead of a parse error.
-        if (l.trim() === "" || l.trimStart().startsWith("#")) {
-          next++;
-          continue;
-        }
-        if (!/^[ \t]+-/.test(l)) break;
-        const item = unquote(l.replace(/^[ \t]+-[ \t]*/, ""));
-        if (item !== "") items.push(item);
-        next++;
-      }
-      if (items.length > 0) {
-        lists[key] = items;
-        if (key === "tags") tags.push(...items);
-        i = next - 1;
-        continue;
-      }
-    }
-    if (key === "tags") continue;
-    fields[key] = unquote(value);
-  }
-  return {
-    fields,
-    tags: [...new Set(tags)],
-    lists,
-    body: lines.slice(end + 1).join("\n"),
-  };
+  const { fields, tags, lists, body } = parseMarkdown(raw);
+  return { fields, tags, lists, body };
 }
 
 export function uniqueTags(tags: readonly string[]): string[] {
