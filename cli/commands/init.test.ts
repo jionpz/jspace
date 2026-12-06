@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse, type CmdContext, type CommandSpec } from "../../application/commands/command.ts";
 import { doctorWorkbench } from "../../application/diagnostics/doctor.ts";
-import { enableJstack, preflightInitJstack } from "../../application/integrations/jstack.ts";
 import { filehubInit } from "../../application/registry/filehub.ts";
 import { initWorkbench } from "../../application/workspace/init.ts";
 import { devRoot, filehubReadme, isCompiled, materializeTree } from "../embed.ts";
@@ -27,8 +26,6 @@ function stubDeps(overrides: Partial<OneStepInitDeps> = {}): OneStepInitDeps {
   return {
     initWorkbench,
     filehubInit,
-    enableJstack,
-    preflightInitJstack,
     installGlobalSkills: (names) => [`stub: global skills (${names.join(", ")})`],
     detectHarnesses: () => ["claude", "cursor"],
     wireOneHarness: (h, wb) => ({ ok: true, line: `stub: wired ${h} -> ${wb}` }),
@@ -40,7 +37,6 @@ function stubDeps(overrides: Partial<OneStepInitDeps> = {}): OneStepInitDeps {
     filehubReadme,
     manifest: BUNDLE_MANIFEST,
     globalSkillNames: () => ["harness-config", "jspace-adopt"],
-    bundledBridge: () => "bridge",
     ...overrides,
   };
 }

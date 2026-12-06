@@ -185,18 +185,17 @@ test("harness wire claude: backup failure -> errors + exit 1, no write (fail-clo
   expect(r.lines).toHaveLength(0);
 });
 
-test("harness wire: unsupported --harness value is an argument error (ArgError exit 2)", () => {
+test("workspace harness wire: unsupported --harness value is an argument error (ArgError exit 2)", () => {
   let caught: ArgError | undefined;
   try {
-    parse(["harness", "wire", "--harness", "codex"], ROOT);
+    parse(["workspace", "harness", "wire", "--harness", "codex"], ROOT);
   } catch (e) {
     caught = e instanceof ArgError ? e : undefined;
   }
   expect(caught).toBeDefined();
   expect(caught!.message).toContain("codex has no JSpace-managed MCP config");
-  // main.ts maps ArgError to process.exitCode = 2 (see cli/main.ts catch)
 });
 
-test("harness wire: missing --harness stays an argument error (exit 2)", () => {
-  expect(() => parse(["harness", "wire"], ROOT)).toThrow(ArgError);
+test("workspace harness wire: missing --harness stays an argument error (exit 2)", () => {
+  expect(() => parse(["workspace", "harness", "wire"], ROOT)).toThrow(ArgError);
 });

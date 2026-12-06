@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { CmdContext, CmdResult, CommandSpec } from "../../application/commands/command.ts";
-import { enableJstack, preflightInitJstack } from "../../application/integrations/jstack.ts";
 import { filehubInit } from "../../application/registry/filehub.ts";
 import { installSkills, type InstallDeps } from "../../application/skills/install.ts";
 import { wireHarness, defaultGbrainBin, type HarnessWireDeps } from "../../application/harness/wire.ts";
@@ -21,7 +20,6 @@ import { resolvePath } from "../paths.ts";
 import { SKILLS_MANIFEST } from "../skills.generated.ts";
 import { backupConfig, writeConfigAtomic } from "./harness.ts";
 import { b, optS } from "./helpers.ts";
-import { bundledJstackBridge } from "./integration.ts";
 import { embeddedSkillAssets, userSkillsRoot } from "./skills.ts";
 
 export interface DetectHarnessDeps {
@@ -33,8 +31,6 @@ export interface DetectHarnessDeps {
 export interface OneStepInitDeps {
   initWorkbench: typeof initWorkbench;
   filehubInit: typeof filehubInit;
-  enableJstack: typeof enableJstack;
-  preflightInitJstack: typeof preflightInitJstack;
   installGlobalSkills: (names: string[]) => string[];
   detectHarnesses: () => string[];
   wireOneHarness: (harness: string, wbRoot: string) => { ok: boolean; line: string };
@@ -46,7 +42,6 @@ export interface OneStepInitDeps {
   filehubReadme: typeof filehubReadme;
   manifest: typeof BUNDLE_MANIFEST;
   globalSkillNames: () => string[];
-  bundledBridge: () => string;
 }
 
 function defaultBinInstalled(cmd: string): boolean {
@@ -162,8 +157,6 @@ function defaultDeps(): OneStepInitDeps {
   return {
     initWorkbench,
     filehubInit,
-    enableJstack,
-    preflightInitJstack,
     installGlobalSkills: defaultInstallGlobalSkills,
     detectHarnesses: () => detectInstalledHarnesses(),
     wireOneHarness: defaultWireOneHarness,
@@ -175,7 +168,6 @@ function defaultDeps(): OneStepInitDeps {
     filehubReadme,
     manifest: BUNDLE_MANIFEST,
     globalSkillNames: () => SKILLS_MANIFEST.global.map((s) => s.name),
-    bundledBridge: bundledJstackBridge,
   };
 }
 
@@ -204,13 +196,6 @@ export function initHandler(
   args: Record<string, unknown>,
   deps: OneStepInitDeps = defaultDeps(),
 ): CmdResult {
-  const integrations = (args.integration as string[] | undefined) ?? [];
-  if (integrations.some((name) => name !== "jstack")) {
-    fail(`unsupported integration: ${integrations.filter((name) => name !== "jstack").join(", ")} (supported: jstack)`);
-  }
-  const bridge = integrations.includes("jstack") ? deps.bundledBridge() : null;
-  if (bridge !== null) deps.preflightInitJstack(ctx.root, bridge);
-
   const force = b(args.force);
   const dryRun = b(args.dryRun) || ctx.dryRun;
   const noWire = b(args.noWire);
@@ -225,7 +210,6 @@ export function initHandler(
     if (filehubTarget !== undefined) {
       lines.push(`jspace: dry-run: would initialize & register filehub at ${filehubTarget}`);
     }
-    if (bridge !== null) lines.push("jspace: dry-run: would enable integration jstack");
     if (!noWire) {
       const globalNames = deps.globalSkillNames();
       if (globalNames.length > 0) {
@@ -270,11 +254,6 @@ export function initHandler(
     lines.push(...fhResult.lines);
   }
 
-  if (bridge !== null) {
-    const enabled = deps.enableJstack(target, bridge);
-    lines.push(...enabled.lines);
-  }
-
   if (!noWire) {
     try {
       lines.push(...deps.installGlobalSkills(deps.globalSkillNames()));
@@ -306,7 +285,6 @@ export const initSpec: CommandSpec = {
     { name: "--force", takesValue: false, help: "allow initialization into a non-empty directory" },
     { name: "--filehub", takesValue: true, metavar: "PATH", help: "initialize and register a filehub directory in the same step" },
     { name: "--no-wire", dest: "noWire", takesValue: false, help: "skip machine-global skill sync and local harness auto-wiring" },
-    { name: "--integration", takesValue: true, repeatable: true, metavar: "NAME", help: "enable an optional integration at creation (currently: jstack)" },
   ],
   handler: (ctx, args) => initHandler(ctx, args),
 };
