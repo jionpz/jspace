@@ -30,13 +30,27 @@ function incidentBanner(state: WorkbenchState): string {
  *  path list for on-demand reads, and a computed next action. Empty state
  *  emits only the pointer + next-action (design §7: no noise on a clean
  *  workbench). */
+function focusedProjectBlock(state: WorkbenchState): string {
+  const f = state.focusedProject;
+  if (!f) return "";
+  const lines = [`<focused-project id="${f.id}">`, `当前目录项目: ${f.id} (${f.matchedPath})`];
+  if (f.what) lines.push(`目标: ${f.what}`);
+  if (f.now) lines.push(`进展: ${f.now}`);
+  if (f.next) lines.push(`下一步: ${f.next}`);
+  lines.push(`资产索引: ${f.assetCount} 项 | pending: ${f.pendingCount}（完整交接跑: jspace brief ${f.id} --handoff）`);
+  lines.push("</focused-project>");
+  return lines.join("\n");
+}
+
 export function renderSessionStart(state: WorkbenchState, root: string): string {
   const workbenchBlock = `<jspace-workbench>\nJSpace 工作台 ${root}。路由规则与治理在工作台根 AGENTS.md（未随本块复制；从根目录启动时经 CLAUDE.md 加载，按需读取）。\n</jspace-workbench>`;
 
+  const focusBlock = focusedProjectBlock(state);
   const stateLinesText = stateLines(state);
   const banner = incidentBanner(state);
   const parts = [workbenchBlock];
   if (banner) parts.unshift(banner);
+  if (focusBlock) parts.push(focusBlock);
   if (stateLinesText.length > 0) {
     parts.push(`<current-state>\n${stateLinesText.join("\n")}\n</current-state>`);
   }

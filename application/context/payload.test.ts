@@ -410,3 +410,30 @@ test("terminal pending envelopes surface manual-repair guidance instead of pendi
   expect(startMixed).toContain("2 笔待落盘，1 笔需人工修复（retryable=false）");
   expect(startMixed).toContain("先跑 jspace pending apply 落盘 2 笔暂存写，并用 jspace pending list 人工处理/ack 1 笔不可重试项");
 });
+
+test("session-start renders focusedProject before domain list and stays under 4 KiB", () => {
+  const focused: WorkbenchState = {
+    ...empty,
+    domains: ["work", "files"],
+    domainsDetail: [
+      { id: "work", path: "workspace/work", summary: "Engineering" },
+      { id: "files", path: "workspace/files", summary: "Filehub" },
+    ],
+    focusedProject: {
+      id: "orbit",
+      matchedPath: "/repos/orbit",
+      what: "Telemetry sync",
+      now: "Backoff complete",
+      next: "Add tests",
+      assetCount: 3,
+      pendingCount: 1,
+    },
+  };
+  const out = renderSessionStart(focused, "/wb");
+  expect(Buffer.byteLength(out, "utf-8")).toBeLessThanOrEqual(4096);
+  expect(out.indexOf('<focused-project id="orbit">')).toBeGreaterThan(0);
+  expect(out.indexOf('<focused-project id="orbit">')).toBeLessThan(out.indexOf("<available>"));
+  expect(out).toContain("目标: Telemetry sync");
+  expect(out).toContain("进展: Backoff complete");
+  expect(out).toContain("jspace brief orbit --handoff");
+});

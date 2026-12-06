@@ -285,3 +285,18 @@ test("ingest run flags reach the parser with expected defaults and validation", 
     ),
   ).toThrow(/--origin must be/);
 });
+
+test("brief and remember specs parse positionals, options, and validation errors", () => {
+  const briefParsed = parse(["brief", "--handoff", "--json"], ROOT);
+  if (briefParsed.kind !== "run") throw new Error("expected run");
+  expect(briefParsed.args.handoff).toBe(true);
+  expect(briefParsed.args.json).toBe(true);
+
+  const remParsed = parse(["remember", "decision", "--project", "acme", "--body", "hello", "--cron"], ROOT);
+  if (remParsed.kind !== "run") throw new Error("expected run");
+  expect(remParsed.args.kind).toBe("decision");
+  expect(remParsed.args.project).toBe("acme");
+  expect(remParsed.args.cron).toBe(true);
+
+  expect(() => parse(["remember", "bogus", "--body", "x"], ROOT)).toThrow(/kind must be one of/);
+});

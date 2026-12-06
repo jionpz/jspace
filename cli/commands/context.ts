@@ -9,6 +9,8 @@
 // stdin hook-prompt reading lives in application/context/hook-input.ts. This
 // file only maps args -> use case (no process.exit; the CmdResult exitCode
 // protocol drives the process exit code).
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { CommandSpec, CmdContext } from "../../application/commands/command.ts";
 import { collectWorkbenchState } from "../../application/context/collect.ts";
 import {
@@ -17,11 +19,16 @@ import {
   collectRecentKnowledge,
   createContextReadBudget,
   failedCollection,
+  parseStateCard,
   PROJECT_COLLECT_TIMEOUT_MS,
   toContextReadSummary,
   type ContextCollection,
 } from "../../application/context/project-states.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
+import { parseOwnerIndex } from "../../application/filehub/index-parse.ts";
+import { readEnvelopes } from "../../application/pending/envelope.ts";
+import { resolveFilehubRoot } from "../../application/registry/filehub-lookup.ts";
+import { matchProjectFromCwd } from "../../application/registry/project-cwd.ts";
 import { loadHub } from "../../application/workspace/state.ts";
 import { gate, gatePre, promptHasSkipKeyword } from "../../application/context/gate.ts";
 import {
@@ -100,6 +107,60 @@ const sessionStartSpec: CommandSpec = {
         profiles: toContextReadSummary(profiles),
         recentKnowledge: toContextReadSummary(recentKnowledge),
       };
+      const matchedProj = matchProjectFromCwd(g.root, ctx.cwd);
+      if (matchedProj) {
+        const pid = matchedProj.projectId;
+        let what: string | undefined;
+        let now: string | undefined;
+        let next: string | undefined;
+        const listedProj = projects.items.find((p) => p.id === pid);
+        if (listedProj?.summary) {
+          now = listedProj.summary;
+        }
+        try {
+          if (budget.hasTime()) {
+            const got = await gbrain.getPage(`project/${pid}/state`, { timeoutMs: budget.callTimeoutMs() });
+            if (got.ok) {
+              const card = parseStateCard(got.page.content);
+              what = card.what || what;
+              now = card.now || now;
+              next = card.next || next;
+            }
+          }
+        } catch {
+          /* focus enrichment degrades gracefully */
+        }
+        let assetCount = 0;
+        try {
+          const fh = resolveFilehubRoot(g.root);
+          const hubProj = loadHub(g.root).projects.find((p) => p.id === pid);
+          if (fh) {
+            const idx = join(fh, hubProj?.asset_rel_path ?? `projects/${pid}`, "index.md");
+            if (existsSync(idx)) assetCount = parseOwnerIndex(readFileSync(idx, "utf-8")).current.length;
+          }
+        } catch {
+          /* ignore */
+        }
+        let projPending = 0;
+        try {
+          projPending = readEnvelopes(g.root).records.filter(
+            (e) =>
+              (e.status === "staged" || e.status === "terminal_failed") &&
+              (e.slug.startsWith(`project/${pid}/`) || e.slug.startsWith(`assets/${pid}/`)),
+          ).length;
+        } catch {
+          /* ignore */
+        }
+        state.focusedProject = {
+          id: pid,
+          matchedPath: matchedProj.matchedPath,
+          ...(what ? { what } : {}),
+          ...(now ? { now } : {}),
+          ...(next ? { next } : {}),
+          assetCount,
+          pendingCount: projPending,
+        };
+      }
       const text = renderSessionStart(state, g.root);
       // Best-effort briefing timestamp: never blocks the hook if the write fails.
       try {

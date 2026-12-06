@@ -67,6 +67,16 @@ export interface WorkbenchState {
   /** hub.json is missing or malformed — the gate turns this into a visible
    *  alert instead of a silent "clean state" (visible-degradation rule). */
   hubBroken: boolean;
+  /** Present when cwd matches a registered project binding/path. */
+  focusedProject?: {
+    id: string;
+    matchedPath: string;
+    what?: string;
+    now?: string;
+    next?: string;
+    assetCount: number;
+    pendingCount: number;
+  };
 }
 
 export interface CollectDeps {
