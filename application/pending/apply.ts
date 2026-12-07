@@ -38,7 +38,13 @@ async function verifyReadback(gbrain: GbrainDeps, env: PendingWriteEnvelopeV2, c
 }
 
 async function applyOne(root: string, gbrain: GbrainDeps, id: string, res: ApplyResult): Promise<void> {
-  const env = readEnvelope(root, id);
+  let env: PendingWriteEnvelopeV2;
+  try {
+    env = readEnvelope(root, id);
+  } catch {
+    res.failed.push(id);
+    return;
+  }
   if (env.status !== "staged") { res.skipped.push(env.id); return; }
   if (sha256Of(env.content) !== env.contentHash) {
     writeEnvelope(root, { ...env, status: "terminal_failed", error: "envelope content no longer matches contentHash" });

@@ -98,9 +98,9 @@ export function renderTurn(state: WorkbenchState, opts: TurnOptions = {}): strin
   if (state.pendingCount > 0 || state.pendingDamaged > 0) {
     const term = state.pendingTerminalCount ?? 0, retry = Math.max(0, state.pendingCount - term), dmg = state.pendingDamaged > 0 ? `；${state.pendingDamaged} 份损坏` : "";
     if (!state.pendingCount) return `<jspace-state>pending: ${state.pendingDamaged} 份暂存损坏（jspace doctor --dir .）</jspace-state>`;
-    if (term > 0 && !retry) return `<jspace-state>pending: ${term} 笔暂存写需人工修复而非重试${dmg}（jspace pending list / pending ack）</jspace-state>`;
-    if (term > 0) return `<jspace-state>pending: ${retry} 笔待 apply，${term} 笔需人工修复/ack${dmg}（jspace pending apply / pending list）</jspace-state>`;
-    return `<jspace-state>pending: ${state.pendingCount} 笔暂存写待落盘${dmg}（jspace pending apply）</jspace-state>`;
+    if (term > 0 && !retry) return `<jspace-state>pending: ${term} 笔暂存写需人工修复而非重试${dmg}（jspace workspace pending list / ack）</jspace-state>`;
+    if (term > 0) return `<jspace-state>pending: ${retry} 笔待 apply，${term} 笔需人工修复/ack${dmg}（jspace doctor --fix / workspace pending list）</jspace-state>`;
+    return `<jspace-state>pending: ${state.pendingCount} 笔暂存写待落盘${dmg}（jspace doctor --fix）</jspace-state>`;
   }
   if (state.ingestDamaged > 0) return `<jspace-state>ingest: ${state.ingestDamaged} 份 journal 损坏（jspace doctor --dir .）</jspace-state>`;
   if (state.cronIncidents.length) {
@@ -170,9 +170,9 @@ function nextAction(state: WorkbenchState, mode: "start" | "closing" = "start"):
   if (state.pendingDamaged > 0 || state.ingestDamaged > 0) actions.push("先跑 jspace doctor --dir . 查看损坏的 pending/ingest 记录");
   if (state.pendingCount > 0) {
     const term = state.pendingTerminalCount ?? 0, retry = Math.max(0, state.pendingCount - term);
-    if (term > 0 && !retry) actions.push(`先跑 jspace pending list 人工处理并 ack ${term} 笔不可重试暂存写（重试无效）`);
-    else if (term > 0) actions.push(`先跑 jspace pending apply 落盘 ${retry} 笔暂存写，并用 jspace pending list 人工处理/ack ${term} 笔不可重试项`);
-    else actions.push(`先跑 jspace pending apply 落盘 ${state.pendingCount} 笔暂存写`);
+    if (term > 0 && !retry) actions.push(`先跑 jspace workspace pending list 人工处理并 ack ${term} 笔不可重试暂存写（重试无效）`);
+    else if (term > 0) actions.push(`先跑 jspace doctor --fix 落盘 ${retry} 笔暂存写，并用 jspace workspace pending list 人工处理/ack ${term} 笔不可重试项`);
+    else actions.push(`先跑 jspace doctor --fix 落盘 ${state.pendingCount} 笔暂存写`);
   }
   if (state.cronIncidents.length) { const i = state.cronIncidents[0]!; actions.push(`处理 cron 失败: ${truncId(i.cronId)}[${i.failureClass}]（jspace cron failures）`); }
   if (state.inboxCount > 0) actions.push(`inbox 有 ${state.inboxCount} 份待整理，可说「整理一下 inbox」`);

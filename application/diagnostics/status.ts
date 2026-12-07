@@ -13,7 +13,10 @@ export interface StatusData {
   health: { status: "ok" | "attention" | "failed"; errors: number; warnings: number; infos: number };
   inbox: { total: number; actionable: number; blocked: number; stale: number; archived: number };
   pending: { actionable: number; retryable: number; terminal: number; damaged: number };
-  cron: { openIncidents: Array<{ cronId: string; failureClass: string; openedAt: string }> };
+  cron: {
+    openIncidents: Array<{ cronId: string; failureClass: string; openedAt: string }>;
+    acknowledgedIncidents: Array<{ cronId: string; failureClass: string; acknowledgedAt?: string }>;
+  };
   projects: {
     focusedProject?: string;
     active: string[];
@@ -62,9 +65,13 @@ export function statusWorkbench(
     damaged: envRead.issues.length,
   };
 
-  const openIncidents = readIncidents(root)
-    .records.filter((i) => i.status === "open")
+  const allIncidents = readIncidents(root).records;
+  const openIncidents = allIncidents
+    .filter((i) => i.status === "open")
     .map((i) => ({ cronId: i.cronId, failureClass: i.failureClass, openedAt: i.openedAt }));
+  const acknowledgedIncidents = allIncidents
+    .filter((i) => i.status === "acknowledged")
+    .map((i) => ({ cronId: i.cronId, failureClass: i.failureClass, ...(i.acknowledgedAt ? { acknowledgedAt: i.acknowledgedAt } : {}) }));
 
   const reads = readWorkbenchState(root);
   const activeProjects = reads.hub.status === "ok"
@@ -89,7 +96,7 @@ export function statusWorkbench(
   } else if (openIncidents.length > 0) {
     nextCommand = "jspace cron failures";
   } else if (pending.terminal > 0) {
-    nextCommand = "jspace pending list";
+    nextCommand = "jspace workspace pending list";
   } else if (inbox.actionable > 0) {
     nextCommand = "jspace add <path> --to <owner>";
   } else if (focused) {
@@ -103,7 +110,7 @@ export function statusWorkbench(
     health: { status: healthStatus, errors: errCount, warnings: warnCount, infos: infoCount },
     inbox,
     pending,
-    cron: { openIncidents },
+    cron: { openIncidents, acknowledgedIncidents },
     projects: {
       ...(focused ? { focusedProject: focused } : {}),
       active: activeProjects,
@@ -113,12 +120,21 @@ export function statusWorkbench(
 
   if (json) return { lines: [], data };
 
+  const ackNote =
+    acknowledgedIncidents.length > 0
+      ? `; ${acknowledgedIncidents.length} acked-unfixed (${acknowledgedIncidents.map((i) => `${i.cronId}[${i.failureClass}]`).join(", ")})`
+      : "";
+  const cronText =
+    openIncidents.length === 0
+      ? `0 open failures${ackNote}`
+      : `${openIncidents.length} open failure(s): ${openIncidents.map((i) => `${i.cronId}[${i.failureClass}]`).join(", ")}${ackNote}`;
+
   const lines = [
     `JSpace Status (${root})`,
     `  health:   ${healthStatus} (${errCount} error, ${warnCount} warning, ${infoCount} info)`,
     `  inbox:    ${inbox.actionable} actionable (${inbox.blocked} blocked, ${inbox.stale} stale, ${inbox.archived} archived)`,
     `  pending:  ${pending.retryable} retryable, ${pending.terminal} terminal${pending.damaged > 0 ? `, ${pending.damaged} damaged` : ""}`,
-    `  cron:     ${openIncidents.length === 0 ? "0 open failures" : `${openIncidents.length} open failure(s): ${openIncidents.map((i) => `${i.cronId}[${i.failureClass}]`).join(", ")}`}`,
+    `  cron:     ${cronText}`,
     `  projects: ${activeProjects.length === 0 ? "(none)" : activeProjects.join(", ")}${focused ? ` [cwd: ${focused}]` : ""}`,
     `  next:     ${nextCommand}`,
   ];

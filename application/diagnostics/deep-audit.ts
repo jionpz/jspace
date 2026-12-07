@@ -1,6 +1,6 @@
 // application/diagnostics/deep-audit.ts — shared cross-store audit engine (`doctor --deep`, `filehub check`, `memory check`).
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
 import { checkStatus, countFindings, type CheckCoverage, type CheckFinding, type CheckStatus } from "../../core/contracts/check.ts";
@@ -49,7 +49,17 @@ export interface MemoryCheckReport {
   findings: CheckFinding[];
 }
 
-const sha256File = (abs: string): string => createHash("sha256").update(readFileSync(abs)).digest("hex");
+const sha256File = (abs: string): string => {
+  const h = createHash("sha256");
+  const fd = openSync(abs, "r");
+  try {
+    const buf = Buffer.allocUnsafe(65536);
+    for (let n = 0; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  return h.digest("hex");
+};
 const withinDir = (child: string, parent: string): boolean => {
   const r = relative(parent, child);
   return r === "" || (!r.startsWith("..") && !isAbsolute(r));
@@ -323,7 +333,7 @@ export async function deepAuditWorkbench(root: string, gbrain: GbrainDeps): Prom
       const k = `${f.code}:${f.slug ?? ""}:${f.path ?? ""}:${f.message}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      diagnostics.push({ code: f.code, severity: f.severity === "error" ? "error" : f.severity === "unknown" ? "info" : "warning", path: f.slug ?? f.path ?? fb, message: f.message });
+      diagnostics.push({ code: f.code, severity: f.severity === "error" ? "error" : "warning", path: f.slug ?? f.path ?? fb, message: f.message });
     }
   }
   return { diagnostics, filehub, memory };

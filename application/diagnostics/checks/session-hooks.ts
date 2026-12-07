@@ -65,7 +65,7 @@ export function checkSessionStartHooks(root: string, cron: SessionHooksDeps): Re
             severity,
             code: "harness.session_start_not_wired",
             path: `harness.${name}`,
-            message: `Pi is installed and active for this workbench, but the jspace session-start extension is missing or stale at ${abs}; run 'jspace harness wire --harness pi' to enable automatic briefing`,
+            message: `Pi is installed and active for this workbench, but the jspace session-start extension is missing or stale at ${abs}; run 'jspace workspace harness wire --harness pi' to enable automatic briefing`,
           });
         }
       } else if (raw !== null) {
@@ -74,7 +74,7 @@ export function checkSessionStartHooks(root: string, cron: SessionHooksDeps): Re
           severity,
           code: "harness.session_start_not_wired",
           path: `harness.${name}`,
-          message: `${name} session-start hook exists but is missing 'jspace context session-start' at ${abs}; run 'jspace harness wire --harness ${name}' to repair it`,
+          message: `${name} session-start hook exists but is missing 'jspace context session-start' at ${abs}; run 'jspace workspace harness wire --harness ${name}' to repair it`,
         });
       }
     } else if (raw !== null) {
@@ -97,11 +97,11 @@ export function checkSessionStartHooks(root: string, cron: SessionHooksDeps): Re
       const wiredTrustHint = anyWiredSessionStart && !hasUnwiredActiveSessionStart;
       const message = wiredTrustHint
         ? briefing.state === null
-          ? "no session-start briefing recorded yet (session-start hook config is present, but no session has run it — start a session from this workbench root, check host folder/hook trust such as Grok '/hooks-trust' or Claude/Cursor hook approval, and ensure 'jspace' is on PATH; for Pi run 'jspace harness wire --harness pi')"
+          ? "no session-start briefing recorded yet (session-start hook config is present, but no session has run it — start a session from this workbench root, check host folder/hook trust such as Grok '/hooks-trust' or Claude/Cursor hook approval, and ensure 'jspace' is on PATH; for Pi run 'jspace workspace harness wire --harness pi')"
           : `last session-start briefing is stale (${briefing.state.last_session_start_at}) despite session-start hook config being present; hooks may be skipped by host folder/hook trust (check Grok '/hooks-trust', Claude/Cursor hook approval, and 'jspace' on PATH)`
         : briefing.state === null
-          ? "no session-start briefing recorded yet; automatic briefing may not be running (restore the session-start hook seed or run 'jspace harness wire --harness <your-harness>')"
-          : `last session-start briefing is stale (${briefing.state.last_session_start_at}); session-start hooks may not be running (restore the session-start hook seed or run 'jspace harness wire --harness <your-harness>')`;
+          ? "no session-start briefing recorded yet; automatic briefing may not be running (restore the session-start hook seed or run 'jspace workspace harness wire --harness <your-harness>')"
+          : `last session-start briefing is stale (${briefing.state.last_session_start_at}); session-start hooks may not be running (restore the session-start hook seed or run 'jspace workspace harness wire --harness <your-harness>')`;
       diags.push({
         severity: "warning",
         code: "briefing.stale",

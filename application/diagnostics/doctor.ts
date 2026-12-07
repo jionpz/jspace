@@ -109,9 +109,11 @@ export async function doctorCommandRun(
   const infos = [...baseData.infos];
 
   let deepReport: { filehub: unknown; memory: unknown } | undefined;
+  let deepUnhealthy = false;
   if (opts.deep && deps.gbrain) {
     const deep = await deepAuditWorkbench(root, deps.gbrain());
     deepReport = { filehub: deep.filehub, memory: deep.memory };
+    if (deep.filehub.status !== "ok" || deep.memory.status !== "ok") deepUnhealthy = true;
     for (const d of deep.diagnostics) {
       diagnostics.push(d);
       if (d.severity === "error") errors.push(d.message);
@@ -128,7 +130,7 @@ export async function doctorCommandRun(
   ];
 
   return {
-    ...(errors.length > 0 || fixResult?.exitCode === 1 ? { exitCode: 1 } : {}),
+    ...(errors.length > 0 || fixResult?.exitCode === 1 || deepUnhealthy ? { exitCode: 1 } : {}),
     lines,
     errors,
     warnings,

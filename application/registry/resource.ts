@@ -1,6 +1,7 @@
 // application/registry/resource.ts — resource list/add/remove use cases.
 import { existsSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { PairedWriteError, writeHubAndLocal, writeHubAtomic } from "../../adapters/fs/workbench-state.ts";
 import type { PathEntrypoint, Resource, UrlEntrypoint } from "../../core/contracts/hub.ts";
 import { isId } from "../../core/contracts/ids.ts";
@@ -47,22 +48,31 @@ export function resourceAdd(
     if (resourceType === "filehub" && hub.resources.some((r) => r.type === "filehub")) {
       fail("a filehub resource is already registered; the asset root must be unique (remove it before adding a new one)");
     }
-    const local = loadLocal(root) ?? freshLocal();
     let entrypoint: PathEntrypoint | UrlEntrypoint;
+    let localToWrite: ReturnType<typeof freshLocal> | null = null;
     if (pathOpt !== undefined) {
-      if (!isAbsolute(pathOpt)) fail("--path must be an absolute path");
+      const expanded = pathOpt === "~" ? homedir() : pathOpt.startsWith("~/") || pathOpt.startsWith("~\\") ? join(homedir(), pathOpt.slice(2)) : pathOpt;
+      if (!isAbsolute(expanded)) fail("--path must be an absolute path");
+      const normalized = resolve(expanded);
+      const local = loadLocal(root) ?? freshLocal();
       const key = `${id}-path`;
       if (local.bindings[key] !== undefined) fail(`binding already exists: ${key} (remove the orphan binding first)`);
-      local.bindings[key] = pathOpt;
+      local.bindings[key] = normalized;
+      localToWrite = local;
       entrypoint = { id: "path", kind: "path", binding: key, primary: true };
     } else {
-      if (urlOpt === undefined) fail("one of --path --url is required");
-      entrypoint = { id: "url", kind: "url", value: urlOpt };
+      if (urlOpt === undefined || urlOpt.trim() === "") fail("one of --path --url (non-empty) is required");
+      entrypoint = { id: "url", kind: "url", value: urlOpt.trim() };
     }
     const record: Resource = { id, type: resourceType, domain, tags, entrypoints: [entrypoint], ...(notes ? { notes } : {}) };
     hub.resources.push(record);
+    assertHubValid(hub);
     if (dryRun) return { lines: [`jspace: ok: would add resource: ${id}`] };
-    try { writeHubAndLocal(root, hub, local); } catch (e) { if (e instanceof PairedWriteError) fail(e.message); throw e; }
+    if (localToWrite) {
+      try { writeHubAndLocal(root, hub, localToWrite); } catch (e) { if (e instanceof PairedWriteError) fail(e.message); throw e; }
+    } else {
+      writeHubAtomic(root, hub);
+    }
     return { lines: [`jspace: ok: added resource: ${id}`] };
   };
   return dryRun ? run() : withWorkbenchMutationLock(root, run);

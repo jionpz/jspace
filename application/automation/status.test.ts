@@ -322,9 +322,9 @@ test("cronFailures distinguishes retryable staged vs terminal_failed envelopes",
   expect(data.summary.pending_terminal).toBe(1);
   expect(data.pending_details.find((d) => d.id === APPLY_A)?.retryable).toBe(true);
   expect(data.pending_details.find((d) => d.id === APPLY_B)?.retryable).toBe(false);
-  expect(data.pending_details.find((d) => d.id === APPLY_B)?.action).toContain(`jspace pending ack ${APPLY_B}`);
+  expect(data.pending_details.find((d) => d.id === APPLY_B)?.action).toContain(`jspace workspace pending ack ${APPLY_B}`);
   const out = r.lines.join("\n");
-  expect(out).toContain("retryable=true -> jspace pending apply");
-  expect(out).toContain(`retryable=false — 需人工修复而非重试: revision_conflict -> jspace pending ack ${APPLY_B}`);
+  expect(out).toContain("retryable=true -> jspace doctor --fix");
+  expect(out).toContain(`retryable=false — 需人工修复而非重试: revision_conflict -> jspace workspace pending ack ${APPLY_B}`);
   rmSync(wb, { recursive: true, force: true });
 });

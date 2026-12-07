@@ -2,7 +2,7 @@
 // stale removal, and ownership-token release (never clobbers a newer holder).
 // Run: bun test application/lock.test.ts
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliError } from "../core/shared/errors.ts";
@@ -255,4 +255,22 @@ test("pending stale budget outlives one gbrain call", () => {
   // gbrain timeout, a slow-but-alive applier would be reclaimed mid-await and
   // two appliers could put the same envelope.
   expect(PENDING_MUTATION_LOCK_STALE_MS).toBeGreaterThan(GBRAIN_TIMEOUT_MS);
+});
+
+test("stale lock reclaim uses atomic rename and never clobbers a fresh winner lock", () => {
+  const root = mkdtempSync(join(tmpdir(), "jspace-reclaim-"));
+  try {
+    const lockPath = mutationLockPath(root);
+    mkdirSync(join(root, ".jspace", "state", "locks"), { recursive: true });
+    // Simulate a dead PID holder (99999999 does not exist) even with fresh mtime.
+    writeFileSync(lockPath, "99999999:11111111-1111-4111-8111-111111111111");
+    let innerToken = "";
+    withWorkbenchMutationLock(root, () => {
+      innerToken = readFileSync(lockPath, "utf-8");
+    }, { token: "winner-token" });
+    expect(innerToken).toBe("winner-token");
+    expect(existsSync(lockPath)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

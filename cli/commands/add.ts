@@ -8,7 +8,7 @@ import { b, optS, s } from "./helpers.ts";
 export const addSpec: CommandSpec = {
   name: "add",
   summary: "archive a file or directory into filehub + index.md + gbrain in one step",
-  features: { dir: true, json: true },
+  features: { dir: true, json: true, dryRun: true },
   positionals: [{ name: "source", required: true, help: "file or directory to archive" }],
   options: [
     { name: "--to", required: true, takesValue: true, metavar: "OWNER", help: "registered project id or existing area id" },
@@ -18,6 +18,7 @@ export const addSpec: CommandSpec = {
     { name: "--summary", takesValue: true, metavar: "TEXT", help: "short summary for the generated gbrain asset page" },
     { name: "--page-file", dest: "pageFile", takesValue: true, metavar: "FILE", help: "custom curated markdown file for the gbrain page" },
     { name: "--entry", takesValue: true, metavar: "REL", help: "entry file inside a directory asset (auto-detects README.md/index.md)" },
+    { name: "--retain-source", dest: "retainSource", takesValue: false, help: "keep the _inbox source file after verified archive (do not delete)" },
     { name: "--cron", takesValue: false, help: "tag gbrain write with source:cron instead of source:session" },
     {
       name: "--origin",
@@ -51,6 +52,9 @@ export const addSpec: CommandSpec = {
       ...(optS(args.summary) !== undefined ? { summary: optS(args.summary) } : {}),
       ...(optS(args.pageFile) !== undefined ? { pageFile: optS(args.pageFile) } : {}),
       ...(optS(args.entry) !== undefined ? { entry: optS(args.entry) } : {}),
+      retainSource: b(args.retainSource),
+      dryRun: b(args.dryRun),
+      cwd: ctx.cwd,
       cron: b(args.cron),
       origin: (optS(args.origin) ?? "inferred") as GbrainContentOrigin,
       ...(expectedRevision !== undefined ? { expectedRevision } : {}),

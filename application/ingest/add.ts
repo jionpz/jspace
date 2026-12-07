@@ -12,6 +12,7 @@ import { fail } from "../../core/shared/errors.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { confinedWithin, resolveRealPath } from "../registry/helpers.ts";
 import { localDate } from "../time.ts";
+import { isCleanupPending, readJournals } from "./journal.ts";
 import { ingestRun, type IngestRunArgs, type IngestRunDeps } from "./use-cases.ts";
 
 export interface AddAssetArgs {
@@ -24,6 +25,9 @@ export interface AddAssetArgs {
   pageFile?: string;
   entry?: string;
   cron?: boolean;
+  retainSource?: boolean;
+  dryRun?: boolean;
+  cwd?: string;
   origin?: GbrainContentOrigin;
   expectedRevision?: string;
   json?: boolean;
@@ -128,16 +132,69 @@ function ensureOwnerIndexExists(fh: string, ownerId: string, ownerRootRel: strin
   writeBytesAtomic(indexAbs, content);
 }
 
+function resolveSourceCandidate(root: string, fh: string, rawSource: string, cwd?: string): string {
+  if (isAbsolute(rawSource)) return rawSource;
+  const fromCwd = resolve(cwd ?? root, rawSource);
+  if (existsSync(fromCwd)) return fromCwd;
+  const fromFh = resolve(fh, rawSource);
+  if (existsSync(fromFh)) return fromFh;
+  // Fall back to filehub-relative for cleanup-pending journals (e.g. `_inbox/doc.pdf`).
+  if (rawSource.replace(/\\/g, "/").startsWith("_inbox/")) return fromFh;
+  return fromCwd;
+}
+
 export function deriveAssetPlan(
   root: string,
   args: AddAssetArgs,
   nowDate = localDate(),
-): IngestRunArgs {
+): IngestRunArgs & { ownerRootRel: string } {
   const configuredFh = resolveFilehubRoot(root);
-  if (!configuredFh) fail(`no filehub registered for workbench ${root}; run "jspace filehub init" first`);
+  if (!configuredFh) fail(`no filehub registered for workbench ${root}; run "jspace project filehub init <path> --register" first`);
   const fh = resolveRealPath(configuredFh);
 
-  const absSource = isAbsolute(args.source) ? args.source : resolve(args.source);
+  const absSource = resolveSourceCandidate(root, fh, args.source, args.cwd);
+  const cleanupMatch = !existsSync(absSource)
+    ? readJournals(root).records.find((j) => isCleanupPending(j) && j.source === absSource && j.ownerId === args.to)
+    : undefined;
+
+  let bundle = false;
+  let realSource = absSource;
+  if (cleanupMatch) {
+    if (args.entry !== undefined) fail("--entry is only valid when source is a directory");
+    return {
+      file: cleanupMatch.source,
+      target: cleanupMatch.target,
+      slug: cleanupMatch.slug,
+      ownerKind: cleanupMatch.ownerKind,
+      ownerId: cleanupMatch.ownerId,
+      ownerRootRel: cleanupMatch.ownerKind === "project" ? `projects/${cleanupMatch.ownerId}` : `areas/${cleanupMatch.ownerId}`,
+      indexLine: cleanupMatch.indexEntry,
+      pageContent: [
+        serializeFrontmatter(
+          {
+            project: cleanupMatch.ownerId,
+            owner_kind: cleanupMatch.ownerKind,
+            rel_path: cleanupMatch.relPath,
+            source: "jspace-cli",
+          },
+          { tags: ["asset", args.cron ? "source:cron" : "source:session"] },
+        ),
+        `# ${basename(cleanupMatch.source)}`,
+        "",
+        args.summary?.trim() || `Archived asset from ${basename(cleanupMatch.source)}.`,
+        "",
+        `- Pointer: \`${cleanupMatch.relPath}\``,
+        "",
+      ].join("\n"),
+      allowExternalSource: true,
+      bundle: false,
+      retainSource: args.retainSource === true,
+      origin: args.origin ?? "inferred",
+      ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
+      json: args.json,
+    };
+  }
+
   let st: ReturnType<typeof lstatSync>;
   try {
     st = lstatSync(absSource);
@@ -145,11 +202,11 @@ export function deriveAssetPlan(
     fail(`source does not exist: ${args.source}`);
   }
   if (st.isSymbolicLink()) fail(`source must not be a symlink: ${args.source}`);
-  const bundle = st.isDirectory();
+  bundle = st.isDirectory();
   if (!bundle && !st.isFile()) fail(`source must be a regular file or directory: ${args.source}`);
   if (!bundle && args.entry !== undefined) fail("--entry is only valid when source is a directory");
 
-  const realSource = resolveRealPath(absSource);
+  realSource = resolveRealPath(absSource);
   const { ownerKind, ownerRootRel } = resolveOwnerForAdd(root, fh, args.to);
 
   const base = basename(realSource);
@@ -167,7 +224,6 @@ export function deriveAssetPlan(
   if (args.pageFile !== undefined && !existsSync(args.pageFile)) {
     fail(`page-file not found: ${args.pageFile}`);
   }
-  ensureOwnerIndexExists(fh, args.to, ownerRootRel);
 
   const assetType = args.type?.trim() || inferAssetType(realSource, bundle);
   const relFromOwner = targetRel.slice(ownerRootRel.length + 1);
@@ -197,11 +253,13 @@ export function deriveAssetPlan(
     slug,
     ownerKind,
     ownerId: args.to,
+    ownerRootRel,
     indexLine,
     ...(args.pageFile !== undefined ? { pageFile: args.pageFile } : { pageContent }),
     allowExternalSource: true,
     bundle,
     ...(entry !== undefined ? { entry } : {}),
+    retainSource: args.retainSource === true,
     origin: args.origin ?? "inferred",
     ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
     json: args.json,
@@ -213,6 +271,28 @@ export async function addAsset(
   args: AddAssetArgs,
   deps: IngestRunDeps = {},
 ): Promise<CmdResult> {
-  const plan = deriveAssetPlan(root, args);
+  const { ownerRootRel, ...plan } = deriveAssetPlan(root, args);
+  const fh = resolveRealPath(resolveFilehubRoot(root)!);
+  if (args.dryRun) {
+    const data = {
+      outcome: "dry_run",
+      source: plan.file,
+      target: plan.target,
+      slug: plan.slug,
+      owner: `${plan.ownerKind}:${plan.ownerId}`,
+      bundle: plan.bundle === true,
+      retainSource: plan.retainSource === true,
+      indexLine: plan.indexLine,
+    };
+    return args.json
+      ? { lines: [], data }
+      : {
+          lines: [
+            `jspace: dry-run: would ingest ${plan.file} -> ${plan.target} (${plan.slug})`,
+            `  owner=${plan.ownerKind}:${plan.ownerId} retainSource=${plan.retainSource === true}`,
+          ],
+        };
+  }
+  ensureOwnerIndexExists(fh, args.to, ownerRootRel);
   return ingestRun(root, plan, deps);
 }

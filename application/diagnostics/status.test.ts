@@ -7,8 +7,8 @@ import { initWorkbench } from "../workspace/init.ts";
 import { BUNDLE_MANIFEST } from "../../cli/manifest.generated.ts";
 import { devRoot, expandTilde, isCompiled, materializeTree } from "../../cli/embed.ts";
 import { resolvePath } from "../../cli/paths.ts";
-import { stageEnvelope } from "../pending/envelope.ts";
-import { openOrUpdate } from "../automation/incidents.ts";
+import { ackIncidents, openOrUpdate } from "../automation/incidents.ts";
+import { stageEnvelope, writeEnvelope } from "../pending/envelope.ts";
 import type { CronHealthDeps } from "./deps.ts";
 import { statusWorkbench } from "./status.ts";
 
@@ -87,4 +87,23 @@ test("status prioritizes cron failures and pending/inbox actionable counts", () 
   const afterPending = statusWorkbench(wb, stubCron, wb, true).data as { pending: { retryable: number }; nextCommand: string };
   expect(afterPending.pending.retryable).toBe(1);
   expect(afterPending.nextCommand).toBe("jspace doctor --fix");
+});
+
+test("status surfaces acknowledged cron incidents distinctly and points terminal pending to workspace pending list", () => {
+  writeFileSync(join(fh, "README.md"), "<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n<!-- JSPACE:FILEHUB:END -->\n");
+  openOrUpdate(wb, "weekly", "failed", "11111111-1111-4111-8111-111111111111");
+  ackIncidents(wb, "weekly");
+  const env = stageEnvelope(wb, {
+    producer: "test",
+    slug: "project/alpha/state",
+    content: "test",
+    intent: "create",
+    contentOrigin: "inferred",
+  });
+  writeEnvelope(wb, { ...env, status: "terminal_failed", error: "revision_conflict" });
+
+  const human = statusWorkbench(wb, stubCron, wb, false);
+  const text = human.lines.join("\n");
+  expect(text).toContain("1 acked-unfixed");
+  expect(text).toContain("next:     jspace workspace pending list");
 });

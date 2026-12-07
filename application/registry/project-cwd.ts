@@ -40,7 +40,8 @@ export function matchProjectFromCwd(root: string, cwd: string): MatchedProject |
     if (res.type === "filehub") continue;
     const directProject = hub.projects.find((p) => p.id === res.id);
     const domainProjects = hub.projects.filter((p) => p.domain === res.domain && p.status === "active");
-    const inferredProject = directProject?.id ?? (domainProjects.length === 1 ? domainProjects[0]!.id : res.id);
+    const inferredProject = directProject?.id ?? (domainProjects.length === 1 ? domainProjects[0]!.id : null);
+    if (!inferredProject) continue;
     for (const ep of res.entrypoints) {
       if (ep.kind !== "path" || !ep.resolved_path) continue;
       candidates.push({

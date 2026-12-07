@@ -1,5 +1,6 @@
 // application/diagnostics/fix.test.ts — tests for `jspace doctor --deep --fix [--dry-run]`.
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,9 @@ import { resolvePath } from "../../cli/paths.ts";
 import { initWorkbench } from "../workspace/init.ts";
 import { skillProjections } from "../workspace/manifest.ts";
 import { readEnvelopes, stageEnvelope } from "../pending/envelope.ts";
+import { projectAdd } from "../registry/project.ts";
+import { addAsset } from "../ingest/add.ts";
+import { readJournals } from "../ingest/journal.ts";
 import type { CronHealthDeps } from "./deps.ts";
 import { doctorCommandRun } from "./doctor.ts";
 
@@ -31,7 +35,16 @@ function fakeGbrain(failLock = false): GbrainDeps {
     getPage: async (slug) => {
       const c = pages.get(slug);
       return c
-        ? { ok: true, page: { slug, revision: "rev-1", contentHash: "h", content: c, tags: ["project", "source:session"] } }
+        ? {
+            ok: true,
+            page: {
+              slug,
+              revision: "rev-1",
+              contentHash: createHash("sha256").update(c).digest("hex"),
+              content: c,
+              tags: slug.startsWith("assets/") ? ["asset", "source:session"] : ["project", "source:session"],
+            },
+          }
         : { ok: false, code: "not_found", message: "not_found" };
     },
     listPages: async () => ({ ok: true, rows: [] }),
@@ -140,4 +153,81 @@ test("doctor --fix never overwrites malformed filehub markers or user-modified s
   expect(actions.find((a) => a.kind === "skill_links")?.status).toBe("skipped");
   expect(readFileSync(join(fh, "README.md"), "utf-8")).toContain("unclosed");
   expect(readFileSync(join(userSkill, "SKILL.md"), "utf-8")).toBe("user custom edits\n");
+});
+
+test("doctor --fix reconciles asset-ingest pending writes into ingest journal + index.md and fails on terminal_failed", async () => {
+  projectAdd(wb, "alpha", undefined, undefined, false);
+  const src = join(fh, "_inbox", "report.txt");
+  writeFileSync(src, "pending-ingest-bytes");
+
+  // First run fails on gbrain lock -> staged journal + staged pending envelope
+  const lockedGbrain = fakeGbrain(true);
+  const first = await addAsset(wb, { source: src, to: "alpha", json: true }, { gbrain: lockedGbrain, sleepMs: async () => {} });
+  expect((first.data as { outcome: string }).outcome).toBe("staged_pending");
+  expect(readJournals(wb).records[0]!.status).toBe("staged");
+
+  // Now gbrain recovers and doctor --fix runs -> replays pending AND commits the ingest journal + index.md!
+  const liveGbrain = fakeGbrain(false);
+  const fixed = await doctorCommandRun(
+    wb,
+    stubCron,
+    { fix: true },
+    {
+      fix: {
+        gbrain: () => liveGbrain,
+        skillNames: () => SKILLS_MANIFEST.workbench.map((s) => s.name),
+        projectionDirs: () => skillProjections(),
+        syncGlobalSkills: () => ({ lines: ["(dry-run) would install harness-config@~/.agents/skills/harness-config skipped=1"] }),
+      },
+    },
+  );
+  expect(fixed.exitCode).toBeUndefined();
+  expect(readEnvelopes(wb).records[0]!.status).toBe("applied");
+  expect(readJournals(wb).records[0]!.status).toBe("committed");
+  expect(readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8")).toContain("assets/alpha/report");
+  expect(existsSync(src)).toBe(false);
+
+  // Dry-run global skills with skipped=1 only must report unchanged, not would_fix.
+  const dry = await doctorCommandRun(
+    wb,
+    stubCron,
+    { fix: true, dryRun: true },
+    {
+      fix: {
+        gbrain: () => liveGbrain,
+        skillNames: () => SKILLS_MANIFEST.workbench.map((s) => s.name),
+        projectionDirs: () => skillProjections(),
+        syncGlobalSkills: () => ({ lines: ["(dry-run) would install harness-config@~/.agents/skills/harness-config skipped=1"] }),
+      },
+    },
+  );
+  const dryGs = (dry.data as { fix: Array<{ kind: string; status: string }> }).fix.find((a) => a.kind === "global_skills");
+  expect(dryGs?.status).toBe("unchanged");
+
+  // A pending envelope that hits terminal_failed must cause doctor --fix to fail (exitCode 1).
+  const bad = stageEnvelope(wb, {
+    producer: "memory-writeback",
+    slug: "project/alpha/state",
+    content: "stale",
+    intent: "replace",
+    expectedRevision: "rev-0",
+    contentOrigin: "user_said",
+  });
+  const termRes = await doctorCommandRun(
+    wb,
+    stubCron,
+    { fix: true },
+    {
+      fix: {
+        gbrain: () => ({
+          ...liveGbrain,
+          putPage: async () => ({ ok: false, code: "revision_conflict", message: "conflict" }),
+        }),
+        skillNames: () => SKILLS_MANIFEST.workbench.map((s) => s.name),
+        projectionDirs: () => skillProjections(),
+      },
+    },
+  );
+  expect(termRes.exitCode).toBe(1);
+  expect(readEnvelopes(wb).records.find((e) => e.id === bad.id)?.status).toBe("terminal_failed");
 });

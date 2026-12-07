@@ -128,7 +128,7 @@ export function checkSkills(root: string, deps: SkillsDeps): RegistryDiagnostic[
   const glStale = deps.globalStaleSkills?.() ?? [];
   if (glStale.length) diags.push({ severity: "info", code: "skills.global_stale", path: "skills", message: `global skill(s) differ from bundle: ${glStale.join(", ")}; run jspace workspace skills install --refresh` });
   for (const g of deps.globalSkills?.() ?? []) {
-    if (!isFile(join(g.installPath, "SKILL.md"))) diags.push({ severity: "info", code: "skills.global_missing", path: `skills.${g.name}`, message: `global skill not installed: ${g.name} at ${g.installPath}; run jspace skills install` });
+    if (!isFile(join(g.installPath, "SKILL.md"))) diags.push({ severity: "info", code: "skills.global_missing", path: `skills.${g.name}`, message: `global skill not installed: ${g.name} at ${g.installPath}; run jspace workspace skills install` });
   }
 
   const agentsPath = join(root, "AGENTS.md"), body = isFile(agentsPath) ? readFileSync(agentsPath, "utf-8") : null;

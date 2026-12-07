@@ -83,8 +83,8 @@ export function cronFailures(root: string): CmdResult {
     ...(e.error !== undefined ? { error: e.error } : {}),
     action:
       e.status === "staged"
-        ? "jspace pending apply"
-        : `manual repair required (do not retry); jspace pending ack ${e.id}`,
+        ? "jspace doctor --fix"
+        : `manual repair required (do not retry); jspace workspace pending ack ${e.id}`,
   }));
   const pendingRetryable = pendingDetails.filter((d) => d.retryable).length;
   const pendingTerminal = pendingDetails.filter((d) => !d.retryable).length;
@@ -144,11 +144,17 @@ export function cronFailures(root: string): CmdResult {
     "jspace: cron failures",
     `open incidents: (${open.length})`,
     ...open.map((i) => `  ${i.cronId} [${i.failureClass}] ${i.openedAt} evidence: ${i.evidence.join(", ")}`),
+    ...(acknowledged.length > 0
+      ? [
+          `acknowledged incidents (unfixed): (${acknowledged.length})`,
+          ...acknowledged.map((i) => `  ${i.cronId} [${i.failureClass}] acked ${i.acknowledgedAt ?? "?"} (still unresolved until a healthy run succeeds)`),
+        ]
+      : []),
     `pending gbrain writes: (${pendingDetails.length})`,
     ...pendingDetails.map((d) =>
       d.retryable
-        ? `  ${d.path} [staged, retryable=true -> jspace pending apply]`
-        : `  ${d.path} [terminal_failed, retryable=false — 需人工修复而非重试${d.error ? `: ${d.error}` : ""} -> jspace pending ack ${d.id}]`,
+        ? `  ${d.path} [staged, retryable=true -> jspace doctor --fix]`
+        : `  ${d.path} [terminal_failed, retryable=false — 需人工修复而非重试${d.error ? `: ${d.error}` : ""} -> jspace workspace pending ack ${d.id}]`,
     ),
     ...(stateIssues.length > 0
       ? [`damaged state records: (${stateIssues.length})`, ...stateIssues.map((s) => `  ${s.path}: ${s.message}`)]

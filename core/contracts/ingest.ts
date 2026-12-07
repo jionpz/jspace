@@ -28,7 +28,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const V2_FIELDS = [
   "schema_version", "id", "source", "target", "relPath", "ownerKind", "ownerId", "slug",
   "indexPath", "indexEntry", "sourceHash", "targetHash", "status", "failedStep",
-  "failureReason", "gbrainEvidence", "indexEvidence", "createdAt", "updatedAt",
+  "failureReason", "gbrainRequestId", "gbrainEvidence", "indexEvidence", "createdAt", "updatedAt",
 ] as const;
 const V3_FIELDS = [
   ...V2_FIELDS, "kind", "sourcePolicy", "manifestRelPath", "manifestSha256", "aggregateSha256", "operation",
@@ -85,6 +85,7 @@ export interface IngestBundleJournalV3 {
   operation?: IngestBundleOperation;
   failedStep?: IngestBundleStep;
   failureReason?: string;
+  gbrainRequestId?: string;
   gbrainEvidence?: IngestBundleGbrainEvidence;
   indexEvidence?: IngestIndexEvidence;
   createdAt: string;
@@ -107,6 +108,7 @@ export interface IngestJournalV2 {
   status: IngestStatus;
   failedStep?: IngestStep;
   failureReason?: string;
+  gbrainRequestId?: string;
   gbrainEvidence?: IngestGbrainEvidence;
   indexEvidence?: IngestIndexEvidence;
   createdAt: string;
@@ -275,6 +277,11 @@ function decodeJournalImpl<T extends IngestJournal>(input: unknown, bundle: bool
   const status = readEnum(issues, "ingest.status.invalid", "ingest.status", input.status, bundle ? INGEST_BUNDLE_STATUSES : INGEST_STATUSES);
   const failedStep = input.failedStep === undefined ? undefined : readEnum(issues, "ingest.failedStep.invalid", "ingest.failedStep", input.failedStep, bundle ? INGEST_BUNDLE_STEPS : INGEST_STEPS);
   const failureReason = input.failureReason === undefined ? undefined : readRequiredString(input, "failureReason", "ingest", "ingest.failureReason.invalid", issues);
+  let gbrainRequestId: string | undefined;
+  if (input.gbrainRequestId !== undefined) {
+    readUuid(issues, "ingest.gbrainRequestId.invalid", "ingest.gbrainRequestId", input.gbrainRequestId);
+    if (typeof input.gbrainRequestId === "string") gbrainRequestId = input.gbrainRequestId;
+  }
   const createdAt = readRequiredString(input, "createdAt", "ingest", "ingest.createdAt.invalid", issues);
   const updatedAt = readRequiredString(input, "updatedAt", "ingest", "ingest.updatedAt.invalid", issues);
 
@@ -374,6 +381,7 @@ function decodeJournalImpl<T extends IngestJournal>(input: unknown, bundle: bool
     slug: slug!, indexPath: indexPath!, indexEntry: indexEntry!, sourceHash: sourceHash!,
     ...(failedStep !== undefined ? { failedStep } : {}),
     ...(failureReason !== undefined ? { failureReason } : {}),
+    ...(gbrainRequestId !== undefined ? { gbrainRequestId } : {}),
     ...(gbrainEvidence !== undefined ? { gbrainEvidence } : {}),
     ...(indexEvidence !== undefined ? { indexEvidence } : {}),
     createdAt: createdAt!, updatedAt: updatedAt!,

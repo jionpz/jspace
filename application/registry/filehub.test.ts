@@ -359,7 +359,7 @@ test("upgrade resolves the registered filehub when no path is given", () => {
 
 test("upgrade without a path and no registered filehub fails with a hint", () => {
   expect(() => filehubUpgrade(undefined, fhDeps(wb), false)).toThrow(/no registered filehub/);
-  expect(() => filehubUpgrade(undefined, fhDeps(wb), false)).toThrow(/filehub init <path> --register/);
+  expect(() => filehubUpgrade(undefined, fhDeps(wb), false)).toThrow(/project filehub init <path> --register/);
 });
 
 // ---- pure block helpers ----

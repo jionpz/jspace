@@ -7,7 +7,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { doctorWorkbench, type CronHealthDeps, type CronLike } from "./doctor.ts";
+import { doctorCommandRun, doctorWorkbench, type CronHealthDeps, type CronLike } from "./doctor.ts";
+import { writeJournal } from "../ingest/journal.ts";
+import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 import { loadCapabilities } from "../../adapters/harness/registry.ts";
 import { loadCrons } from "../automation/definitions.ts";
 import { sha256Of } from "../workspace/manifest.ts";
@@ -621,7 +623,7 @@ test("global skill install target missing -> skills.global_missing (info, issue 
   const data = r.data as { diagnostics: { code: string; severity: string; message: string }[] };
   const d = data.diagnostics.find((x) => x.code === "skills.global_missing");
   expect(d?.severity).toBe("info"); // optional machine-level skill: never a fault
-  expect(d?.message).toContain("jspace skills install");
+  expect(d?.message).toContain("jspace workspace skills install");
 });
 
 test("global skill installed (SKILL.md present) -> no skills.global_missing", () => {
@@ -798,7 +800,7 @@ test("filehub without a README -> filehub.contract_stale warning (non-blocking)"
   const diags = (r.data as { diagnostics: { code: string; severity: string; message: string }[] }).diagnostics;
   const d = diags.find((x) => x.code === "filehub.contract_stale");
   expect(d?.severity).toBe("warning");
-  expect(d!.message).toContain("jspace filehub upgrade");
+  expect(d!.message).toContain("jspace project filehub upgrade");
   expect(r.exitCode ?? 0).toBe(0);
 });
 
@@ -809,7 +811,7 @@ test("filehub README with no managed block -> filehub.contract_stale", () => {
   const d = diags.find((x) => x.code === "filehub.contract_stale");
   expect(d).toBeDefined();
   expect(d!.message).toContain("no JSPACE:FILEHUB contract block");
-  expect(d!.message).toContain("jspace filehub upgrade");
+  expect(d!.message).toContain("jspace project filehub upgrade");
 });
 
 test("filehub README with damaged markers -> filehub.contract_stale (never throws)", () => {
@@ -1383,7 +1385,7 @@ test("unwired seed -> briefing.stale points to wiring/seed repair instead of tru
   const report = doctorWorkbench(root, stubDeps());
   expect(codes(report)).toContain("briefing.stale");
   const msg = messageOf(report, "briefing.stale");
-  expect(msg).toContain("jspace harness wire");
+  expect(msg).toContain("jspace workspace harness wire");
   expect(msg).not.toContain("/hooks-trust");
 });
 
@@ -1745,4 +1747,42 @@ test("non-empty Codex AGENTS.override.md shadows a wired AGENTS.md and is valida
 
   writeFileSync(override, "");
   expect(governanceCodes(doctorWorkbench(root, deps))).toEqual([]);
+});
+
+test("checkIngest surfaces stuck journals, checkDomains survives dangling symlinks, and doctor --deep exits 1 when gbrain is unreachable", async () => {
+  // Stuck staged ingest journal
+  writeJournal(root, {
+    schema_version: 2,
+    id: "11111111-1111-4111-8111-111111111111",
+    source: "/tmp/inbox/a.txt",
+    target: "/tmp/fh/projects/acme/a.txt",
+    relPath: "projects/acme/a.txt",
+    ownerKind: "project",
+    ownerId: "acme",
+    slug: "assets/acme/a",
+    indexPath: "projects/acme/index.md",
+    indexEntry: "| a.txt | document | 2026-12-08 | `assets/acme/a` |",
+    sourceHash: "a".repeat(64),
+    targetHash: "a".repeat(64),
+    status: "staged",
+    createdAt: "2026-12-08T000000",
+    updatedAt: "2026-12-08T000000",
+  });
+  // Dangling symlink under workspace/
+  mkdirSync(join(root, "workspace"), { recursive: true });
+  symlinkSync("/nonexistent/domain", join(root, "workspace", "dangling"));
+
+  const base = doctorWorkbench(root, stubDeps());
+  expect(codes(base)).toContain("ingest.journal_stuck");
+
+  const downGbrain: GbrainDeps = {
+    getPage: async () => ({ ok: false, code: "timeout", message: "down" }),
+    listPages: async () => ({ ok: false, code: "timeout", message: "down" }),
+    putPage: async () => ({ ok: false, code: "timeout", message: "down" }),
+    getWriteRequest: async () => ({ ok: false, code: "timeout", message: "down" }),
+    getBacklinks: async () => ({ ok: false, code: "timeout", message: "down" }),
+  };
+  const deep = await doctorCommandRun(root, stubDeps(), { deep: true }, { gbrain: () => downGbrain });
+  expect(deep.exitCode).toBe(1);
+  expect(codes(deep)).toContain("memory.pages.partial");
 });

@@ -200,3 +200,19 @@ test("domain remove --purge refuses when another domain shares the exact same pa
   expect(JSON.stringify(loadHub(root))).toBe(before);
   expect(existsSync(sharedFile)).toBe(true);
 });
+
+test("domainRemove fails before dry-run ok when referenced by projects; resourceAdd --url skips local.json", () => {
+  domainAdd(root, "work", undefined, undefined, undefined, false);
+  const hub = loadHub(root);
+  hub.projects.push({ id: "alpha", domain: "work", asset_rel_path: "projects/alpha", status: "active" });
+  writeFileSync(join(root, ".jspace", "hub.json"), JSON.stringify(hub, null, 2));
+
+  expect(() => domainRemove(root, "work", false, true)).toThrow(/referenced by projects: alpha/);
+  expect(() => domainRemove(root, "work", false, false)).toThrow(/referenced by projects: alpha/);
+
+  // resourceAdd --url does not create local.json when absent
+  rmSync(join(root, ".jspace", "local.json"), { force: true });
+  const r = resourceAdd(root, "docs", "work", "url", undefined, "https://example.com", undefined, undefined, false);
+  expect(r.lines[0]).toContain("added resource: docs");
+  expect(existsSync(join(root, ".jspace", "local.json"))).toBe(false);
+});

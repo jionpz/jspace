@@ -10,9 +10,10 @@ export function isAbsolutePath(p: string): boolean {
   return p.startsWith("/") || WINDOWS_DRIVE.test(p) || WINDOWS_UNC.test(p);
 }
 
-/** Normalize a portable path for writing: force `/` and collapse `//`. */
+/** Normalize a portable path for writing: force `/`, collapse `//`, strip trailing `/`. */
 export function normalizePortablePath(p: string): string {
-  return p.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  const collapsed = p.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+  return collapsed.length > 1 ? collapsed.replace(/\/+$/, "") : collapsed;
 }
 
 /** Human messages describing every portability violation in a path. */
@@ -21,6 +22,7 @@ export function portabilityIssues(p: string): string[] {
   if (p.length === 0) out.push("must not be empty");
   if (isAbsolutePath(p)) out.push("must be a relative path");
   if (p.includes("\\")) out.push("must use / separators");
+  if (p.length > 1 && p.endsWith("/")) out.push("must not end with /");
   if (p.split("/").some((s) => s === "." || s === "..")) {
     out.push("must not contain . or .. segments");
   }

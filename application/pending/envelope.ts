@@ -12,10 +12,12 @@ import {
   type PendingWriteEnvelopeV2,
 } from "../../core/contracts/pending.ts";
 import type { GbrainContentOrigin } from "../../core/contracts/gbrain.ts";
-import { sha256Of } from "../workspace/manifest.ts";
+import { sha256Of } from "../../core/shared/hash.ts";
+import { withPendingMutationLock } from "../lock.ts";
 import { localStamp } from "../time.ts";
 import { readJsonRecords } from "../fs.ts";
 import type { ContractIssue } from "../../core/contracts/diagnostics.ts";
+import { fail } from "../../core/shared/errors.ts";
 
 export const PENDING_STATE_DIR = join(CONFIG_DIR, "state", "pending");
 
@@ -114,4 +116,26 @@ export function stageEnvelope(root: string, input: StageEnvelopeInput): PendingW
   };
   writeEnvelope(root, env);
   return env;
+}
+
+export function ackEnvelope(root: string, id: string, note?: string): PendingWriteEnvelopeV2 {
+  return withPendingMutationLock(root, () => {
+    let env: PendingWriteEnvelopeV2;
+    try {
+      env = readEnvelope(root, id);
+    } catch (e) {
+      fail(e instanceof Error ? e.message : String(e));
+    }
+    if (env.status === "acked") return env;
+    if (env.status === "staged") {
+      fail(`pending envelope ${id} is staged (retryable); run "jspace workspace pending apply" or "jspace doctor --fix" instead of ack`);
+    }
+    const next: PendingWriteEnvelopeV2 = {
+      ...env,
+      status: "acked",
+      ...(note?.trim() ? { error: env.error ? `${env.error} | ack: ${note.trim()}` : `ack: ${note.trim()}` } : {}),
+    };
+    writeEnvelope(root, next);
+    return next;
+  });
 }
