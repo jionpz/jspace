@@ -3,7 +3,7 @@
 import type { DistributionManifestV1 } from "../core/contracts/distribution.ts";
 export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   schema_version: 1,
-  bundle_version: "1.1.0",
+  bundle_version: "1.2.0",
   files: [
   { path: "templates/workbench/.claude/settings.json", sha256: "fbc1e990370bf64bec9150b90791343da35604457d1299fceb9a142947672ba1", ownership: "seed" },
   { path: "templates/workbench/.cursor/hooks.json", sha256: "d83742c4ac8d5c35f06ed8e7d7d4547fc5f7331f70b5669f29dbc2e8e969bba2", ownership: "seed" },
