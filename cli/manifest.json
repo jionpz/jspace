@@ -4,12 +4,12 @@
   "files": [
     {
       "path": "templates/workbench/.claude/settings.json",
-      "sha256": "4e50230a79475feaf16089518129a9e276647cc2197f6e6ad23f5ad7f5a25a99",
+      "sha256": "fbc1e990370bf64bec9150b90791343da35604457d1299fceb9a142947672ba1",
       "ownership": "seed"
     },
     {
       "path": "templates/workbench/.cursor/hooks.json",
-      "sha256": "d3314899e4a15cfc891967b63852df1e999ce5998d9a8bd3a3cae41d5a651487",
+      "sha256": "d83742c4ac8d5c35f06ed8e7d7d4547fc5f7331f70b5669f29dbc2e8e969bba2",
       "ownership": "seed"
     },
     {
@@ -19,7 +19,7 @@
     },
     {
       "path": "templates/workbench/.grok/hooks/jspace.json",
-      "sha256": "1ba9f20f143e87384eeadcc61a631f6cf9b1dc998dd59a9a87035c0b54c6d467",
+      "sha256": "f7c1fd622b048097fb0c4c8f5d07d23a0239c73b4276f449519d988c164fb9d3",
       "ownership": "seed"
     },
     {
@@ -39,7 +39,7 @@
     },
     {
       "path": "templates/workbench/.opencode/plugins/jspace.ts",
-      "sha256": "c745b2fcc76a5a3f5a0564713e9f031fa8029fa8ae36829e878299e878e8cf2f",
+      "sha256": "fae7b4dc0daf8ca4d6eee10c7575f5da4a8d6fdf1aec179618d388a767874c4d",
       "ownership": "seed"
     },
     {
@@ -84,7 +84,7 @@
     },
     {
       "path": "skills/jspace-use/references/harnesses.md",
-      "sha256": "61b9e9e597630e053ad4e2cf8f40e8950b5fc007bd9573594f1388e7d8a7e7c1",
+      "sha256": "31bab71c4c9eccb89fb50cb55ab020b7517090ba2094d6d6b33bacc495d9952b",
       "ownership": "seed"
     },
     {

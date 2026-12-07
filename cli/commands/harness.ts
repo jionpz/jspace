@@ -3,11 +3,12 @@ import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import type { CommandSpec, OptionSpec, CmdContext, CmdResult } from "../../application/commands/command.ts";
 import { wireHarness, describeCapability, defaultGbrainBin, type BackupResult, type HarnessWireDeps } from "../../application/harness/wire.ts";
+import { harnessStatusCommand } from "../../application/harness/status.ts";
 import { loadCapabilities, wireHarnessNames } from "../../adapters/harness/registry.ts";
 import { resolveHarnessBin, isExecutableFile } from "../../adapters/harness/bin.ts";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import { SKILLS_MANIFEST } from "../skills.generated.ts";
-import { s } from "./helpers.ts";
+import { b, s } from "./helpers.ts";
 
 const WIRE_HARNESSES = wireHarnessNames();
 const CONFIG_BACKUP_KEEP = 3;
@@ -112,5 +113,6 @@ export const harnessSpec: CommandSpec = {
   children: [
     { name: "init", summary: "ensure the harness's skill projections exist in the workbench (read-only; gap → workspace upgrade)", features: { dir: true, dryRun: true }, options: [harnessOption()], handler: (ctx, args) => initHandler(ctx, args as Record<string, unknown>) },
     { name: "wire", summary: "inject GBRAIN_SKILLS_DIR + GBRAIN_SURFACE into a harness's gbrain MCP server env (idempotent, merge + backup)", features: { dir: true, dryRun: true }, options: [harnessOption()], handler: (ctx, args) => runHarnessWire(ctx, s((args as Record<string, unknown>).harness)) },
+    { name: "status", summary: "inspect per-harness hook/MCP config wiring and runtime execution trust matrix", features: { dir: true, json: true }, handler: (ctx, args) => harnessStatusCommand(ctx.root, b((args as Record<string, unknown>).json)) },
   ],
 };

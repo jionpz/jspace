@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jspace context session-start",
+            "command": "jspace context session-start --harness claude",
             "timeout": 10
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jspace context session-start",
+            "command": "jspace context session-start --harness claude",
             "timeout": 10
           }
         ]
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jspace context session-start",
+            "command": "jspace context session-start --harness claude",
             "timeout": 10
           }
         ]

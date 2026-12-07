@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jspace context session-start",
+            "command": "jspace context session-start --harness grok",
             "timeout": 10
           }
         ]

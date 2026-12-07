@@ -19,6 +19,8 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
   },
   "harnesses": {
     "claude": {
+      "surface": "cli",
+      "handoff_mode": "hook_and_brief",
       "headless": [
         "claude",
         "-p"
@@ -81,6 +83,8 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
       "cron_harness_enum_value": "claude"
     },
     "grok": {
+      "surface": "cli",
+      "handoff_mode": "hook_and_brief",
       "headless": [
         "grok",
         "-p"
@@ -150,6 +154,8 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
       "cron_harness_enum_value": "grok"
     },
     "opencode": {
+      "surface": "cli",
+      "handoff_mode": "hook_and_brief",
       "headless": [
         "opencode",
         "run",
@@ -211,6 +217,8 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
       "cron_harness_enum_value": "opencode"
     },
     "cursor": {
+      "surface": "desktop_ide",
+      "handoff_mode": "hook_and_brief",
       "headless": null,
       "argv_flags": {},
       "supports_tool_restriction": false,
@@ -254,6 +262,8 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
       "cron_harness_enum_value": null
     },
     "pi": {
+      "surface": "cli",
+      "handoff_mode": "hook_and_brief",
       "headless": [
         "pi",
         "-p"
@@ -310,6 +320,8 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
       "cron_harness_enum_value": "pi"
     },
     "codex": {
+      "surface": "cli",
+      "handoff_mode": "explicit_brief",
       "headless": [
         "codex",
         "exec"

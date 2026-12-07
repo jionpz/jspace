@@ -3,7 +3,7 @@
   "hooks": {
     "sessionStart": [
       {
-        "command": "jspace context session-start --envelope cursor",
+        "command": "jspace context session-start --envelope cursor --harness cursor",
         "timeout": 10
       }
     ]

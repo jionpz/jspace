@@ -170,6 +170,16 @@ export function wireGrokSkillsDir(
     return { ok: true, status: "wired", skillsDir };
   }
 
+  try {
+    Bun.TOML.parse(merged);
+  } catch (e) {
+    return {
+      ok: false,
+      status: "unsupported-env-shape",
+      reason: `merged ${path} is not valid TOML (${e instanceof Error ? e.message : String(e)}); aborted write`,
+    };
+  }
+
   deps.ensureResolverFile(skillsDir);
   deps.backup(path);
   deps.writeFile(path, merged);
