@@ -102,32 +102,50 @@ export function writeActualMaterializedJournal(
 }
 
 /** Write an updated journal after an upgrade/rollback. Only files the upgrade
- *  actually wrote (create/update/migrate) refresh their recorded base to the
- *  on-disk hash. Preserved files (skipped because the user modified them, or of
- *  unknown origin with no prior record) keep their prior recorded base — a
- *  preserved edit is never promoted to the applied base, so a later upgrade
- *  cannot mistake it for "unmodified since last apply" and refresh it away.
- *  A file with no prior record stays unrecorded (unknown origin, preserved on
- *  every upgrade). Recorded links are carried over verbatim: the projection
- *  engine rewrites them through `writeJournalLinks` after its own apply. */
+ *  actually wrote (create/update/migrate), or files matching the current bundle
+ *  hash with no prior record (no-op fresh-clone baseline seeding), record/refresh
+ *  their baseline hash. Preserved edits keep their prior recorded base — never
+ *  promoted to the applied base. Unrecorded files whose hash does NOT match
+ *  the bundle stay unrecorded (unknown origin, preserved). Recorded entries for
+ *  files no longer in the bundle (e.g. preserved stale edits) are carried over
+ *  unless removed in `appliedRels`. */
 export function writeUpdatedMaterializedJournal(
   root: string,
   manifest: DistributionManifestV1,
   appliedRels: ReadonlySet<string>,
+  assetVersion: string = manifest.bundle_version,
 ): void {
   const prior = readMaterializedJournal(root);
   const files: Record<string, { sha256: string }> = {};
+  const knownManifestRels = new Set<string>();
   for (const f of manifest.files) {
     for (const rel of materializedRels(f.path)) {
+      knownManifestRels.add(rel);
       if (appliedRels.has(rel)) {
         const content = safeReadFile(join(root, rel));
         if (content !== null) files[rel] = { sha256: sha256Of(content) };
         continue;
       }
-      if (prior?.files[rel] !== undefined) files[rel] = prior.files[rel];
+      if (prior?.files[rel] !== undefined) {
+        files[rel] = prior.files[rel];
+        continue;
+      }
+      // Fresh clone without prior baseline: if disk matches the bundle hash
+      // byte-for-byte (verified no-op), record the baseline so future bundle
+      // bumps detect unmodified files as `update` instead of skipping forever.
+      const content = safeReadFile(join(root, rel));
+      if (content !== null && sha256Of(content) === f.sha256) {
+        files[rel] = { sha256: f.sha256 };
+      }
     }
   }
-  writeJournal(root, manifest.bundle_version, files, prior?.links ?? {});
+  if (prior?.files) {
+    for (const [rel, rec] of Object.entries(prior.files)) {
+      if (knownManifestRels.has(rel) || appliedRels.has(rel)) continue;
+      files[rel] = rec;
+    }
+  }
+  writeJournal(root, assetVersion, files, prior?.links ?? {});
 }
 
 /** Replace only the journal's links section (thin-link engine apply). Files and

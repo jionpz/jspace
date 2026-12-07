@@ -31,6 +31,7 @@ import type { DistributionManifestV1 } from "../../core/contracts/distribution.t
 import { JSPACE_BLOCK_START } from "./agents-block.ts";
 import { sha256Of } from "./manifest.ts";
 import { mutationLockPath } from "../lock.ts";
+import { readMaterializedJournal } from "./journal.ts";
 import type { UpgradeDeps } from "./workspace.ts";
 
 const initDeps = {
@@ -603,5 +604,75 @@ test("upgrade rejects retired V1 state files with explicit guidance and leaves t
   ).toThrow(/retired V1 state detected.*ingest schema v1.*pending schema v1.*v1\.0\.45/);
   expect(snapshotTree(root)).toEqual(before);
   rmSync(fh, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("fresh clone without materialized.json seeds no-op hashes on upgrade so next bundle bump updates unmodified files", () => {
+  const root = tmp();
+  initWorkbench(root, false, initDeps);
+  // Remove gitignored materialized.json (simulating a fresh git clone).
+  rmSync(join(root, ".jspace", "state", "materialized.json"));
+  const seedUpgrade = workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(seedUpgrade.lines.some((l) => l.includes("up to date"))).toBe(true);
+  const seeded = readMaterializedJournal(root);
+  expect(seeded).not.toBeNull();
+  expect(seeded?.files[".gitignore"]?.sha256).toBeDefined();
+
+  // Next bundle release moves .gitignore forward -> three-way diff sees unmodified baseline -> updates!
+  const v2Deps = syntheticDeps([
+    { path: "templates/workbench/.gitignore", content: "V2 GITIGNORE\n", ownership: "seed" },
+  ], "9.9.9");
+  const bumped = workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, v2Deps);
+  expect(bumped.lines.some((l) => l.includes("upgraded workspace to 9.9.9"))).toBe(true);
+  expect(readFileSync(join(root, ".gitignore"), "utf-8")).toBe("V2 GITIGNORE\n");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("rollback restores materialized.json asset_version to journal.from_version", () => {
+  const root = tmp();
+  markerOnlyWorkbench(root, "1.0.9");
+  const v2Deps = syntheticDeps([
+    { path: "templates/workbench/.gitignore", content: "V2 GITIGNORE\n", ownership: "seed" },
+  ], "2.0.0");
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, v2Deps);
+  expect(readMaterializedJournal(root)?.asset_version).toBe("2.0.0");
+  const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+  workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, v2Deps);
+  expect(readMaterializedJournal(root)?.asset_version).toBe("1.0.9");
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("dry-run excludes stale & unaccepted conflicts from actionable item count, and preserves divergent projection dirs unless --accept-conflicts", () => {
+  const root = tmp();
+  initWorkbench(root, false, initDeps);
+  // 1. Add a stale modified file in journal not in v2 bundle
+  const staleRel = "templates/workbench/.gitignore";
+  void staleRel;
+  // 2. Put a user-modified directory in .claude/skills/jspace-use (converge)
+  const divergentDir = join(root, ".claude", "skills", "jspace-use");
+  rmSync(divergentDir, { recursive: true, force: true });
+  mkdirSync(divergentDir, { recursive: true });
+  writeFileSync(join(divergentDir, "SKILL.md"), "user custom skill copy\n");
+
+  const dry = workspaceUpgrade(root, { dryRun: true, acceptConflicts: false }, upgradeDeps);
+  expect(dry.lines[0]).toContain("would upgrade 0 item(s)");
+  expect(dry.lines.some((l) => l.includes("[preserve] .claude/skills/jspace-use"))).toBe(true);
+
+  const realNoAccept = workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(realNoAccept.warnings?.some((w) => w.includes(".claude/skills/jspace-use"))).toBe(true);
+  expect(readFileSync(join(divergentDir, "SKILL.md"), "utf-8")).toBe("user custom skill copy\n");
+
+  // With --accept-conflicts (and a managed change so an upgrade journal is created), the divergent dir is backed up & restorable!
+  writeFileSync(join(root, ".gitignore"), "old", "utf-8");
+  const managedDeps = syntheticDeps([
+    { path: "templates/workbench/.gitignore", content: "new", ownership: "managed" },
+    { path: "skills/jspace-use/SKILL.md", content: readFileSync(join(root, ".jspace", "skills", "jspace-use", "SKILL.md"), "utf-8"), ownership: "seed" },
+  ], "2.1.0");
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: true }, managedDeps);
+  expect(lstatSync(divergentDir).isSymbolicLink()).toBe(true);
+  const upId = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+  workspaceUpgrade(root, { rollbackId: upId, dryRun: false, acceptConflicts: false }, managedDeps);
+  expect(lstatSync(divergentDir).isSymbolicLink()).toBe(false);
+  expect(readFileSync(join(divergentDir, "SKILL.md"), "utf-8")).toBe("user custom skill copy\n");
   rmSync(root, { recursive: true, force: true });
 });

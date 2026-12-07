@@ -54,7 +54,7 @@ test("fresh workbench: plan is all create; apply creates dir links resolving to 
   rmSync(root, { recursive: true, force: true });
 });
 
-test("legacy identical copy collapses; divergent copy is CONVERGED and reported", () => {
+test("legacy identical copy collapses; divergent copy is preserved by default and CONVERGED with acceptConflicts", () => {
   const root = makeTree("v1");
   // identical legacy copy (the pre-thin-link world)
   mkdirSync(join(root, ".claude/skills/jspace-use"), { recursive: true });
@@ -67,10 +67,14 @@ test("legacy identical copy collapses; divergent copy is CONVERGED and reported"
   expect(plan.find((o) => o.rel === ".claude/skills/jspace-use")?.action).toBe("collapse");
   expect(plan.find((o) => o.rel === ".agents/skills/jspace-use")?.action).toBe("converge");
 
-  const r = applyProjectionLinks(root, OPTS(manifestWithSkill("v1")));
+  // Default: divergent directory is preserved safely.
+  const preserved = applyProjectionLinks(root, OPTS(manifestWithSkill("v1")));
   expect(realpathSync(join(root, ".claude/skills/jspace-use"))).toBe(realpathSync(join(root, ".jspace/skills/jspace-use")));
-  // official skills are fully managed: the stale copy is replaced by a link, so
-  // every discovery root resolves to one realpath (issue #39's whole point).
+  expect(preserved.preserved).toEqual([".agents/skills/jspace-use"]);
+  expect(readFileSync(join(root, ".agents/skills/jspace-use/SKILL.md"), "utf-8")).toBe("user-edit");
+
+  // Explicit acceptConflicts: divergent copy is replaced by a dir link to SSOT.
+  const r = applyProjectionLinks(root, { ...OPTS(manifestWithSkill("v1")), acceptConflicts: true });
   expect(r.links[".agents/skills/jspace-use"]?.mode).toBe("link");
   expect(realpathSync(join(root, ".agents/skills/jspace-use"))).toBe(realpathSync(join(root, ".jspace/skills/jspace-use")));
   expect(r.lines.some((l) => l.includes(".agents/skills/jspace-use") && l.includes("replaced a divergent copy"))).toBe(true);

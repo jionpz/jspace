@@ -1,0 +1,154 @@
+// application/workspace/backup.test.ts — tests for machine-independent export,
+// SHA-256 verification, tamper rejection, and clean-environment DR restore.
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { BUNDLE_MANIFEST } from "../../cli/manifest.generated.ts";
+import { devRoot, expandTilde, isCompiled, materializeTree } from "../../cli/embed.ts";
+import { resolvePath } from "../../cli/paths.ts";
+import { HUB_FILE, LOCAL_FILE } from "../../core/contracts/files.ts";
+import { isAbsolutePath } from "../../core/contracts/paths.ts";
+import { projectAdd } from "../registry/project.ts";
+import { addAsset } from "../ingest/add.ts";
+import { initWorkbench } from "./init.ts";
+import { EXPORT_MANIFEST_FILE, exportWorkspace, restoreWorkspace, verifyBackup, type ExportManifestV1 } from "./backup.ts";
+import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
+import { createHash } from "node:crypto";
+
+const initDeps = { resolvePath, expandTilde, isCompiled, devRoot, materialize: materializeTree, manifest: BUNDLE_MANIFEST };
+const created: string[] = [];
+
+function mkTmp(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  created.push(d);
+  return d;
+}
+
+afterEach(() => {
+  while (created.length) rmSync(created.pop()!, { recursive: true, force: true });
+});
+
+function setupSourceWorkbench(): { wb: string; fh: string } {
+  const base = mkTmp("jspace-bk-src-");
+  const wb = join(base, "wb");
+  const fh = join(base, "fh");
+  initWorkbench(wb, false, initDeps);
+  mkdirSync(join(fh, "_inbox"), { recursive: true });
+  mkdirSync(join(wb, "workspace", "files"), { recursive: true });
+  writeFileSync(join(wb, "workspace", "files", "README.md"), "# Files\n");
+  writeFileSync(
+    join(wb, HUB_FILE),
+    JSON.stringify({
+      schema_version: 1,
+      domains: [{ id: "files", path: "workspace/files" }],
+      resources: [{ id: "filehub", type: "filehub", domain: "files", entrypoints: [{ id: "path", kind: "path", binding: "filehub-path", primary: true }] }],
+      projects: [],
+    }),
+  );
+  writeFileSync(
+    join(wb, LOCAL_FILE),
+    JSON.stringify({ schema_version: 1, installation_id: "source-inst-1", bindings: { "filehub-path": fh } }),
+  );
+  return { wb, fh };
+}
+
+function fakeGbrain(): GbrainDeps {
+  const pages = new Map<string, string>();
+  return {
+    getPage: async (slug) => {
+      const c = pages.get(slug);
+      return c
+        ? { ok: true, page: { slug, revision: "r1", contentHash: createHash("sha256").update(c).digest("hex"), content: c, tags: ["asset", "source:session"] } }
+        : { ok: false, code: "not_found", message: "not_found" };
+    },
+    listPages: async () => ({ ok: true, rows: [] }),
+    putPage: async (i) => {
+      pages.set(i.slug, i.content);
+      return { ok: true, requestId: i.requestId, state: "committed", revision: "r1" };
+    },
+    getWriteRequest: async () => ({ ok: false, code: "not_found", message: "not_found" }),
+    getBacklinks: async () => ({ ok: true, rows: [], total: 0, truncated: false, coverage: { state: "complete", degraded: false } }),
+  };
+}
+
+test("exportWorkspace creates portable manifest without absolute paths or local.json, verifyBackup passes, and restore recovers cleanly", async () => {
+  const { wb, fh } = setupSourceWorkbench();
+  projectAdd(wb, "alpha", undefined, undefined, false);
+  const inboxFile = join(fh, "_inbox", "spec.bin");
+  const binBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x10]);
+  writeFileSync(inboxFile, binBytes);
+  const addRes = await addAsset(wb, { source: inboxFile, to: "alpha", json: true }, { gbrain: fakeGbrain(), sleepMs: async () => {} });
+  const ingestedTarget = (addRes.data as { target: string }).target;
+  const relInFh = relative(realpathSync(fh), realpathSync(ingestedTarget));
+
+  const outDir = join(mkTmp("jspace-bk-out-"), "backup");
+  const exp = exportWorkspace(wb, { outDir, bundleVersion: BUNDLE_MANIFEST.bundle_version, json: true });
+  const expData = exp.data as { filehub_included: boolean; memory_status: string; files: number };
+  expect(expData.filehub_included).toBe(true);
+  expect(expData.memory_status).toBe("external_not_included");
+  expect(expData.files).toBeGreaterThan(0);
+
+  const mf = JSON.parse(readFileSync(join(outDir, EXPORT_MANIFEST_FILE), "utf-8")) as ExportManifestV1;
+  expect(mf.files.every((f) => !isAbsolutePath(f.rel) && !f.rel.includes("\\"))).toBe(true);
+  expect(mf.files.some((f) => f.rel === "workbench/.jspace/local.json")).toBe(false);
+  expect(mf.files.some((f) => f.rel.startsWith("filehub/projects/alpha/"))).toBe(true);
+
+  const ver = verifyBackup(outDir, true);
+  expect(ver.exitCode).toBeUndefined();
+  expect((ver.data as { ok: boolean }).ok).toBe(true);
+
+  // Restore into a completely fresh target location
+  const cleanRoot = mkTmp("jspace-bk-restore-");
+  const targetWb = join(cleanRoot, "wb-restored");
+  const targetFh = join(cleanRoot, "fh-restored");
+  const rest = restoreWorkspace(outDir, { targetDir: targetWb, filehubDir: targetFh, json: true }, { manifest: BUNDLE_MANIFEST });
+  const restData = rest.data as { installation_id: string; filehub_dir: string; restored_files: number; rto_ms: number; memory_status: string };
+  expect(restData.installation_id).not.toBe("source-inst-1");
+  expect(restData.memory_status).toBe("external_not_included");
+  expect(rest.warnings?.some((w) => w.includes("NOT included"))).toBe(true);
+  const local = JSON.parse(readFileSync(join(targetWb, LOCAL_FILE), "utf-8")) as { installation_id: string; bindings: Record<string, string> };
+  expect(local.installation_id).toBe(restData.installation_id);
+  expect(local.bindings["filehub-path"]).toBe(realpathSync(targetFh));
+  expect(readFileSync(join(targetFh, relInFh))).toEqual(binBytes);
+  // Thin-link skill projections rebuilt on restore
+  expect(existsSync(join(targetWb, ".claude", "skills", "jspace-use", "SKILL.md"))).toBe(true);
+});
+
+test("tampered backup fails verifyBackup and aborts restore before touching target", () => {
+  const { wb } = setupSourceWorkbench();
+  const outDir = join(mkTmp("jspace-bk-tamper-"), "backup");
+  exportWorkspace(wb, { outDir, bundleVersion: BUNDLE_MANIFEST.bundle_version, json: true });
+
+  // Corrupt one byte in exported AGENTS.md
+  writeFileSync(join(outDir, "workbench", "AGENTS.md"), "# tampered\n");
+  const bad = verifyBackup(outDir, true);
+  expect(bad.exitCode).toBe(1);
+  expect((bad.data as { ok: boolean; issues: string[] }).issues.some((i) => i.includes("checksum mismatch") || i.includes("size mismatch"))).toBe(true);
+
+  const targetWb = join(mkTmp("jspace-bk-refuse-"), "wb-new");
+  const targetFh = join(mkTmp("jspace-bk-refuse-fh-"), "fh-new");
+  expect(() =>
+    restoreWorkspace(outDir, { targetDir: targetWb, filehubDir: targetFh }, { manifest: BUNDLE_MANIFEST }),
+  ).toThrow(/invalid backup/);
+  expect(existsSync(targetWb)).toBe(false);
+});
+
+test("export rejects escaping symlinks and restore refuses --restore-gbrain if backup omitted gbrain", () => {
+  const { wb } = setupSourceWorkbench();
+  const outside = join(mkTmp("jspace-bk-outside-"), "secret.txt");
+  writeFileSync(outside, "top-secret");
+  symlinkSync(outside, join(wb, "escape.txt"));
+
+  const outDir = join(mkTmp("jspace-bk-esc-"), "backup");
+  expect(() => exportWorkspace(wb, { outDir, bundleVersion: BUNDLE_MANIFEST.bundle_version })).toThrow(/escaping workbench/);
+
+  rmSync(join(wb, "escape.txt"));
+  exportWorkspace(wb, { outDir, bundleVersion: BUNDLE_MANIFEST.bundle_version });
+  const targetWb = join(mkTmp("jspace-bk-nogb-"), "wb");
+  const targetFh = join(mkTmp("jspace-bk-nogb-fh-"), "fh");
+  const targetGb = join(mkTmp("jspace-bk-nogb-gb-"), "gb");
+  expect(() =>
+    restoreWorkspace(outDir, { targetDir: targetWb, filehubDir: targetFh, restoreGbrain: true, gbrainTargetDir: targetGb }, { manifest: BUNDLE_MANIFEST }),
+  ).toThrow(/external_not_included/);
+});

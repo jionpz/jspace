@@ -1,5 +1,5 @@
 // application/workspace/workspace.ts — `jspace workspace diff|upgrade` use cases.
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readMarker, writeBytesAtomic, writeMarkerAtomic } from "../../adapters/fs/workbench-state.ts";
 import type { DistributionManifestV1 } from "../../core/contracts/distribution.ts";
@@ -120,10 +120,17 @@ function runRollback(root: string, id: string, dryRun: boolean, deps: UpgradeDep
   for (const step of journal.plan) {
     if (step.action === "migrate-forward" || (step.rel === MATERIALIZED_FILE && step.action === "migrate")) continue;
     const before = join(backupDir, "before", step.rel);
-    if (existsSync(before)) deps.writeFile(join(root, step.rel), readFileSync(before, "utf-8"));
-    else if (step.action === "create") try { unlinkSync(join(root, step.rel)); } catch { /* best-effort */ }
+    if (existsSync(before)) {
+      if (lstatSync(before).isDirectory()) {
+        const dest = join(root, step.rel);
+        rmSync(dest, { recursive: true, force: true });
+        cpSync(before, dest, { recursive: true });
+      } else {
+        deps.writeFile(join(root, step.rel), readFileSync(before, "utf-8"));
+      }
+    } else if (step.action === "create") try { unlinkSync(join(root, step.rel)); } catch { /* best-effort */ }
   }
-  writeUpdatedMaterializedJournal(root, deps.manifest, new Set(journal.plan.map((s) => s.rel)));
+  writeUpdatedMaterializedJournal(root, deps.manifest, new Set(journal.plan.map((s) => s.rel)), journal.from_version);
   setTemplateVersion(root, journal.from_version);
   writeUpgradeJournal(root, id, { ...journal, status: "rolled_back" });
   return { lines: [`jspace: ok: rolled back workspace upgrade ${id}`] };
@@ -137,35 +144,69 @@ function workspaceUpgradeImpl(root: string, opts: UpgradeOptions, deps: UpgradeD
   if (opts.rollbackId !== undefined) return runRollback(root, opts.rollbackId, opts.dryRun, deps);
   assertNoRetiredLegacyState(root, deps.filehubRoot, deps.readFile);
 
-  const recorded = readMaterializedJournal(root)?.files ?? {};
+  const priorJournal = readMaterializedJournal(root);
+  const recorded = priorJournal?.files ?? {};
   const entries = diffBundle(root, deps.manifest, { readFile: deps.readFile, recorded, bundleContent: (k) => deps.assets[k] ?? null });
   const conflicts = entries.filter((e) => e.action === "conflict");
   const plan = entries.filter((e) =>
     e.action === "create" || e.action === "update" || e.action === "remove" || e.action === "block-update" ||
     (e.action === "conflict" && opts.acceptConflicts && e.ownership === "managed"),
   );
+  const plannedSkillNames = new Set<string>();
+  const skillPrefix = `${CONFIG_DIR}/skills/`;
+  for (const e of plan) {
+    if (e.rel.startsWith(skillPrefix)) {
+      const skillName = e.rel.slice(skillPrefix.length).split("/")[0];
+      if (skillName) plannedSkillNames.add(skillName);
+    }
+  }
   const hubMigration = planHubMigration(root, deps);
-  const projOpts = { skillNames: manifestSkillNames(deps.manifest), projectionDirs: skillProjections() };
-  const projPending = planProjectionLinks(root, projOpts).filter((o) => o.action !== "no-op");
+  const projOpts = {
+    skillNames: manifestSkillNames(deps.manifest),
+    projectionDirs: skillProjections(),
+    acceptConflicts: opts.acceptConflicts,
+    plannedSkillNames,
+  };
+  const projAll = planProjectionLinks(root, projOpts);
+  const projActionable = projAll.filter((o) => o.action !== "no-op" && (o.action !== "converge" || opts.acceptConflicts));
+  const projPreserved = projAll.filter((o) => o.action === "converge" && !opts.acceptConflicts);
 
   if (opts.dryRun) {
-    const changes = entries.filter((e) => e.action !== "skip" && e.action !== "no-op");
+    const stale = entries.filter((e) => e.action === "stale");
+    const unacceptedConflicts = entries.filter((e) => e.action === "conflict" && (!opts.acceptConflicts || e.ownership !== "managed"));
     const mig = hubMigration?.outcome.status === "migrated", manual = hubMigration?.outcome.status === "no-migration";
+    const totalActionable = plan.length + (mig ? 1 : 0) + projActionable.length;
     return {
-      lines: !changes.length && !mig && !manual && !projPending.length
+      lines: !totalActionable && !manual && !stale.length && !unacceptedConflicts.length && !projPreserved.length
         ? ["jspace: ok: would upgrade: nothing to do"]
         : [
-            `jspace: ok: would upgrade ${changes.length + (mig ? 1 : 0) + projPending.length} item(s):`,
-            ...changes.map((e) => `[${e.action}] ${e.rel}`),
-            ...projPending.map((o) => `[${o.action}] ${o.rel} -> ${o.target}`),
+            `jspace: ok: would upgrade ${totalActionable} item(s):`,
+            ...plan.map((e) => `[${e.action}] ${e.rel}`),
+            ...projActionable.map((o) => `[${o.action}] ${o.rel} -> ${o.target}`),
             ...(mig ? [`[migrate] ${hubMigration!.rel} (hub schema ${hubMigration!.outcome.from} -> ${hubMigration!.outcome.to})`] : []),
             ...(manual ? [`[manual] ${hubMigration!.rel} (hub schema ${hubMigration!.outcome.from} -> ${hubMigration!.outcome.to}; no registered migration — the real upgrade will refuse)`] : []),
+            ...unacceptedConflicts.map((e) => `[conflict] ${e.rel} (${e.reason}; requires --accept-conflicts)`),
+            ...projPreserved.map((o) => `[preserve] ${o.rel} (divergent user directory; use --accept-conflicts to link)`),
+            ...stale.map((e) => `[stale] ${e.rel} (${e.reason}; kept)`),
           ],
     };
   }
   if (hubMigration?.outcome.status === "no-migration") fail(`workspace upgrade: hub.json schema ${hubMigration.outcome.from} -> ${hubMigration.outcome.to} has no registered migration; manual upgrade required (hub.json not modified)`);
   if (conflicts.length && !opts.acceptConflicts) fail(`workspace upgrade: ${conflicts.length} conflict(s) in: ${conflicts.map((e) => e.rel).join(", ")} (use --accept-conflicts to override)`);
-  if (!plan.length && !hubMigration && !projPending.length) return { lines: ["jspace: ok: workspace is up to date"] };
+  if (!plan.length && !hubMigration && !projActionable.length) {
+    // Fresh clone without materialized.json: seed baseline hashes for bundle-matching
+    // no-op files + active links so the next release can three-way diff them.
+    if (priorJournal === null && entries.some((e) => e.action === "no-op")) {
+      writeUpdatedMaterializedJournal(root, deps.manifest, new Set());
+      const curLinks = applyProjectionLinks(root, { ...projOpts, sweepResidue: false }).links;
+      if (Object.keys(curLinks).length > 0) writeJournalLinks(root, deps.manifest.bundle_version, curLinks);
+    }
+    const warnings = projPreserved.map((o) => `preserved divergent user directory ${o.rel} (use --accept-conflicts to replace with dir link)`);
+    return {
+      lines: ["jspace: ok: workspace is up to date", ...projPreserved.map((o) => `jspace: warning: preserved divergent user directory ${o.rel} (use --accept-conflicts to replace with dir link)`)],
+      ...(warnings.length ? { warnings } : {}),
+    };
+  }
   if (hubMigration?.outcome.status === "migrated") plan.push({ action: "migrate", rel: hubMigration.rel, ownership: "user", reason: "hub schema migration" });
 
   const marker = readMarker(root);
@@ -198,7 +239,11 @@ function workspaceUpgradeImpl(root: string, opts: UpgradeOptions, deps: UpgradeD
         deps.writeFile(join(root, e.rel), content);
       }
     }
-    const proj = applyProjectionLinks(root, projOpts);
+    const proj = applyProjectionLinks(root, { ...projOpts, backupDir });
+    if (proj.backedUpRels.length > 0) {
+      for (const rel of proj.backedUpRels) journal.plan.push({ action: "remove", rel });
+      writeUpgradeJournal(root, id, journal);
+    }
     writeJournalLinks(root, deps.manifest.bundle_version, proj.links);
     const linked = Object.values(proj.links).filter((l) => l.mode !== "copy").length;
     const copied = Object.values(proj.links).filter((l) => l.mode === "copy").length;
@@ -213,6 +258,7 @@ function workspaceUpgradeImpl(root: string, opts: UpgradeOptions, deps: UpgradeD
         `Upgrade journal: ${id} (restore with: jspace workspace upgrade --rollback ${id})`,
         `Validate: jspace doctor --dir ${root}`,
       ],
+      ...(proj.preserved.length > 0 ? { warnings: proj.preserved.map((rel) => `preserved divergent user directory ${rel}`) } : {}),
     };
   } catch (e) {
     writeUpgradeJournal(root, id, { ...journal, status: "failed" });
