@@ -53,7 +53,10 @@ export function checkSkills(root: string, deps: SkillsDeps): RegistryDiagnostic[
       const src = join(root, CONFIG_DIR, "skills", name), dst = join(root, proj, name);
       if (!existsSync(src)) continue;
       if (!existsSync(dst)) {
-        if ([...recorded].some((r) => r.startsWith(`${proj}/${name}/`))) {
+        const recordedLink = journal?.links?.[`${proj}/${name}`] !== undefined;
+        const recordedFile = [...recorded].some((r) => r.startsWith(`${proj}/${name}/`));
+        const dangling = present(dst);
+        if (recordedLink || recordedFile || dangling) {
           diags.push({ severity: "warning", code: "skills.projection_drift", path: `${proj}.${name}`, message: `skill projection missing: ${proj}/${name}; run jspace workspace upgrade` });
         }
         continue;

@@ -1786,3 +1786,20 @@ test("checkIngest surfaces stuck journals, checkDomains survives dangling symlin
   expect(deep.exitCode).toBe(1);
   expect(codes(deep)).toContain("memory.pages.partial");
 });
+
+test("missing thin-link v2 projection recorded in journal.links triggers skills.projection_drift", () => {
+  mkdirSync(join(root, ".jspace", "skills", "jspace-use"), { recursive: true });
+  writeFileSync(join(root, ".jspace", "skills", "jspace-use", "SKILL.md"), "source");
+  mkdirSync(join(root, ".jspace", "state"), { recursive: true });
+  writeFileSync(
+    join(root, ".jspace", "state", "materialized.json"),
+    JSON.stringify({
+      schema_version: 2,
+      asset_version: "1.1.0",
+      applied_at: "2026-12-08",
+      files: { ".jspace/skills/jspace-use/SKILL.md": { sha256: "x" } },
+      links: { ".claude/skills/jspace-use": { target: "../../.jspace/skills/jspace-use", mode: "link" } },
+    }) + "\n",
+  );
+  expect(codes(doctorWorkbench(root, stubDeps()))).toContain("skills.projection_drift");
+});

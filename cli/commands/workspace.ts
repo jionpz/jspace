@@ -10,12 +10,15 @@ import { resolveFilehubRoot } from "../../application/registry/filehub-lookup.ts
 import { applyPending } from "../../application/pending/apply.ts";
 import { ackEnvelope, readEnvelope, readEnvelopes } from "../../application/pending/envelope.ts";
 import { reconcileIngestBySlug } from "../../application/ingest/use-cases.ts";
+import { bindList, bindPrune, bindSet } from "../../application/registry/bind.ts";
+import { exportWorkspace, restoreWorkspace, verifyBackup } from "../../application/workspace/backup.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { cmdUpdate } from "../update.ts";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import { BUNDLE_MANIFEST } from "../manifest.generated.ts";
 import { ASSETS } from "../assets.generated.ts";
 import { SKILLS_MANIFEST } from "../skills.generated.ts";
+import { expandTilde } from "../embed.ts";
 import { b, cronDeps, optS, readFileOrNull, s } from "./helpers.ts";
 import { userSkillsRoot, embeddedSkillAssets, skillsSpec } from "./skills.ts";
 import { harnessSpec } from "./harness.ts";
@@ -247,9 +250,102 @@ const pendingSpec: CommandSpec = {
   ],
 };
 
+const bindSpec: CommandSpec = {
+  name: "bind",
+  summary: "list, set, or prune machine-local path bindings (.jspace/local.json)",
+  commandArgName: "bind_command",
+  children: [
+    {
+      name: "list",
+      summary: "show declared bindings and their resolved local paths",
+      features: { dir: true, json: true },
+      handler: (ctx, args): CmdResult => bindList(ctx.root, b(args.json)),
+    },
+    {
+      name: "set",
+      summary: "set a declared binding key in .jspace/local.json to a local path",
+      features: { dir: true, dryRun: true, json: true },
+      positionals: [
+        { name: "key", required: true, help: "binding key declared in .jspace/hub.json" },
+        { name: "path", required: true, help: "local directory/file path (supports ~)" },
+      ],
+      handler: (ctx, args): CmdResult => bindSet(ctx.root, s(args.key), s(args.path), b(args.dryRun), b(args.json)),
+    },
+    {
+      name: "prune",
+      summary: "remove unused bindings from .jspace/local.json not declared in hub.json",
+      features: { dir: true, dryRun: true, json: true },
+      handler: (ctx, args): CmdResult => bindPrune(ctx.root, b(args.dryRun), b(args.json)),
+    },
+  ],
+};
+
+const exportSpec: CommandSpec = {
+  name: "export",
+  summary: "export portable workbench (+ filehub, optional gbrain) snapshot with SHA-256 manifest",
+  features: { dir: true, json: true },
+  options: [
+    { name: "--out", takesValue: true, required: true, metavar: "DIR", help: "destination backup directory (must be absent or empty)" },
+    { name: "--include-gbrain", dest: "includeGbrain", takesValue: false, help: "also copy gbrain data dir into backup" },
+    { name: "--gbrain-dir", dest: "gbrainDir", takesValue: true, metavar: "DIR", help: "source gbrain data directory (or set $GBRAIN_DATA_DIR)" },
+  ],
+  handler: (ctx, args): CmdResult =>
+    exportWorkspace(ctx.root, {
+      outDir: expandTilde(s(args.out)),
+      includeGbrain: b(args.includeGbrain),
+      gbrainDataDir: optS(args.gbrainDir) ? expandTilde(s(args.gbrainDir)) : undefined,
+      bundleVersion: BUNDLE_MANIFEST.bundle_version,
+      json: b(args.json),
+    }),
+};
+
+const verifyBackupSpec: CommandSpec = {
+  name: "verify-backup",
+  summary: "verify export-manifest.json checksums, sizes, and path portability",
+  features: { json: true },
+  positionals: [{ name: "backup_dir", required: true, help: "exported backup directory" }],
+  handler: (_ctx, args): CmdResult => verifyBackup(expandTilde(s(args.backup_dir)), b(args.json)),
+};
+
+const restoreSpec: CommandSpec = {
+  name: "restore",
+  summary: "restore a verified portable backup into a clean target directory",
+  features: { dir: true, dryRun: true, json: true },
+  positionals: [{ name: "backup_dir", required: true, help: "exported backup directory" }],
+  options: [
+    { name: "--filehub", takesValue: true, metavar: "DIR", help: "target filehub directory (required when backup includes filehub)" },
+    { name: "--restore-gbrain", dest: "restoreGbrain", takesValue: false, help: "also restore exported gbrain snapshot" },
+    { name: "--gbrain-dir", dest: "gbrainDir", takesValue: true, metavar: "DIR", help: "target gbrain data directory" },
+  ],
+  handler: (ctx, args): CmdResult =>
+    restoreWorkspace(
+      expandTilde(s(args.backup_dir)),
+      {
+        targetDir: ctx.root,
+        filehubDir: optS(args.filehub) ? expandTilde(s(args.filehub)) : undefined,
+        restoreGbrain: b(args.restoreGbrain),
+        gbrainTargetDir: optS(args.gbrainDir) ? expandTilde(s(args.gbrainDir)) : undefined,
+        dryRun: b(args.dryRun),
+        json: b(args.json),
+      },
+      { manifest: BUNDLE_MANIFEST },
+    ),
+};
+
 export const workspaceSpec: CommandSpec = {
   name: "workspace",
-  summary: "inspect, upgrade, wire harnesses, sync skills, manage pending writes, or self-update jspace",
+  summary: "inspect, upgrade, wire harnesses, sync skills, manage bindings/pending/backups, or self-update jspace",
   commandArgName: "workspace_command",
-  children: [workspaceDiffSpec, workspaceUpgradeSpec, pendingSpec, updateSpec, harnessSpec, skillsSpec],
+  children: [
+    workspaceDiffSpec,
+    workspaceUpgradeSpec,
+    bindSpec,
+    exportSpec,
+    verifyBackupSpec,
+    restoreSpec,
+    pendingSpec,
+    updateSpec,
+    harnessSpec,
+    skillsSpec,
+  ],
 };

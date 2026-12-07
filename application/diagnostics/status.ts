@@ -85,7 +85,7 @@ export function statusWorkbench(
   const hasMechanicalFix =
     pending.retryable > 0 ||
     diagCodes.has("filehub.contract_stale") ||
-    diagCodes.has("skills.projection_broken") ||
+    diagCodes.has("skills.projection_drift") ||
     diagCodes.has("skills.global_missing");
 
   let nextCommand = "jspace doctor --deep";

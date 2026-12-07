@@ -10,10 +10,10 @@ import { retiredSet } from "../skills/retired.ts";
 
 export type ProjectionLinkMode = "link" | "junction" | "copy";
 export interface LinkOp { rel: string; action: "create" | "relink" | "collapse" | "replace-remnant" | "converge" | "no-op"; target: string; mode?: ProjectionLinkMode; detail?: string; }
-export interface ProjectionApplyResult { links: Record<string, MaterializedLinkEntry>; lines: string[]; }
+export interface ProjectionApplyResult { links: Record<string, MaterializedLinkEntry>; lines: string[]; preserved: string[]; backedUpRels: string[]; }
 export interface RetiredUserSkillPreservation { name: string; reason: string; }
 export interface RetiredUserSkillCleanup { removed: string[]; preserved: RetiredUserSkillPreservation[]; }
-export interface ProjectionPlanOptions { skillNames: string[]; projectionDirs: readonly string[]; sweepResidue?: boolean; }
+export interface ProjectionPlanOptions { skillNames: string[]; projectionDirs: readonly string[]; sweepResidue?: boolean; acceptConflicts?: boolean; backupDir?: string; plannedSkillNames?: ReadonlySet<string>; }
 export type MisplacedEntryClass = "absent" | "link-local" | "link-foreign" | "link-dangling" | "link-other" | "copy-official" | "user-owned";
 export interface MisplacedCleanup { removed: Array<{ name: string; class: MisplacedEntryClass }>; preserved: Array<{ name: string; class: MisplacedEntryClass }>; skipped: Array<{ name: string; class: MisplacedEntryClass }>; }
 
@@ -125,16 +125,16 @@ export function planProjectionLinks(root: string, opts: ProjectionPlanOptions): 
     const projRoot = join(root, proj);
     for (const name of opts.skillNames) {
       const ssot = skillRoot(root, name);
-      if (!existsSync(ssot)) continue;
-      const rel = `${proj}/${name}`, action = classifyEntry(join(root, rel), ssot);
-      ops.push({ rel, action, target: relative(projRoot, ssot), ...(action === "converge" ? { detail: "content differs from SSOT; replaced by a dir link (official skills are managed)" } : {}) });
+      if (!existsSync(ssot) && !opts.plannedSkillNames?.has(name)) continue;
+      const rel = `${proj}/${name}`, action = existsSync(ssot) ? classifyEntry(join(root, rel), ssot) : "create";
+      ops.push({ rel, action, target: relative(projRoot, ssot), ...(action === "converge" ? { detail: "content differs from SSOT (preserved unless --accept-conflicts)" } : {}) });
     }
   }
   return ops;
 }
 
 export function applyProjectionLinks(root: string, opts: ProjectionPlanOptions): ProjectionApplyResult {
-  const links: Record<string, MaterializedLinkEntry> = {}, lines: string[] = [];
+  const links: Record<string, MaterializedLinkEntry> = {}, lines: string[] = [], preserved: string[] = [], backedUpRels: string[] = [];
   const ops = planProjectionLinks(root, opts);
   for (const proj of opts.projectionDirs) {
     const projRoot = join(root, proj);
@@ -142,6 +142,17 @@ export function applyProjectionLinks(root: string, opts: ProjectionPlanOptions):
     for (const op of ops.filter((o) => o.rel.startsWith(`${proj}/`))) {
       const entryAbs = join(root, op.rel);
       if (op.action === "no-op") { links[op.rel] = { target: op.target, mode: "link" }; continue; }
+      if (op.action === "converge" && !opts.acceptConflicts) {
+        preserved.push(op.rel);
+        lines.push(`jspace: warning: preserved divergent user directory ${op.rel} (use --accept-conflicts to replace with dir link)`);
+        continue;
+      }
+      if (opts.backupDir && existsSync(entryAbs)) {
+        const bak = join(opts.backupDir, "before", op.rel);
+        mkdirSync(dirname(bak), { recursive: true });
+        cpSync(entryAbs, bak, { recursive: true });
+        backedUpRels.push(op.rel);
+      }
       rmSync(entryAbs, { recursive: true, force: true });
       const mode = createSymlink(entryAbs, op.target, resolve(projRoot, op.target));
       links[op.rel] = { target: op.target, mode };
@@ -155,12 +166,21 @@ export function applyProjectionLinks(root: string, opts: ProjectionPlanOptions):
         const p = join(projRoot, name);
         let lst;
         try { lst = lstatSync(p); } catch { continue; }
-        if (retired.has(name)) { rmSync(p, { recursive: true, force: true }); lines.push(`jspace: info: removed retired official skill ${proj}/${name}`); }
-        else if (!lst.isSymbolicLink() && lst.isDirectory() && readdirSync(p).length === 0) rmSync(p, { recursive: true });
+        if (retired.has(name)) {
+          if (opts.backupDir) {
+            const rel = `${proj}/${name}`;
+            const bak = join(opts.backupDir, "before", rel);
+            mkdirSync(dirname(bak), { recursive: true });
+            cpSync(p, bak, { recursive: true });
+            backedUpRels.push(rel);
+          }
+          rmSync(p, { recursive: true, force: true });
+          lines.push(`jspace: info: removed retired official skill ${proj}/${name}`);
+        } else if (!lst.isSymbolicLink() && lst.isDirectory() && readdirSync(p).length === 0) rmSync(p, { recursive: true });
       }
     }
   }
-  return { links, lines };
+  return { links, lines, preserved, backedUpRels };
 }
 
 export function ensureUserSkillLink(entryAbs: string, ssotDirAbs: string): { mode: ProjectionLinkMode; changed: boolean; divergent: boolean } {
