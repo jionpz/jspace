@@ -27,13 +27,13 @@ jspace doctor --dir ~/jworkspace
 |---|---|
 | `jspace init` | 一步初始化工作台（可选 `--filehub` / `--no-wire` / `--force` / `--dry-run`） |
 | `jspace status` | 一屏工作台看板：健康摘要、inbox 积压、pending 与 cron 状态 |
-| `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--plain` / `--json`） |
+| `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--plain` / `--json`） |
 | `jspace add <src> --to <owner>` | 资料入库：原子归档文件或包到 filehub + 更新 owner index + 写 gbrain |
 | `jspace remember "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 gbrain（失败自动落 pending） |
 | `jspace project <list\|add\|set-status\|domain\|resource\|filehub\|inbox>` | 项目、域、资源、filehub 与 `_inbox` 阻塞/重试治理 |
 | `jspace cron <add\|list\|remove\|enable\|disable\|install\|uninstall\|run\|status\|failures\|ack>` | 跨平台系统定时（macOS launchd / Linux crontab / Windows schtasks）与 incident 追踪 |
 | `jspace doctor [--deep] [--fix]` | 静态与跨库（filehub/gbrain/mileage）健康审计，及安全机械漂移一键修复 |
-| `jspace workspace <diff\|upgrade\|update\|harness\|skills>` | 模板安全升级/回滚、`jspace update` 自更新、harness gbrain MCP 接线与 global skill 安装 |
+| `jspace workspace <diff\|upgrade\|bind\|export\|verify-backup\|restore\|pending\|update\|harness\|skills>` | 模板安全升级/回滚、local binding 维护、可移植备份校验恢复、pending 治理、自更新、harness 状态/接线与 global skill 安装 |
 | `jspace context` / `jspace update` | 协议层：各 harness 会话 hook 上下文注入（`session-start`/`turn`/`pre-compact`/`session-end`）与自更新别名 |
 
 ## Harness 与 Skills 布局
