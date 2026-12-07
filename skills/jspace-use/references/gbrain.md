@@ -37,7 +37,7 @@ embed_skip: true                # 仅 embedding 不可达时加
 ```
 
 - **三种来源正交**：`source` frontmatter = harness；`tags` 中**恰好一个** `source:session|cron` = 运行模式；`content_origin` = `user_said | tool_output | inferred`。纯维护写入追加 `activity:maintenance`。
-- **写语义**：`project/<id>/state` 用 CAS 覆写（`在做什么 / 现在到哪 / 下一步`）；其余页 append-only。纠错不改历史正文：发新页声明 `Supersedes: [[old]]`，并用 CAS 为旧页加 `status:superseded`；退场用 `status:deprecated|archived`。
+- **写语义**：`project/<id>/state` 用 CAS 覆写四段认知卡（`这个项目是什么·解决什么 / 现在到哪了 / 下一步 / 执行层`）；其余页 append-only（并发任务检查点写 `records/project/<id>/checkpoint-<task>`）。纠错不改历史正文：发新页声明 `Supersedes: [[old]]`，并用 CAS 为旧页加 `status:superseded`；退场用 `status:deprecated|archived`。重要结论可在 frontmatter 标注 `epistemic_status: verified | decision | recommendation | assumption | hypothesis`。
 
 ## 4. 周期、检索现行性与完成证据
 

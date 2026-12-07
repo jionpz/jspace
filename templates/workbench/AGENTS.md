@@ -18,7 +18,7 @@
 - **域与资源**：先查 `.jspace/hub.json` 与 `workspace/<domain>/{README.md,domain.json}`。**初始无域**，仅跨会话复现时才新建；path 资源经 `.jspace/local.json` binding，每项恰好一个 `primary: true`。
 - **工程仓库**：当 `.jspace/skills/jspace-jstack/SKILL.md` 存在且目标为已注册 Git 仓库时，可按仓库自身工程规范推进；不把开发工作流强装进工作台根。
 - **官方 vs 用户技能**：官方 skill 在 `.jspace/skills/`（`.agents/skills/`、`.claude/skills/`、`.grok/skills/`、`.opencode/skills/` 为只读投影软链，勿手改）；用户自建放工作台根 `skills/`；机器级 `harness-config` / `jspace-adopt` 在 `~/.agents/skills/`（`jspace workspace skills install` 同步）。
-- **常用命令**：`jspace status` / `jspace brief` / `jspace add <file> --to <owner>` / `jspace remember "<fact>" --project <id>` / `jspace project <list|add|set-status|domain|resource|filehub|inbox>` / `jspace cron ...` / `jspace doctor --deep --fix`。
+- **常用命令**：`jspace status` / `jspace brief [<id>] [--handoff]` / `jspace add <file> --to <owner>` / `jspace remember <kind> --body "<fact>" --project <id>` / `jspace project <list|add|set-status|domain|resource|filehub|inbox>` / `jspace cron ...` / `jspace doctor --deep --fix`。
 
 | Knowledge | Destination |
 |---|---|

@@ -44,7 +44,7 @@
     },
     {
       "path": "templates/workbench/AGENTS.md",
-      "sha256": "530fb05ac3093292fd630184cb4e40771fe7224600d2efc361279969571438ca",
+      "sha256": "1c3b72b3962b2bd9ee9e536e8d214a938b207e35f291cb638d280d2ee12b542a",
       "ownership": "seed"
     },
     {
@@ -74,7 +74,7 @@
     },
     {
       "path": "skills/jspace-use/references/gbrain.md",
-      "sha256": "a0b3864b219eb9ff8890a63e533190251c1bdd5e0c27fc69f09e250dfc940d29",
+      "sha256": "60ce70b35c87896b7081f188a70f1bed181413a02ec370ba09e5e36828ce4e8b",
       "ownership": "seed"
     },
     {
@@ -114,7 +114,7 @@
     },
     {
       "path": "skills/asset-ingest/SKILL.md",
-      "sha256": "3b11b2069deab8a21d319d007d22f370d5c4ec82f2a5db87e0de3be1f163bef8",
+      "sha256": "ce3a9762a416f841d317a1c849339dd1d751df82ec6415ae8947d6e134d7d517",
       "ownership": "seed"
     },
     {
@@ -174,12 +174,12 @@
     },
     {
       "path": "skills/memory-writeback/SKILL.md",
-      "sha256": "1e8c7596faefd45a366bdc52714652c9706df65076778b09f7841ab181cbf9d2",
+      "sha256": "bc4cd1b14acce1b7a71277518fb74a2d696a7a6ae4420d32725ed1d4d625e4f2",
       "ownership": "seed"
     },
     {
       "path": "skills/memory-writeback/references/writeback.md",
-      "sha256": "f6bf18039a97101c6c7f30560a3f76056a9e063f764d40956d1b0558da78ed8a",
+      "sha256": "aada85a967e7d54a6c9bb6d7454ba45452628f4c77c516a7b7649fa38f25dd3a",
       "ownership": "seed"
     },
     {

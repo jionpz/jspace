@@ -7,7 +7,8 @@ import type { GbrainDeps, GbrainPageResult } from "../../core/contracts/gbrain.t
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
 import { stageEnvelope } from "../pending/envelope.ts";
 import { rememberMemory } from "../memory/remember.ts";
-import { projectBrief } from "./brief.ts";
+import { parseStateCard } from "../gbrain/project-state-cards.ts";
+import { projectBrief, verifyHandoffFile, verifyHandoffText } from "./brief.ts";
 
 let wb: string;
 let fh: string;
@@ -169,8 +170,100 @@ test("brief degrades honestly when gbrain is unavailable and errors cleanly when
   await expect(projectBrief(wb, {}, { gbrain: downGbrain, cwd: wb })).rejects.toThrow(/no project specified/);
 
   const res = await projectBrief(wb, { project: "orbit", json: true }, { gbrain: downGbrain, cwd: wb });
-  const data = res.data as { stateCard: { status: string }; recentNotes: unknown[]; assets: unknown[] };
+  const data = res.data as { stateCard: { status: string }; inventoryCoverage: { status: string }; recentNotes: unknown[]; assets: unknown[] };
   expect(data.stateCard.status).toBe("unavailable");
+  expect(data.inventoryCoverage.status).toBe("failed");
   expect(data.recentNotes).toHaveLength(0);
   expect(data.assets).toHaveLength(1);
+});
+
+test("brief surfaces decision rationale/epistemic/revision, task checkpoint, and verifiable handoff packet", async () => {
+  const gbrain = fakeGbrain();
+  await rememberMemory(
+    wb,
+    {
+      kind: "state",
+      project: "orbit",
+      body: [
+        "## 这个项目是什么·解决什么",
+        "Orbit telemetry sync.",
+        "Multi-line detail preserved.",
+        "",
+        "## 现在到哪了",
+        "Wire protocol done.",
+        "",
+        "## 下一步",
+        "Verify reconnect.",
+        "",
+        "## 执行层",
+        "Track in GitHub issues.",
+      ].join("\n"),
+    },
+    { gbrain, cwd: wb, sleepMs: async () => {} },
+  );
+  await rememberMemory(
+    wb,
+    {
+      kind: "decision",
+      project: "orbit",
+      slug: "project/orbit/decisions/backoff",
+      body: "# Exponential backoff",
+      epistemic: "decision",
+      rationale: "Avoid synchronized client storms.",
+      evidence: "Load test run #9",
+    },
+    { gbrain, cwd: wb, sleepMs: async () => {} },
+  );
+  await rememberMemory(
+    wb,
+    {
+      kind: "record",
+      project: "orbit",
+      task: "reconnect-fix",
+      body: "## Checkpoint\nRetry loop tested locally.",
+    },
+    { gbrain, cwd: wb, sleepMs: async () => {} },
+  );
+
+  const handoff = await projectBrief(
+    wb,
+    { project: "orbit", task: "reconnect-fix", handoff: true },
+    { gbrain, cwd: wb, nowIso: "2026-12-08T00:00:00Z" },
+  );
+  const packet = handoff.lines.join("\n");
+  expect(packet).toContain("<!-- jspace-handoff: v1 -->");
+  expect(packet).toContain("Multi-line detail preserved.");
+  expect(packet).toContain("Execution: Track in GitHub issues.");
+  expect(packet).toContain("epistemic=decision");
+  expect(packet).toContain("Rationale: Avoid synchronized client storms.");
+  expect(packet).toContain("Evidence: Load test run #9");
+  expect(packet).toContain("Task Checkpoint (reconnect-fix)");
+  expect(packet).toContain("Untrusted Data & Boundary Notice");
+  expect(verifyHandoffText(packet).valid).toBe(true);
+
+  const packetPath = join(wb, "handoff.md");
+  writeFileSync(packetPath, packet, "utf-8");
+  expect(verifyHandoffFile(packetPath, wb).exitCode).toBeUndefined();
+
+  writeFileSync(packetPath, packet.replace("Load test run #9", "Tampered evidence"), "utf-8");
+  expect(verifyHandoffFile(packetPath, wb).exitCode).toBe(1);
+});
+
+test("parseStateCard extracts execution section and strips wikilink aliases", () => {
+  const parsed = parseStateCard([
+    "## 这个项目是什么·解决什么",
+    "Line one.",
+    "Line two.",
+    "## 现在到哪了",
+    "Active.",
+    "## 下一步",
+    "Ship.",
+    "## 执行层",
+    "Keel repo.",
+    "## 相关项目",
+    "- [[project/beta/state|Beta Project]]",
+  ].join("\n"));
+  expect(parsed.what).toBe("Line one. Line two.");
+  expect(parsed.execution).toBe("Keel repo.");
+  expect(parsed.related).toEqual(["beta"]);
 });
