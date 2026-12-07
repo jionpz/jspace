@@ -71,3 +71,15 @@ export const derivedSourceSlug = (fields: Readonly<Record<string, string>>): str
   const v = fields.source_slug;
   return v !== undefined && v.trim() !== "" ? v.trim() : undefined;
 };
+
+export function sanitizeTaskLeaf(taskId: string): string | null {
+  const cleaned = taskId
+    .trim()
+    .replace(/[\s_]+/g, "-")
+    .replace(/[^a-zA-Z0-9\-\u4e00-\u9fff]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .replace(/[A-Z]/g, (c) => c.toLowerCase())
+    .slice(0, 48);
+  return cleaned ? `checkpoint-${cleaned}` : null;
+}

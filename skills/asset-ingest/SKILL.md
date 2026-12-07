@@ -45,7 +45,7 @@ triggers:
    - 先准备好完整的 `page.md`（frontmatter 含 `project`、`owner_kind`、`source`、`tags: [asset, ..., source:session|cron]`，正文含核心结论与 `Pointer`）。
    - 执行单命令入库（支持单文件与资料包）：
      ```bash
-     jspace add <src> --to <owner> [--kind project|area] [--page-file page.md] [--dir <wb>] [--dry-run]
+     jspace add <src> --to <owner> [--page-file page.md] [--target <rel>] [--slug <slug>] [--type <kind>] [--summary "..."] [--entry <rel>] [--dir <wb>]
      ```
    - 如 owner 模糊或来源无法核实，**停止猜测并记录阻塞**：`jspace project inbox block <entry> --reason owner_ambiguous|source_unverified --missing "<gap>"`。
 3. **批量模式（整理 `_inbox/`）**：

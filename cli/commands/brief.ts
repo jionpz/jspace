@@ -15,14 +15,18 @@ export const briefSpec: CommandSpec = {
     },
   ],
   options: [
-    { name: "--handoff", takesValue: false, help: "format as a pasteable cross-tool handoff Markdown block" },
+    { name: "--task", takesValue: true, metavar: "TASK", help: "include task-scoped checkpoint for this project" },
+    { name: "--handoff", takesValue: false, help: "format as a verifiable cross-tool handoff Markdown packet" },
+    { name: "--verify-handoff", dest: "verifyHandoff", takesValue: true, metavar: "FILE", help: "verify integrity of an exported jspace-handoff v1 packet" },
   ],
   handler: (ctx, args) =>
     projectBrief(
       ctx.root,
       {
         ...(optS(args.project) !== undefined ? { project: optS(args.project) } : {}),
+        ...(optS(args.task) !== undefined ? { task: optS(args.task) } : {}),
         handoff: b(args.handoff),
+        ...(optS(args.verifyHandoff) !== undefined ? { verifyHandoff: optS(args.verifyHandoff) } : {}),
         json: b(args.json),
       },
       { cwd: ctx.cwd },

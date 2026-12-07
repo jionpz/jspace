@@ -43,7 +43,12 @@ afterEach(() => {
 });
 
 function statefulGbrain(
-  opts: { putErrors?: Array<{ code: GbrainErrorCode; message: string }> } = {},
+  opts: {
+    putErrors?: Array<{ code: GbrainErrorCode; message: string }>;
+    getErrors?: Array<{ code: GbrainErrorCode; message: string }>;
+    getWriteRequestOverride?: GbrainDeps["getWriteRequest"];
+    failReadbackAfterPut?: boolean;
+  } = {},
 ): {
   deps: GbrainDeps;
   pages: Map<string, { content: string; revision: string; tags: string[] }>;
@@ -52,10 +57,17 @@ function statefulGbrain(
   const pages = new Map<string, { content: string; revision: string; tags: string[] }>();
   const putCalls: Array<{ slug: string; requestId: string; expectedRevision?: string; content: string }> = [];
   const errors = [...(opts.putErrors ?? [])];
+  const getErrors = [...(opts.getErrors ?? [])];
   let seq = 1;
+  let putSucceeded = false;
 
   const deps: GbrainDeps = {
     getPage: async (slug): Promise<GbrainPageResult> => {
+      const ge = getErrors.shift();
+      if (ge) return { ok: false, code: ge.code, message: ge.message };
+      if (opts.failReadbackAfterPut && putSucceeded) {
+        return { ok: false, code: "timeout", message: "readback timed out" };
+      }
       const p = pages.get(slug);
       if (!p) return { ok: false, code: "not_found", message: "not_found" };
       return {
@@ -76,9 +88,10 @@ function statefulGbrain(
       const revision = `rev-${seq++}`;
       const { tags } = parseMarkdown(input.content);
       pages.set(input.slug, { content: input.content, revision, tags });
+      putSucceeded = true;
       return { ok: true, requestId: input.requestId, state: "committed", revision };
     },
-    getWriteRequest: async () => ({ ok: false, code: "not_found", message: "not_found" }),
+    getWriteRequest: opts.getWriteRequestOverride ?? (async () => ({ ok: false, code: "not_found", message: "not_found" })),
     getBacklinks: async () => ({
       ok: true,
       rows: [],
@@ -195,4 +208,154 @@ test("remember stages to pending with deterministic requestId on exhausted trans
   expect(envelopes).toHaveLength(1);
   expect(envelopes[0]!.slug).toBe("knowledge/jspace/lock-rule");
   expect(existsSync(join(wb, ".jspace", "state", "pending"))).toBe(true);
+});
+
+test("remember supports record, structured decision fields, --task isolation, and --embed-skip", async () => {
+  const { deps, pages } = statefulGbrain();
+  const dec = await rememberMemory(
+    wb,
+    {
+      kind: "decision",
+      project: "alpha",
+      slug: "project/alpha/decisions/2026-12-08-auth-token",
+      body: "# Rotate signing keys monthly",
+      epistemic: "decision",
+      rationale: "Limits blast radius if a token leaks.",
+      evidence: "Security review #42",
+      constraints: "Zero downtime during rotation",
+      alternatives: "Static annual key",
+      reevaluate: "When KMS auto-rotation ships",
+      sourceHarness: "claude",
+      embedSkip: true,
+      json: true,
+    },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(dec.exitCode).toBeUndefined();
+  const savedDec = pages.get("project/alpha/decisions/2026-12-08-auth-token")!;
+  const parsedDec = parseMarkdown(savedDec.content);
+  expect(parsedDec.fields.epistemic_status).toBe("decision");
+  expect(parsedDec.fields.source).toBe("claude");
+  expect(parsedDec.fields.embed_skip).toBe("true");
+  expect(savedDec.content).toContain("## Rationale\nLimits blast radius");
+  expect(savedDec.content).toContain("## Evidence\nSecurity review #42");
+  expect(savedDec.content).toContain("## Re-evaluate When\nWhen KMS auto-rotation ships");
+
+  // Task-scoped checkpoint does not clobber project/alpha/state.
+  const rec = await rememberMemory(
+    wb,
+    {
+      kind: "record",
+      project: "alpha",
+      task: "feat-42",
+      body: "## Task Checkpoint\nWaiting on migration sign-off.",
+      json: true,
+    },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((rec.data as { slug: string }).slug).toBe("records/project/alpha/checkpoint-feat-42");
+  expect(pages.has("project/alpha/state")).toBe(false);
+});
+
+test("append-only kind refuses silent overwrite unless --allow-replace is passed", async () => {
+  const { deps } = statefulGbrain();
+  await rememberMemory(
+    wb,
+    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/d1", body: "Original choice", json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  const conflict = await rememberMemory(
+    wb,
+    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/d1", body: "Overwrite attempt", json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(conflict.exitCode).toBe(1);
+  expect((conflict.data as { outcome: string }).outcome).toBe("conflict");
+
+  const replaced = await rememberMemory(
+    wb,
+    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/d1", body: "Intentional update", allowReplace: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(replaced.exitCode).toBeUndefined();
+  expect((replaced.data as { intent: string }).intent).toBe("replace");
+});
+
+test("pre-read transient failure never downgrades state write to create", async () => {
+  const { deps, putCalls } = statefulGbrain({
+    getErrors: Array.from({ length: 5 }, () => ({ code: "timeout", message: "db timeout" })),
+  });
+  const res = await rememberMemory(
+    wb,
+    { kind: "state", project: "alpha", body: VALID_STATE_BODY, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(res.exitCode).toBe(1);
+  expect((res.data as { outcome: string }).outcome).toBe("failed");
+  expect(putCalls).toHaveLength(0);
+  expect(readEnvelopes(wb).records).toHaveLength(0);
+});
+
+test("retry recovers via getWriteRequest receipt and readback failure returns partial", async () => {
+  const state = statefulGbrain({
+    putErrors: [{ code: "write_pending", message: "pending" }],
+    getWriteRequestOverride: async (requestId) => {
+      // Simulate server actually committed the first request!
+      state.pages.set("knowledge/jspace/rec", {
+        content: "---\ntype: knowledge\ntags: [knowledge, source:session]\n---\nRecovered.\n",
+        revision: "rev-receipt",
+        tags: ["knowledge", "source:session"],
+      });
+      return { ok: true, receipt: { requestId, state: "committed", revision: "rev-receipt" } };
+    },
+  });
+  const recovered = await rememberMemory(
+    wb,
+    { kind: "knowledge", slug: "knowledge/jspace/rec", body: "Recovered.", json: true },
+    { gbrain: state.deps, sleepMs: async () => {} },
+  );
+  expect(recovered.exitCode).toBeUndefined();
+  expect((recovered.data as { revision: string }).revision).toBe("rev-receipt");
+  expect(state.putCalls).toHaveLength(1);
+
+  const partialGbrain = statefulGbrain({ failReadbackAfterPut: true });
+  const partial = await rememberMemory(
+    wb,
+    { kind: "knowledge", slug: "knowledge/jspace/partial", body: "Readback fails.", json: true },
+    { gbrain: partialGbrain.deps, sleepMs: async () => {} },
+  );
+  expect(partial.exitCode).toBe(1);
+  expect((partial.data as { outcome: string }).outcome).toBe("partial");
+});
+
+test("--supersedes marks existing old page as status:superseded via CAS and blocks self-supersede", async () => {
+  const { deps, pages } = statefulGbrain();
+  await rememberMemory(
+    wb,
+    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/old", body: "# Old choice\nKeep it.", json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  await expect(
+    rememberMemory(
+      wb,
+      { kind: "decision", project: "alpha", slug: "project/alpha/decisions/old", body: "Self", supersedes: "project/alpha/decisions/old" },
+      { gbrain: deps, sleepMs: async () => {} },
+    ),
+  ).rejects.toThrow(/cannot target the same slug/);
+
+  const res = await rememberMemory(
+    wb,
+    {
+      kind: "decision",
+      project: "alpha",
+      slug: "project/alpha/decisions/new",
+      body: "# New choice\nReplace old.",
+      supersedes: "project/alpha/decisions/old",
+      json: true,
+    },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(res.exitCode).toBeUndefined();
+  expect((res.data as { supersededOld?: { status: string } }).supersededOld?.status).toBe("marked");
+  expect(parseMarkdown(pages.get("project/alpha/decisions/old")!.content).tags).toContain("status:superseded");
 });

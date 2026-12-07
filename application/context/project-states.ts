@@ -1,6 +1,6 @@
 // application/context/project-states.ts — bounded recent gbrain collectors for session-start.
 import type { GbrainDeps, GbrainErrorCode, GbrainListResult, GbrainListRow } from "../../core/contracts/gbrain.ts";
-import { classifyMemoryPage, memoryRole } from "../../core/contracts/memory.ts";
+import { classifyMemoryPage, hasInactiveStatus, memoryRole, uniqueTags } from "../../core/contracts/memory.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
 import {
   listProjectStates, parseStateCard, PROJECT_STATE_SLUG, stripFrontmatter,
@@ -93,7 +93,7 @@ export const isArchivedGbrainNote = (body: string): boolean => parseNoteTags(bod
 
 interface RecentSpec<T> {
   kind: ContextCollectorKind; tag: string; pageSize: number; maxPages: number; target: number;
-  matches: (row: GbrainListRow) => boolean; acceptsBody: (body: string, row: GbrainListRow) => boolean; build: (row: GbrainListRow, content: string | undefined) => T;
+  matches: (row: GbrainListRow) => boolean; acceptsBody: (body: string, row: GbrainListRow, apiTags: readonly string[]) => boolean; build: (row: GbrainListRow, content: string | undefined) => T;
 }
 
 async function collectRecent<T>(gbrain: GbrainDeps, budget: ContextReadBudget, spec: RecentSpec<T>): Promise<ContextCollection<T>> {
@@ -141,13 +141,17 @@ async function collectRecent<T>(gbrain: GbrainDeps, budget: ContextReadBudget, s
         if (items.length >= spec.target) break;
         if (!budget.hasTime()) { issues.push({ kind: "deadline", elapsedMs: budget.elapsedMs() }); timedOut = true; break; }
         let content: string | undefined;
+        let apiTags: string[] = [];
         try {
           const got = await gbrain.getPage(row.slug, { timeoutMs: budget.callTimeoutMs() });
           stats.candidatesRead++;
-          if (got.ok) content = got.page.content;
+          if (got.ok) {
+            content = got.page.content;
+            apiTags = got.page.tags;
+          }
           else { errCount++; errCodes.push(got.code); }
         } catch { stats.candidatesRead++; errCount++; errCodes.push("unknown"); }
-        if (content !== undefined && !spec.acceptsBody(content, row)) continue;
+        if (content !== undefined && !spec.acceptsBody(content, row, apiTags)) continue;
         if (items.length < spec.target) items.push(spec.build(row, content));
       }
       if (timedOut) break;
@@ -167,7 +171,7 @@ export const collectActiveProjects = (gbrain: GbrainDeps, opts: CollectActivePro
   collectRecent(gbrain, opts.budget ?? createContextReadBudget(), {
     kind: "projects", tag: "project", pageSize: PAGE_SIZE.projects, maxPages: MAX_PAGES, target: MAX_ACTIVE_PROJECTS,
     matches: (row) => { const m = PROJECT_STATE_SLUG.exec(row.slug); return m !== null && opts.excludeProjectIds?.has(m[1]!) !== true; },
-    acceptsBody: (body) => !isArchivedGbrainNote(body),
+    acceptsBody: (body, _row, apiTags) => !hasInactiveStatus(uniqueTags([...apiTags, ...parseNoteTags(body)])),
     build: (row, content) => ({ id: row.slug.slice("project/".length, -"/state".length), summary: content === undefined ? "" : summarizeStateCard(content), updatedAt: row.updatedAt }),
   });
 
@@ -175,7 +179,10 @@ export const collectActiveProfiles = (gbrain: GbrainDeps, opts: { budget?: Conte
   collectRecent(gbrain, opts.budget ?? createContextReadBudget(), {
     kind: "profiles", tag: "profile", pageSize: PAGE_SIZE.profiles, maxPages: MAX_PAGES, target: MAX_ACTIVE_PROFILES,
     matches: (row) => PROFILE_SLUG.test(row.slug),
-    acceptsBody: (body) => !isArchivedGbrainNote(body) && !parseNoteTags(body).includes("weekly"),
+    acceptsBody: (body, _row, apiTags) => {
+      const merged = uniqueTags([...apiTags, ...parseNoteTags(body)]);
+      return !hasInactiveStatus(merged) && !merged.includes("weekly");
+    },
     build: (row, content) => ({ theme: row.slug.slice("profile/".length), summary: content === undefined ? "" : summarizeProfilePage(content), updatedAt: row.updatedAt }),
   });
 
@@ -202,6 +209,6 @@ export const collectRecentKnowledge = (gbrain: GbrainDeps, opts: { budget?: Cont
   collectRecent(gbrain, opts.budget ?? createContextReadBudget(), {
     kind: "knowledge", tag: "knowledge", pageSize: PAGE_SIZE.knowledge, maxPages: MAX_PAGES, target: MAX_RECENT_KNOWLEDGE,
     matches: (row) => RECENT_KNOWLEDGE_SLUG.test(row.slug) || memoryRole(row.slug) === "knowledge",
-    acceptsBody: (body, row) => classifyMemoryPage(row.slug, parseNoteTags(body)) === "canonical",
+    acceptsBody: (body, row, apiTags) => classifyMemoryPage(row.slug, uniqueTags([...apiTags, ...parseNoteTags(body)])) === "canonical",
     build: (row, content) => ({ slug: row.slug, summary: content === undefined ? "" : summarizeProfilePage(content), updatedAt: row.updatedAt }),
   });

@@ -566,3 +566,40 @@ test("collectRecentKnowledge: atoms are filtered by slug before any body read", 
   await collectKnowledge(g);
   expect(read).toEqual(["knowledge/testing/live"]);
 });
+
+test("collectActiveProjects & collectActiveProfiles skip status:superseded/deprecated and honor API tags", async () => {
+  const g: GbrainDeps = {
+    ...fakeGbrain({
+      list: async (opts) => ({
+        ok: true,
+        rows: opts?.tag === "project"
+          ? [
+              { slug: "project/sup/state", updatedAt: "2026-12-08" },
+              { slug: "project/apiarch/state", updatedAt: "2026-12-07" },
+              { slug: "project/live/state", updatedAt: "2026-12-06" },
+            ]
+          : [
+              { slug: "profile/dep", updatedAt: "2026-12-08" },
+              { slug: "profile/live", updatedAt: "2026-12-07" },
+            ],
+      }),
+    }),
+    getPage: async (slug) => {
+      if (slug === "project/sup/state") {
+        return { ok: true, page: { slug, revision: "r1", contentHash: "h", content: "---\ntags: [project, status:superseded]\n---\n## 现在到哪了\n旧\n", tags: [] } };
+      }
+      if (slug === "project/apiarch/state") {
+        return { ok: true, page: { slug, revision: "r2", contentHash: "h", content: "---\ntags: [project]\n---\n## 现在到哪了\nAPI归档\n", tags: ["status:archived"] } };
+      }
+      if (slug === "project/live/state") {
+        return { ok: true, page: { slug, revision: "r3", contentHash: "h", content: CARD, tags: ["project"] } };
+      }
+      if (slug === "profile/dep") {
+        return { ok: true, page: { slug, revision: "r4", contentHash: "h", content: "---\ntags: [profile, status:deprecated]\n---\n旧偏好\n", tags: [] } };
+      }
+      return { ok: true, page: { slug, revision: "r5", contentHash: "h", content: PROFILE, tags: ["profile"] } };
+    },
+  };
+  expect((await collectProjects(g)).map((p) => p.id)).toEqual(["live"]);
+  expect((await collectProfiles(g)).map((p) => p.theme)).toEqual(["沟通偏好".replace("沟通偏好", "live")]);
+});

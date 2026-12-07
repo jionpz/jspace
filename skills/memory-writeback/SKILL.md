@@ -31,8 +31,8 @@ triggers:
 
 ## 写集
 
-- `project/<id>/state`（CAS 覆写最新三段认知卡：`在做什么 / 现在到哪 / 下一步`）
-- `project/<id>/decisions/<slug>`、`project/<id>/lessons/<slug>`、`records/project/<id>/<slug>`、`knowledge/<domain>/<slug>`、`profile/<topic>`（均为 append-only 新页；纠错发新页 + `Supersedes: [[old]]` + 旧页 CAS 退场）。
+- `project/<id>/state`（CAS 覆写最新四段认知卡：`## 这个项目是什么·解决什么` / `## 现在到哪了` / `## 下一步` / `## 执行层`）
+- `project/<id>/decisions/<slug>`、`project/<id>/lessons/<slug>`、`records/project/<id>/<slug>`、`knowledge/<domain>/<slug>`、`profile/<topic>`（均为 append-only 新页；纠错发新页 + `Supersedes: [[old]]` + 旧页 CAS 退场；并发任务隔离检查点可用 `--task <id>` 写入 `records/project/<id>/checkpoint-<task>`）。
 
 ## 输出
 
@@ -43,11 +43,11 @@ triggers:
 1. **筛选与分类**：剔除一次性过程输出与废话，只保留跨会话仍有价值的变更，并判定对应 namespace（现状 → state；拍板 → decision；踩坑 → lesson；归位偏好 → `profile/filing-prefs`；通识方法 → knowledge）。
 2. **执行写入（优先使用 `jspace remember` CLI 或结构化 `put_page`）**：
    ```bash
-   jspace remember "<结论摘要>" --project <id> [--kind state|decision|lesson|record|knowledge|profile] [--title "..."]
+   jspace remember <state|decision|lesson|record|knowledge|profile> --body "<正文或 @file.md>" [--project <id>] [--task <task-id>] [--epistemic verified|decision|recommendation|assumption|hypothesis] [--rationale "..."] [--evidence "..."] [--supersedes <old-slug>]
    ```
    - 若直接调用 `gbrain call put_page` 覆写 `state` 或旧页状态，务必先 `get_page(include_content:true)` 取最新正文与 `expected_revision`，在保留历史链路的基础上合成新正文，绝不盲覆或传无效 `source_id`。
    - 为每页附加 `project`、`source: <harness>` 与唯一来源 tag `source:session`（若合并保留了 `source:cron` 须用 `remove_tag` 清理）。
-3. **写后读回验证**：对每一处写操作执行 `get_page(include_content:true)` 核对 revision 与关键字段一致。
+3. **写后读回验证**：`jspace remember` 自动执行 `get_page` 读回校验并在 `--supersedes` 时联动旧页加 `status:superseded`；若手工调用 `put_page`，同样必跑 `get_page(include_content:true)` 核对 revision 与关键字段一致。
 
 ## 完成证据
 
