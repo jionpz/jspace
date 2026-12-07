@@ -5,6 +5,8 @@ import type { HarnessCapabilitiesFile, HarnessCapability } from "./types.ts";
 const GLOBAL_CONTEXT_KINDS = ["symlink", "symlink-or-import", "manual", "unverified"] as const;
 const FILE_GLOBAL_CONTEXT_KINDS = new Set<string>(["symlink", "symlink-or-import"]);
 const GBRAIN_MCP_SURFACES = ["verbs", "starter", "full"] as const;
+const HARNESS_SURFACES = ["cli", "desktop_ide", "remote_bot"] as const;
+const HANDOFF_MODES = ["hook_and_brief", "explicit_brief"] as const;
 const MCP_WRITERS = ["existing-server-env-json", "existing-server-env-toml", "merge-json-server", "merge-opencode-local"] as const;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -45,6 +47,12 @@ export function resolveCapabilities(raw: HarnessCapabilitiesFile): Record<string
   const harnesses: Record<string, HarnessCapability> = {};
   for (const [name, data] of Object.entries(raw.harnesses)) {
     if (data.headless === null && data.cron_harness_enum_value !== null) fail(`capabilities: ${name} has no headless CLI but declares a cron enum value`);
+    if (typeof data.surface !== "string" || !(HARNESS_SURFACES as readonly string[]).includes(data.surface)) {
+      fail(`capabilities: ${name} surface must be one of ${HARNESS_SURFACES.join(", ")}`);
+    }
+    if (typeof data.handoff_mode !== "string" || !(HANDOFF_MODES as readonly string[]).includes(data.handoff_mode)) {
+      fail(`capabilities: ${name} handoff_mode must be one of ${HANDOFF_MODES.join(", ")}`);
+    }
     if (data.headless !== null && data.headless.length === 0) fail(`capabilities: ${name} has an empty headless prefix`);
     if (data.lifecycle === undefined) fail(`capabilities: ${name} is missing lifecycle grades`);
     if (data.sessions.some((s) => /session.?start/i.test(s.name)) && data.session_start === undefined) {

@@ -101,6 +101,8 @@ gbrain:
 
 harnesses:
   claude:
+    surface: cli
+    handoff_mode: hook_and_brief
     headless: ["claude", "-p"]
     argv_flags:
       permission: "--allowedTools"
@@ -135,6 +137,8 @@ harnesses:
     cron_harness_enum_value: claude
 
   grok:
+    surface: cli
+    handoff_mode: hook_and_brief
     headless: ["grok", "-p"]
     argv_flags:
       permission: "--allow"
@@ -167,6 +171,8 @@ harnesses:
     cron_harness_enum_value: grok
 
   opencode:
+    surface: cli
+    handoff_mode: hook_and_brief
     # Unattended cron needs non-interactive tool approval; scope --auto to the
     # headless argv only. Interactive `opencode` keeps its normal prompts.
     headless: ["opencode", "run", "--auto"]
@@ -203,6 +209,8 @@ harnesses:
     cron_harness_enum_value: opencode
 
   cursor:
+    surface: desktop_ide
+    handoff_mode: hook_and_brief
     headless: null
     argv_flags: {}
     supports_tool_restriction: false
@@ -229,6 +237,8 @@ harnesses:
     cron_harness_enum_value: null
 
   pi:
+    surface: cli
+    handoff_mode: hook_and_brief
     headless: ["pi", "-p"]
     argv_flags:
       model: "--model"
@@ -255,6 +265,8 @@ harnesses:
     cron_harness_enum_value: pi
 
   codex:
+    surface: cli
+    handoff_mode: explicit_brief
     headless: ["codex", "exec"]
     argv_flags:
       model: "-m"

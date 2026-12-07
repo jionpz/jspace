@@ -77,6 +77,7 @@ function writeJsonMcpBackend(
   cur[segs[segs.length - 1]!] = buildServer(bin, server, skillsDir, envKey);
 
   const content = jsonContent(doc);
+  try { JSON.parse(content); } catch (e) { return { ok: false, status: "invalid-config", reason: `generated JSON for ${path} failed validation: ${(e as Error).message}` }; }
   if (deps.dryRun) return { ok: true, status: "wired", skillsDir, plans: [{ path, content }] };
   deps.ensureResolverFile(skillsDir);
   if (raw !== null) {
@@ -100,9 +101,21 @@ const wireOpencodeBackend: WireWriter = (cap, deps, root, surface) =>
   });
 
 function wireClaudeBackend(cap: HarnessCapability, deps: HarnessWireDeps, root: string, surface: GbrainMcpSurface): WireOutcome {
+  const claudeCfgPath = join(deps.homedir(), ".claude.json");
+  const rawCfg = deps.readFile(claudeCfgPath);
+  if (rawCfg !== null) {
+    try { JSON.parse(rawCfg); }
+    catch {
+      return { ok: false, status: "invalid-config", reason: `${claudeCfgPath} is not valid JSON; fix it before wiring` };
+    }
+  }
   const wd: WireDeps = {
     readJson: (p) => { const r = deps.readFile(p); if (r === null) return null; try { return JSON.parse(r); } catch { return null; } },
-    writeJson: (p, doc) => deps.writeFile(p, jsonContent(doc)),
+    writeJson: (p, doc) => {
+      const content = jsonContent(doc);
+      JSON.parse(content);
+      deps.writeFile(p, content);
+    },
     backup: (p) => legacyBackup(deps, p),
     homedir: deps.homedir, resolveWorkbenchSkillsDir: deps.resolveWorkbenchSkillsDir, ensureResolverFile: deps.ensureResolverFile, dryRun: deps.dryRun,
   };
@@ -140,7 +153,7 @@ export default function (pi: any) {
 function runSessionStart(cwd: string): Promise<string> {
   return new Promise((resolve) => {
     let child;
-    try { child = spawn("jspace", ["context", "session-start", "--plain"], { cwd, stdio: ["ignore", "pipe", "ignore"] }); }
+    try { child = spawn("jspace", ["context", "session-start", "--plain", "--harness", "pi"], { cwd, stdio: ["ignore", "pipe", "ignore"] }); }
     catch { resolve(""); return; }
     let out = "";
     const t = setTimeout(() => { try { child.kill(); } catch {} resolve(""); }, 8000);
@@ -167,7 +180,7 @@ export function wireSessionStart(harness: string, deps: HarnessWireDeps, root: s
     deps.writeFile(path, plan.content);
     return { status: "wired", plans: [plan], notes: [`pi: wrote session-start extension → ${path}`] };
   }
-  return { status: "missing", plans: [], notes: [`${harness}: session-start ${ss.format === "file" ? "plugin" : "hook"} missing or stale at ${path}; run 'jspace workspace upgrade'`] };
+  return { status: "missing", plans: [], notes: [`${harness}: session-start ${ss.format === "file" ? "plugin" : "hook"} missing or stale at ${path}; restore it manually or reset an unmodified seed with 'jspace workspace upgrade'`] };
 }
 
 type WireWriter = (cap: HarnessCapability, deps: HarnessWireDeps, root: string, surface: GbrainMcpSurface) => WireOutcome;

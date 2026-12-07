@@ -29,7 +29,7 @@ const SESSION_START_TIMEOUT_MS = 8000;
  *  exits non-zero, so a hook never blocks the session. */
 async function runSessionStart(cwd: string): Promise<string> {
   try {
-    const proc = Bun.spawn(["jspace", "context", "session-start", "--plain"], {
+    const proc = Bun.spawn(["jspace", "context", "session-start", "--plain", "--harness", "opencode"], {
       cwd,
       stdout: "pipe",
       stderr: "ignore",

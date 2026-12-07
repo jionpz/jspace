@@ -78,7 +78,14 @@ export interface HarnessCronEnv {
   allow_keys?: string[];
 }
 
+export type HarnessSurface = "cli" | "desktop_ide" | "remote_bot";
+export type HarnessHandoffMode = "hook_and_brief" | "explicit_brief";
+
 export interface HarnessCapabilityData {
+  /** Entry surface classification for cross-surface handoff parity (issue #75). */
+  surface: HarnessSurface;
+  /** How workbench continuity handoff operates on this surface. */
+  handoff_mode: HarnessHandoffMode;
   /** Headless invocation prefix; `null` for IDE-only harnesses (no CLI). */
   headless: string[] | null;
   /** Extra flags appended by the generic adapter (output, then permission, then

@@ -30,6 +30,7 @@ const sessionStartSpec: CommandSpec = {
   options: [
     { name: "--plain", takesValue: false, help: "output plain text instead of the hook JSON envelope" },
     { name: "--envelope", takesValue: true, metavar: "claude|cursor", help: "hook envelope shape (default claude; cursor = top-level additional_context)" },
+    { name: "--harness", takesValue: true, metavar: "NAME", help: "originating harness name for per-harness runtime trust tracking" },
   ],
   handler: async (ctx: CmdContext, args: Record<string, unknown>) => {
     try {
@@ -78,7 +79,21 @@ const sessionStartSpec: CommandSpec = {
       }
 
       const text = renderSessionStart(state, g.root);
-      try { touchBriefing(g.root); } catch { /* silent */ }
+      const harnessName =
+        typeof args.harness === "string" && args.harness.trim()
+          ? args.harness.trim()
+          : args.envelope === "cursor"
+            ? "cursor"
+            : undefined;
+      try {
+        touchBriefing(g.root, new Date(), {
+          ...(harnessName ? { harness: harnessName } : {}),
+          event: "session-start",
+          channel: plain(args) ? "plain" : args.envelope === "cursor" ? "cursor" : "hook",
+        });
+      } catch {
+        /* silent */
+      }
       if (plain(args)) return { lines: [text] };
       return { lines: [args.envelope === "cursor" ? cursorSessionStartEnvelope(text) : sessionStartEnvelope(text)] };
     } catch (e) { return failLines(e); }

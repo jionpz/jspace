@@ -10,15 +10,34 @@ import type { CursorSkillsDeps, GbrainDeps } from "../deps.ts";
  *  at the workbench skills dir? (grok's config.toml, issue #8 #16.) Scoped to
  *  the target section only — a sibling server section carrying the same env key
  *  must not mask a missing wire (issue #9 #9-07). */
-function tomlSkillsDirWired(toml: string, serverKey: string, wbSkillsDir: string): boolean {
+function tomlSectionBody(toml: string, header: string): string | null {
   const lines = toml.split("\n");
-  const section = lines.findIndex((l) => l.trim() === `[${serverKey}]`);
-  if (section === -1) return false;
+  const section = lines.findIndex((l) => l.trim() === `[${header}]`);
+  if (section === -1) return null;
   const rest = lines.slice(section + 1);
   const nextHeader = rest.findIndex((l) => /^\s*\[/.test(l));
-  const body = (nextHeader === -1 ? rest : rest.slice(0, nextHeader)).join("\n");
-  const m = body.match(/GBRAIN_SKILLS_DIR\s*=\s*["']([^"']*)["']/);
-  return m !== null && m[1] === wbSkillsDir;
+  return (nextHeader === -1 ? rest : rest.slice(0, nextHeader)).join("\n");
+}
+
+function tomlSkillsDirAndSurface(
+  toml: string,
+  serverKey: string,
+  wbSkillsDir: string,
+  expectedSurface: string,
+): { skillsWired: boolean; surfaceWired: boolean } {
+  const bodies = [
+    tomlSectionBody(toml, serverKey),
+    tomlSectionBody(toml, `${serverKey}.env`),
+  ].filter((b): b is string => b !== null);
+  let skillsWired = false;
+  let surfaceWired = false;
+  for (const body of bodies) {
+    const sk = body.match(/GBRAIN_SKILLS_DIR\s*=\s*["']([^"']*)["']/);
+    if (sk !== null && sk[1] === wbSkillsDir) skillsWired = true;
+    const sf = body.match(/GBRAIN_SURFACE\s*=\s*["']([^"']*)["']/);
+    if (sf !== null && sf[1] === expectedSurface) surfaceWired = true;
+  }
+  return { skillsWired, surfaceWired };
 }
 
 /** Resolve a dot-path `server_key` (`mcpServers.gbrain`, `mcp.gbrain`) through a
@@ -35,50 +54,74 @@ function serverAtKeyPath(doc: unknown, key: string): Record<string, unknown> | n
 }
 
 /** True when the server's env (field name per `env_key`, default "env";
- *  opencode uses "environment") already points GBRAIN_SKILLS_DIR at the dir. */
-function serverEnvWired(server: Record<string, unknown>, envKey: string, dir: string): boolean {
+ *  opencode uses "environment") points GBRAIN_SKILLS_DIR at dir, plus GBRAIN_SURFACE check. */
+function serverEnvWired(
+  server: Record<string, unknown>,
+  envKey: string,
+  dir: string,
+  expectedSurface: string,
+): { skillsWired: boolean; surfaceWired: boolean } {
   const env = server[envKey];
-  if (!env || typeof env !== "object") return false;
-  return (env as Record<string, unknown>).GBRAIN_SKILLS_DIR === dir;
+  if (!env || typeof env !== "object") return { skillsWired: false, surfaceWired: false };
+  const rec = env as Record<string, unknown>;
+  return {
+    skillsWired: rec.GBRAIN_SKILLS_DIR === dir,
+    surfaceWired: rec.GBRAIN_SURFACE === expectedSurface,
+  };
 }
 
-/** gbrain skill-routing wiring (info), for EVERY native-MCP harness that has a
- *  declared config path (capabilities.mcp_config — single source, issue #8 #16). */
+/** gbrain skill-routing wiring (info), for EVERY harness that has a declared
+ *  `capabilities.mcp_config` (including Pi via pi_mcp_adapter — single source, issue #8 #16 / #75). */
 export function checkGBrain(root: string, cron: GbrainDeps): RegistryDiagnostic[] {
   const diags: RegistryDiagnostic[] = [];
   const wbSkillsDir = join(root, CONFIG_DIR, "skills");
   const home = homedir();
-  for (const [name, cap] of Object.entries(loadCapabilities().harnesses)) {
+  const caps = loadCapabilities();
+  const expectedSurface = caps.gbrain.mcp_surface;
+  for (const [name, cap] of Object.entries(caps.harnesses)) {
     const cfg = cap.mcp_config;
     if (cfg === null) continue;
-    if (cap.mcp === undefined || !("native" in cap.mcp) || !cap.mcp.native) continue;
+    if (cap.mcp === undefined) continue;
     const cfgPath = cfg.path.replace("~", home);
     const raw = cron.readHarnessConfig?.(cfgPath);
     if (raw === null || raw === undefined) continue;
-    const wired =
+    let invalidJson = false;
+    const status =
       cfg.format === "toml"
-        ? tomlSkillsDirWired(raw, cfg.server_key, wbSkillsDir)
+        ? tomlSkillsDirAndSurface(raw, cfg.server_key, wbSkillsDir, expectedSurface)
         : (() => {
             try {
               const server = serverAtKeyPath(JSON.parse(raw), cfg.server_key);
-              return server !== null && serverEnvWired(server, cfg.env_key ?? "env", wbSkillsDir);
+              return server !== null
+                ? serverEnvWired(server, cfg.env_key ?? "env", wbSkillsDir, expectedSurface)
+                : { skillsWired: false, surfaceWired: false };
             } catch {
+              invalidJson = true;
               diags.push({
                 severity: "info",
                 code: "gbrain.config_invalid_json",
                 path: "gbrain",
                 message: `harness config for ${name} is not valid JSON; fix JSON syntax then run jspace workspace harness wire --harness ${name} to re-wire GBRAIN_SKILLS_DIR`,
               });
-              return true;
+              return { skillsWired: false, surfaceWired: false };
             }
           })();
-    if (!wired) {
+    if (invalidJson) continue;
+    if (!status.skillsWired) {
       const cmd = `jspace workspace harness wire --harness ${name}`;
       diags.push({
         severity: "info",
         code: "gbrain.skillsdir_unwired",
         path: "gbrain",
         message: `gbrain resolver for ${name} not pointed at this workbench's official skills (${wbSkillsDir}); run ${cmd} to wire GBRAIN_SKILLS_DIR`,
+      });
+    } else if (!status.surfaceWired) {
+      const cmd = `jspace workspace harness wire --harness ${name}`;
+      diags.push({
+        severity: "info",
+        code: "gbrain.surface_unwired",
+        path: "gbrain",
+        message: `gbrain MCP for ${name} lacks GBRAIN_SURFACE=${expectedSurface}; run ${cmd} to pin tool surface`,
       });
     }
   }

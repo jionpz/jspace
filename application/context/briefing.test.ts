@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CliError } from "../../core/shared/errors.ts";
 import { mutationLockPath } from "../lock.ts";
-import { BRIEFING_STALE_MS, claimWritebackNudge, isBriefingStale, readBriefing, touchBriefing, type BriefingStateV1 } from "./briefing.ts";
+import { BRIEFING_STALE_MS, claimWritebackNudge, isBriefingStale, isHarnessBriefingStale, readBriefing, touchBriefing, type BriefingStateV1 } from "./briefing.ts";
 
 let root: string;
 beforeEach(() => {
@@ -97,4 +97,20 @@ test("touchBriefing / claimWritebackNudge throw on a held lock and leave state u
   expect(() => claimWritebackNudge(root)).toThrow(CliError);
   // session_count neither advanced nor rolled back: the caller (hook) degrades
   expect(readBriefing(root).state).toEqual(before);
+});
+
+test("touchBriefing records per-harness verification receipts independently", () => {
+  const t1 = new Date("2026-12-08T01:00:00Z");
+  const t2 = new Date("2026-12-08T02:00:00Z");
+  touchBriefing(root, t1, { harness: "claude", event: "session-start", channel: "hook" });
+  touchBriefing(root, t2, { harness: "claude", event: "session-start", channel: "hook" });
+  const state = readBriefing(root).state!;
+  expect(state.harnesses?.claude).toEqual({
+    last_verified_at: "2026-12-08T02:00:00.000Z",
+    event: "session-start",
+    count: 2,
+    channel: "hook",
+  });
+  expect(isHarnessBriefingStale(state, "claude", t2.getTime() + 1000)).toBe(false);
+  expect(isHarnessBriefingStale(state, "grok", t2.getTime() + 1000)).toBe(true);
 });

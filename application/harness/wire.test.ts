@@ -560,4 +560,11 @@ describe("defaultGbrainBin", () => {
     expect(defaultGbrainBin(undefined, () => "gbrain", usable)).toBeNull();
     expect(defaultGbrainBin(undefined, () => "/stale/gbrain", unusable)).toBeNull();
   });
+
+  test("claude invalid JSON returns invalid-config rather than missing-config", () => {
+    const { deps } = makeCtx({ files: { [join(HOME, ".claude.json")]: "{ broken json" } });
+    const r = wireHarness("claude", deps, ROOT);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.status).toBe("invalid-config");
+  });
 });
