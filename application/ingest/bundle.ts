@@ -97,6 +97,7 @@ export function beginBundleIngest(root: string, plan: BundleIngestPlan, filehubR
     const journals = readJournals(root).records.filter((j): j is IngestBundleJournalV3 => j.schema_version === 3);
     for (const j of journals) {
       if (j.status === "failed" && (j.failedStep === "staged" || j.failedStep === "copying") && j.failureReason === "rolled back" && !j.gbrainEvidence && !j.indexEvidence) continue;
+      if (j.status === "failed" && j.failedStep === "copying" && !existsSync(j.target) && !j.gbrainEvidence && !j.indexEvidence) continue;
       if (sameIdentity(j, plan.journal)) {
         if (j.status === "committed") return { kind: "duplicate", journal: j };
         if (j.status === "copying") return { kind: "busy", journal: j, message: "bundle copy is already in progress" };
@@ -295,45 +296,43 @@ export function recordBundleIndexCheckpoint(root: string, id: string, ev: Ingest
 export function completeBundleIngest(
   root: string, id: string, filehubRoot: string, readIndex: IngestFileOps["readIndex"], refreshed?: IngestBundleGbrainEvidence,
 ): BundleCompleteResult {
-  const j = readJournal(root, id);
-  if (j.schema_version !== 3) throw new Error(`ingest ${id}: not a bundle journal`);
-  if (j.status !== "index") throw new Error(`ingest ${id}: cannot complete from ${j.status}`);
-  const ev = refreshed ?? j.gbrainEvidence;
-  if (!ev || !j.indexEvidence) throw new Error(`ingest ${id}: completion requires verified gbrain and index evidence`);
-  assertBundleEvidence(id, j, ev);
-
-  const block = (reason: string): BundleCompleteResult => {
-    const blocked: IngestBundleJournalV3 = { ...j, status: "failed", failedStep: "index", failureReason: reason, updatedAt: localStamp() };
-    try { writeJournal(root, blocked); } catch { /* keep durable */ }
-    return { kind: "blocked", journal: blocked, error: new Error(reason) };
-  };
-
-  const read = readBundleManifest(filehubRoot, j.manifestRelPath);
-  if (read.state !== "ok" || !read.manifest) return block(`bundle manifest unreadable (${read.state}): ${read.detail ?? ""}`.trim());
-  if (read.manifestSha256 !== j.manifestSha256 || read.manifest.aggregateSha256 !== j.aggregateSha256) return block("bundle manifest changed after staging");
-  const rootRelPath = relative(filehubRoot, j.target).replace(/\\/g, "/");
-  const idIssues = manifestIdentityIssues(read.manifest, { ...j, rootRelPath, entry: j.relPath });
-  if (idIssues.length) return block(idIssues.join("; "));
-  const targetScan = scanBundleTree(j.target);
-  if (targetScan.state !== "ok") return block(`bundle target unreadable: ${targetScan.detail ?? ""}`);
-  const cmp = compareBundleTree(read.manifest, targetScan);
-  if (targetScan.aggregateSha256 !== read.manifest.aggregateSha256 || cmp.missing.length || cmp.extra.length || cmp.changed.length) {
-    return block("bundle target no longer matches its manifest");
-  }
-  const entry = targetScan.files.find((f) => f.path === j.relPath)?.sha256;
-  if (entry !== j.targetHash || entry !== j.sourceHash) return block("bundle entry bytes no longer match staged identity");
-
-  let indexContent: string;
-  try { indexContent = readIndex(j.indexPath); } catch (err) { return block(`index ${j.indexPath} unreadable: ${(err as Error).message}`); }
-  const expRel = `${rootRelPath}/${j.relPath}`;
-  if (!isCurrentOwnershipLine(indexContent, j.indexEntry, { ownerRoot: ownerRootFromIndexPath(j.indexPath), relPath: expRel, slug: j.slug })) {
-    return block(`index ${j.indexPath} missing exact ownership row for ${expRel} (${j.slug})`);
-  }
-
   return withIngestMutationLock(root, () => {
-    const cur = readJournal(root, id);
-    if (cur.schema_version !== 3 || cur.status !== "index") return block(`ingest ${id}: journal changed before completion`);
-    const committed: IngestBundleJournalV3 = { ...cur, status: "committed", gbrainEvidence: ev, updatedAt: localStamp() };
+    const j = readJournal(root, id);
+    if (j.schema_version !== 3) throw new Error(`ingest ${id}: not a bundle journal`);
+    if (j.status !== "index") throw new Error(`ingest ${id}: cannot complete from ${j.status}`);
+    const ev = refreshed ?? j.gbrainEvidence;
+    if (!ev || !j.indexEvidence) throw new Error(`ingest ${id}: completion requires verified gbrain and index evidence`);
+    assertBundleEvidence(id, j, ev);
+
+    const block = (reason: string): BundleCompleteResult => {
+      const blocked: IngestBundleJournalV3 = { ...j, status: "failed", failedStep: "index", failureReason: reason, updatedAt: localStamp() };
+      try { writeJournal(root, blocked); } catch { /* keep durable */ }
+      return { kind: "blocked", journal: blocked, error: new Error(reason) };
+    };
+
+    const read = readBundleManifest(filehubRoot, j.manifestRelPath);
+    if (read.state !== "ok" || !read.manifest) return block(`bundle manifest unreadable (${read.state}): ${read.detail ?? ""}`.trim());
+    if (read.manifestSha256 !== j.manifestSha256 || read.manifest.aggregateSha256 !== j.aggregateSha256) return block("bundle manifest changed after staging");
+    const rootRelPath = relative(filehubRoot, j.target).replace(/\\/g, "/");
+    const idIssues = manifestIdentityIssues(read.manifest, { ...j, rootRelPath, entry: j.relPath });
+    if (idIssues.length) return block(idIssues.join("; "));
+    const targetScan = scanBundleTree(j.target);
+    if (targetScan.state !== "ok") return block(`bundle target unreadable: ${targetScan.detail ?? ""}`);
+    const cmp = compareBundleTree(read.manifest, targetScan);
+    if (targetScan.aggregateSha256 !== read.manifest.aggregateSha256 || cmp.missing.length || cmp.extra.length || cmp.changed.length) {
+      return block("bundle target no longer matches its manifest");
+    }
+    const entry = targetScan.files.find((f) => f.path === j.relPath)?.sha256;
+    if (entry !== j.targetHash || entry !== j.sourceHash) return block("bundle entry bytes no longer match staged identity");
+
+    let indexContent: string;
+    try { indexContent = readIndex(j.indexPath); } catch (err) { return block(`index ${j.indexPath} unreadable: ${(err as Error).message}`); }
+    const expRel = `${rootRelPath}/${j.relPath}`;
+    if (!isCurrentOwnershipLine(indexContent, j.indexEntry, { ownerRoot: ownerRootFromIndexPath(j.indexPath), relPath: expRel, slug: j.slug })) {
+      return block(`index ${j.indexPath} missing exact ownership row for ${expRel} (${j.slug})`);
+    }
+
+    const committed: IngestBundleJournalV3 = { ...j, status: "committed", gbrainEvidence: ev, updatedAt: localStamp() };
     delete (committed as { failedStep?: unknown }).failedStep;
     delete (committed as { failureReason?: unknown }).failureReason;
     delete (committed as { operation?: unknown }).operation;

@@ -80,7 +80,7 @@ export const COMMANDS: CommandSpec[] = [
   withSection(PROTOCOL_SECTION, contextSpec),
   withSection(PROTOCOL_SECTION, updateSpec),
   withSection(PROTOCOL_SECTION, retiredTopCommand("ingest", '"jspace add <path> --to <owner>"')),
-  withSection(PROTOCOL_SECTION, retiredTopCommand("pending", '"jspace doctor --fix"')),
+  withSection(PROTOCOL_SECTION, retiredTopCommand("pending", '"jspace doctor --fix" / "jspace workspace pending list|ack"')),
   withSection(PROTOCOL_SECTION, retiredTopCommand("memory", '"jspace remember" / "jspace doctor --deep"')),
   withSection(PROTOCOL_SECTION, retiredTopCommand("domain", '"jspace project domain"')),
   withSection(PROTOCOL_SECTION, retiredTopCommand("resource", '"jspace project resource"')),

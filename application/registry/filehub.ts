@@ -1,5 +1,5 @@
 // application/registry/filehub.ts — filehub init & README contract upgrade use cases.
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { PairedWriteError, writeBytesAtomic, writeHubAndLocal } from "../../adapters/fs/workbench-state.ts";
 import { isId } from "../../core/contracts/ids.ts";
@@ -20,7 +20,7 @@ export interface FilehubUpgradeDeps { resolvePath: (p: string) => string; expand
 
 export function filehubUpgrade(pathArg: string | undefined, deps: FilehubUpgradeDeps, dryRun: boolean): CmdResult {
   const root = pathArg?.trim() ? deps.resolvePath(deps.expandTilde(pathArg)) : resolveFilehubRoot(deps.wbRoot);
-  if (!root) fail("no registered filehub found; pass an explicit path or register with: jspace filehub init <path> --register");
+  if (!root) fail("no registered filehub found; pass an explicit path or register with: jspace project filehub init <path> --register");
   let st: ReturnType<typeof statSync>;
   try { st = statSync(root); } catch { fail(`filehub root not found: ${root}`); }
   if (!st.isDirectory()) fail(`not a directory: ${root}`);
@@ -59,7 +59,7 @@ export function filehubUpgrade(pathArg: string | undefined, deps: FilehubUpgrade
   return { lines: [`jspace: ok: ${action}: ${readme}`, "jspace: info: assets untouched (only the README contract block is managed)"] };
 }
 
-function registerFilehubImpl(wbRoot: string, root: string, domainOpt: string | undefined, lines: string[], dryRun: boolean): void {
+function validateFilehubRegistration(wbRoot: string, domainOpt: string | undefined) {
   const hub = loadHub(wbRoot), existing = hub.resources.find((r) => r.type === "filehub");
   if (existing) fail(`filehub already registered: ${existing.id} (remove it first or reuse)`);
 
@@ -71,6 +71,11 @@ function registerFilehubImpl(wbRoot: string, root: string, domainOpt: string | u
 
   const local = loadLocal(wbRoot) ?? freshLocal(), bindingKey = "filehub-path";
   if (local.bindings[bindingKey] !== undefined) fail(`binding already exists: ${bindingKey}`);
+  return { hub, local, domain, domainPath, domainExists, domainDir, bindingKey };
+}
+
+function registerFilehubImpl(wbRoot: string, root: string, domainOpt: string | undefined, lines: string[], dryRun: boolean): void {
+  const { hub, local, domain, domainPath, domainExists, domainDir, bindingKey } = validateFilehubRegistration(wbRoot, domainOpt);
   if (dryRun) {
     if (!domainExists) lines.push(`jspace: ok: would create domain: ${domain}`);
     lines.push(`jspace: ok: would register filehub resource (type=filehub, primary=${root})`);
@@ -105,10 +110,14 @@ export function filehubInit(rootArg: string, register: boolean, domainOpt: strin
     else lines.push(`jspace: hint: register later with: jspace project resource add filehub --type filehub --domain <domain> --path ${root}`);
     return { lines };
   }
+  if (register) {
+    // Validate registration preconditions BEFORE creating directories on disk.
+    withWorkbenchMutationLock(deps.wbRoot, () => validateFilehubRegistration(deps.wbRoot, domainOpt));
+  }
   mkdirSync(root, { recursive: true });
   for (const d of ["_inbox", "projects", "areas", "archive"]) mkdirSync(join(root, d), { recursive: true });
   const readme = join(root, "README.md");
-  if (!isFile(readme)) { writeFileSync(readme, deps.filehubReadme(), "utf-8"); lines.push(`jspace: ok: initialized filehub at ${root}`); }
+  if (!isFile(readme)) { writeBytesAtomic(readme, deps.filehubReadme()); lines.push(`jspace: ok: initialized filehub at ${root}`); }
   else lines.push(`jspace: ok: filehub already initialized at ${root} (skeleton kept, nothing overwritten)`);
   const obs = existsSync(join(root, ".obsidian")) && statSync(join(root, ".obsidian")).isDirectory();
   lines.push(obs ? "jspace: info: existing Obsidian vault detected; structure is vault-compatible" : "jspace: info: not an Obsidian vault yet; open in Obsidian any time");

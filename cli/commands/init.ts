@@ -81,7 +81,7 @@ function defaultWireDeps(): HarnessWireDeps {
 function defaultWireOneHarness(harness: string, wbRoot: string): { ok: boolean; line: string } {
   const r = wireHarness(harness, defaultWireDeps(), wbRoot);
   if (r.ok) return { ok: true, line: r.status === "already-wired" ? `jspace: ok: ${harness} gbrain already wired → ${r.skillsDir}` : `jspace: ok: wired ${harness} gbrain → ${r.skillsDir}` };
-  return { ok: false, line: `jspace: info: ${harness} detected, skipped auto-wire (${r.reason}); finish later with: jspace harness wire --harness ${harness} --dir ${wbRoot}` };
+  return { ok: false, line: `jspace: info: ${harness} detected, skipped auto-wire (${r.reason}); finish later with: jspace workspace harness wire --harness ${harness} --dir ${wbRoot}` };
 }
 
 function defaultDeps(): OneStepInitDeps {
@@ -129,7 +129,7 @@ export function initHandler(ctx: CmdContext, args: Record<string, unknown>, deps
   if (!noWire) {
     try { lines.push(...deps.installGlobalSkills(deps.globalSkillNames())); } catch (e) { warnings.push(`global skill sync skipped: ${e instanceof Error ? e.message : String(e)}`); }
     const detected = deps.detectHarnesses();
-    if (detected.length === 0) lines.push(`jspace: info: no installed harness detected; wire later with: jspace harness wire --harness <name> --dir ${target}`);
+    if (detected.length === 0) lines.push(`jspace: info: no installed harness detected; wire later with: jspace workspace harness wire --harness <name> --dir ${target}`);
     else for (const h of detected) {
       try { lines.push(deps.wireOneHarness(h, target).line); } catch (e) { warnings.push(`${h} auto-wire skipped: ${e instanceof Error ? e.message : String(e)}`); }
     }

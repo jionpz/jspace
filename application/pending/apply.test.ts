@@ -17,7 +17,7 @@ import type {
 import { CliError } from "../../core/shared/errors.ts";
 import { pendingMutationLockPath } from "../lock.ts";
 import { applyPending } from "./apply.ts";
-import { readEnvelope, readEnvelopes, stageEnvelope, writeEnvelope } from "./envelope.ts";
+import { ackEnvelope, readEnvelope, readEnvelopes, stageEnvelope, writeEnvelope } from "./envelope.ts";
 
 let root: string;
 beforeEach(() => {
@@ -540,4 +540,51 @@ test("readEnvelope rejects path-traversal ids and reads single files directly", 
   expect(() => readEnvelope(root, "../escape")).toThrow(/no pending envelope/);
   expect(() => readEnvelope(root, "sub/id")).toThrow(/no pending envelope/);
   expect(() => readEnvelope(root, "..")).toThrow(/no pending envelope/);
+});
+
+test("ackEnvelope transitions terminal_failed to acked and rejects staged", () => {
+  const staged = stageEnvelope(root, {
+    producer: "memory-writeback",
+    slug: "project/acme/state",
+    content: "s",
+    intent: "create",
+    contentOrigin: "user_said",
+  });
+  expect(() => ackEnvelope(root, staged.id)).toThrow(/staged/);
+
+  const term = stageEnvelope(root, {
+    producer: "memory-writeback",
+    slug: "project/acme/state",
+    content: "t",
+    intent: "create",
+    contentOrigin: "user_said",
+  });
+  writeEnvelope(root, { ...term, status: "terminal_failed", error: "revision_conflict" });
+  const acked = ackEnvelope(root, term.id, "merged manually");
+  expect(acked.status).toBe("acked");
+  expect(acked.error).toContain("ack: merged manually");
+  expect(readEnvelope(root, term.id).status).toBe("acked");
+});
+
+test("applyPending isolates a vanished/corrupt envelope without aborting other valid envelopes", async () => {
+  const a = stageEnvelope(root, {
+    producer: "asset-ingest",
+    slug: "assets/foo/a",
+    content: "a",
+    intent: "create",
+    contentOrigin: "tool_output",
+  });
+  const b = stageEnvelope(root, {
+    producer: "asset-ingest",
+    slug: "assets/foo/b",
+    content: "b",
+    intent: "create",
+    contentOrigin: "tool_output",
+  });
+  // Corrupt a's file before applyPending executes a's lock pass.
+  const initial = readEnvelopes(root);
+  writeFileSync(join(root, ".jspace", "state", "pending", `${a.id}.APPLY.json`), "{ broken");
+  const res = await applyPending(root, stub().deps, undefined, initial);
+  expect(res.failed).toEqual([a.id]);
+  expect(res.applied).toEqual([b.id]);
 });

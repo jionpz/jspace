@@ -79,7 +79,7 @@ export function projectSetStatus(root: string, id: string, status: string, dryRu
     if (!check.ok) fail(check.issues.map((i) => i.message).join("; "));
     writeHubAtomic(root, hub);
     return json ? { lines: [], data } : {
-      lines: [`jspace: ok: project ${id}: ${before} -> ${after}`, "  asset paths, files and gbrain pages are unchanged", '  next: run "jspace project filehub refresh" to update navigation'],
+      lines: [`jspace: ok: project ${id}: ${before} -> ${after}`, "  asset paths, files and gbrain pages are unchanged", '  next: run "jspace doctor --fix" to refresh filehub navigation'],
     };
   };
   return dryRun ? run() : withWorkbenchMutationLock(root, run);

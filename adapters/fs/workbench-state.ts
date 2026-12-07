@@ -77,6 +77,21 @@ function restoreFromOriginal(p: string, original: string | null): Error | null {
   } catch (e) { return e as Error; }
 }
 
+function writeTmpWithFsync(tmp: string, content: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmp, "w");
+    writeFileSync(fd, content, "utf-8");
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+  } catch (e) {
+    if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ }
+    try { unlinkSync(tmp); } catch { /* ignore */ }
+    throw e;
+  }
+}
+
 export function writeHubAndLocal(root: string, hub: HubV1, local: LocalStateV1): void {
   const hubPath = join(root, HUB_FILE), localPath = join(root, LOCAL_FILE);
   const hubContent = formatJson(hub), localContent = formatJson(local);
@@ -86,8 +101,13 @@ export function writeHubAndLocal(root: string, hub: HubV1, local: LocalStateV1):
   mkdirSync(dirname(hubPath), { recursive: true });
   const hubOriginal = isFile(hubPath) ? readFileSync(hubPath, "utf-8") : null;
   const hubTmp = tmpSibling(hubPath), localTmp = tmpSibling(localPath);
-  writeFileSync(hubTmp, hubContent, "utf-8");
-  writeFileSync(localTmp, localContent, "utf-8");
+  try {
+    writeTmpWithFsync(hubTmp, hubContent);
+    writeTmpWithFsync(localTmp, localContent);
+  } catch (e) {
+    cleanupTemps([hubTmp, localTmp]);
+    throw e;
+  }
   try { renameSync(hubTmp, hubPath); }
   catch (e) { cleanupTemps([hubTmp, localTmp]); throw e; }
   try { renameSync(localTmp, localPath); }

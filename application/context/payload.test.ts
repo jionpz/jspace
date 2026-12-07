@@ -65,7 +65,7 @@ test("3 domains + 2 pending + 1 incident + inbox -> all populated, next-action h
   expect(r).toContain("- workspace/acme/README.md");
   expect(r).toContain("技能: jspace-use");
   // next-action: pending first, then incident, then inbox
-  expect(r).toContain("先跑 jspace pending apply 落盘 2 笔暂存写");
+  expect(r).toContain("先跑 jspace doctor --fix 落盘 2 笔暂存写");
   expect(r).toContain("处理 cron 失败: inbox-tidy[failed]");
   expect(r).toContain("inbox 有 4 份待整理");
 });
@@ -105,7 +105,7 @@ test("pre-compact emits a passive reminder + state, recommends explicit actions 
   expect(r).toContain("本提醒不自动写 gbrain"); // passive: no auto write
   expect(r).toContain("pending: 1 笔 gbrain 暂存写待落盘（asset-ingest）"); // state surfaced
   // the reminder nudges an EXPLICIT action (user-initiated apply), never auto-writes
-  expect(r).toContain("jspace pending apply"); // explicit command is the recommendation
+  expect(r).toContain("jspace doctor --fix"); // explicit command is the recommendation
   expect(r).toContain("<next-action>");
   // the write-back action rides along with the pending one, not instead of it
   expect(r).toContain("说一句「收工」触发 memory-writeback");
@@ -141,7 +141,7 @@ test("closing events: next-action is the executable write-back line, never routi
     // higher-priority state keeps its place; the write-back line comes last
     const busy = render({ ...empty, pendingCount: 2, pendingProducers: ["asset-ingest"] }, "/wb");
     const busyAction = busy.slice(busy.indexOf("<next-action>"), busy.indexOf("</next-action>"));
-    expect(busyAction.indexOf("jspace pending apply")).toBeLessThan(busyAction.indexOf("memory-writeback"));
+    expect(busyAction.indexOf("jspace doctor --fix")).toBeLessThan(busyAction.indexOf("memory-writeback"));
   }
   // session-start is unaffected: an idle workbench still gets routing advice
   const start = renderSessionStart(empty, "/wb");
@@ -245,7 +245,7 @@ test("turn: clean workbench -> empty (no noise); each state -> single-line top p
   const inbox = { ...empty, inboxCount: 3 };
   const broken = { ...empty, hubBroken: true };
 
-  expect(renderTurn({ ...pending, cronIncidents: inc.cronIncidents })).toBe("<jspace-state>pending: 2 笔暂存写待落盘（jspace pending apply）</jspace-state>");
+  expect(renderTurn({ ...pending, cronIncidents: inc.cronIncidents })).toBe("<jspace-state>pending: 2 笔暂存写待落盘（jspace doctor --fix）</jspace-state>");
   expect(renderTurn(inc)).toBe("<jspace-state>cron: x[failed] 失败未确认（jspace cron failures）</jspace-state>");
   expect(renderTurn(inbox)).toBe("<jspace-state>inbox: 3 份待整理（「整理一下 inbox」）</jspace-state>");
   expect(renderTurn(broken)).toContain("hub.json 缺失或损坏");
@@ -394,10 +394,10 @@ test("terminal pending envelopes surface manual-repair guidance instead of pendi
     pendingProducers: ["memory-writeback"],
   };
   expect(renderTurn(terminalOnly)).toContain("需人工修复而非重试");
-  expect(renderTurn(terminalOnly)).not.toContain("jspace pending apply");
+  expect(renderTurn(terminalOnly)).not.toContain("jspace doctor --fix");
   const startOnly = renderSessionStart(terminalOnly, "/wb");
   expect(startOnly).toContain("retryable=false，重试无效");
-  expect(startOnly).toContain("先跑 jspace pending list 人工处理并 ack 1 笔不可重试暂存写");
+  expect(startOnly).toContain("先跑 jspace workspace pending list 人工处理并 ack 1 笔不可重试暂存写");
 
   const mixed: WorkbenchState = {
     ...empty,
@@ -408,7 +408,7 @@ test("terminal pending envelopes surface manual-repair guidance instead of pendi
   expect(renderTurn(mixed)).toContain("2 笔待 apply，1 笔需人工修复/ack");
   const startMixed = renderSessionStart(mixed, "/wb");
   expect(startMixed).toContain("2 笔待落盘，1 笔需人工修复（retryable=false）");
-  expect(startMixed).toContain("先跑 jspace pending apply 落盘 2 笔暂存写，并用 jspace pending list 人工处理/ack 1 笔不可重试项");
+  expect(startMixed).toContain("先跑 jspace doctor --fix 落盘 2 笔暂存写，并用 jspace workspace pending list 人工处理/ack 1 笔不可重试项");
 });
 
 test("session-start renders focusedProject before domain list and stays under 4 KiB", () => {

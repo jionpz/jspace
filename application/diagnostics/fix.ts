@@ -11,7 +11,8 @@ import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 import { CONFIG_DIR } from "../../core/contracts/files.ts";
 import { filehubRefresh } from "../filehub/refresh.ts";
 import { applyPending } from "../pending/apply.ts";
-import { readEnvelopes } from "../pending/envelope.ts";
+import { readEnvelope, readEnvelopes } from "../pending/envelope.ts";
+import { reconcileIngestBySlug } from "../ingest/use-cases.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { planProjectionLinks } from "../workspace/projections.ts";
 
@@ -158,7 +159,13 @@ export async function repairWorkbench(
         detail: gs.errors?.[0] ?? "global skills sync failed",
       });
     } else {
-      const changed = gs.lines.some((l) => l.includes("created=") || l.includes("refreshed=") || l.includes("would install"));
+      const changed = gs.lines.some(
+        (l) =>
+          l.includes("created=") ||
+          l.includes("refreshed=") ||
+          l.includes("dir link ->") ||
+          l.includes("REPLACED by dir link"),
+      );
       actions.push({
         target: "~/.agents/skills",
         kind: "global_skills",
@@ -168,7 +175,7 @@ export async function repairWorkbench(
     }
   }
 
-  // 4. Replay retryable `pending` gbrain writes.
+  // 4. Replay retryable `pending` gbrain writes (and reconcile owning ingest journals).
   const staged = readEnvelopes(root).records.filter((e) => e.status === "staged");
   if (staged.length > 0) {
     if (dryRun) {
@@ -179,10 +186,25 @@ export async function repairWorkbench(
         detail: `would replay ${staged.length} retryable pending envelope(s)`,
       });
     } else {
-      const applied = await applyPending(root, deps.gbrain());
-      const okCount = applied.applied.length + applied.recovered.length;
+      const gbrain = deps.gbrain();
+      const applied = await applyPending(root, gbrain);
+      const okIds = [...applied.applied, ...applied.recovered];
+      let reconciledIngests = 0;
+      for (const id of okIds) {
+        try {
+          const env = readEnvelope(root, id);
+          if (env.producer === "asset-ingest") {
+            const rec = await reconcileIngestBySlug(root, env.slug, gbrain);
+            reconciledIngests += rec.reconciled;
+            for (const w of rec.warnings) warnings.push(`fix: ${w}`);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+      const okCount = okIds.length;
       if (applied.terminal.length > 0) {
-        warnings.push(`fix: ${applied.terminal.length} pending envelope(s) reached terminal_failed (inspect with jspace pending list)`);
+        errors.push(`fix: ${applied.terminal.length} pending envelope(s) reached terminal_failed (inspect with jspace workspace pending list)`);
       }
       if (applied.failed.length > 0) {
         warnings.push(`fix: ${applied.failed.length} pending envelope(s) still locked/transient; retry later`);
@@ -190,8 +212,8 @@ export async function repairWorkbench(
       actions.push({
         target: "pending",
         kind: "pending_replay",
-        status: okCount > 0 ? "fixed" : applied.terminal.length > 0 ? "failed" : "unchanged",
-        detail: `applied=${applied.applied.length} recovered=${applied.recovered.length} retry=${applied.failed.length} terminal=${applied.terminal.length}`,
+        status: applied.terminal.length > 0 ? "failed" : okCount > 0 ? "fixed" : "unchanged",
+        detail: `applied=${applied.applied.length} recovered=${applied.recovered.length} retry=${applied.failed.length} terminal=${applied.terminal.length}${reconciledIngests > 0 ? ` reconciled_ingest=${reconciledIngests}` : ""}`,
       });
     }
   } else {

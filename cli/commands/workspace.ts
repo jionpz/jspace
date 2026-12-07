@@ -1,12 +1,16 @@
 // cli/commands/workspace.ts — `jspace workspace` + `update` command families.
 import { existsSync, readFileSync } from "node:fs";
-import type { CommandSpec } from "../../application/commands/command.ts";
+import type { CommandSpec, CmdResult } from "../../application/commands/command.ts";
 import { workspaceDiff, workspaceUpgrade } from "../../application/workspace/workspace.ts";
 import { doctorWorkbench, type CronHealthDeps } from "../../application/diagnostics/doctor.ts";
 import { installSkills, type InstallDeps } from "../../application/skills/install.ts";
 import { removeRetiredUserSkills } from "../../application/workspace/projections.ts";
 import { pruneWorkbenchSkillsFromUserLevel, summarizePrune } from "./skill-scope.ts";
 import { resolveFilehubRoot } from "../../application/registry/filehub-lookup.ts";
+import { applyPending } from "../../application/pending/apply.ts";
+import { ackEnvelope, readEnvelope, readEnvelopes } from "../../application/pending/envelope.ts";
+import { reconcileIngestBySlug } from "../../application/ingest/use-cases.ts";
+import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { cmdUpdate } from "../update.ts";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import { BUNDLE_MANIFEST } from "../manifest.generated.ts";
@@ -159,9 +163,93 @@ const workspaceUpgradeSpec: CommandSpec = {
   handler: (ctx, args) => workspaceUpgradeHandler(ctx, args),
 };
 
+const pendingSpec: CommandSpec = {
+  name: "pending",
+  summary: "inspect, replay, or acknowledge deferred gbrain write envelopes",
+  commandArgName: "pending_command",
+  children: [
+    {
+      name: "list",
+      summary: "list pending gbrain write envelopes (staged, terminal_failed, applied, acked)",
+      features: { dir: true, json: true },
+      options: [{ name: "--all", takesValue: false, help: "include applied and acked history envelopes" }],
+      handler: (ctx, args): CmdResult => {
+        const { records, issues } = readEnvelopes(ctx.root);
+        const rows = b(args.all)
+          ? records
+          : records.filter((e) => e.status === "staged" || e.status === "terminal_failed");
+        if (b(args.json)) {
+          return {
+            lines: [],
+            data: { records: rows, issues },
+            ...(issues.length > 0 ? { exitCode: 1 } : {}),
+          };
+        }
+        const lines = rows.length
+          ? rows.map((e) => `${e.id}  [${e.status}]  ${e.producer}  ${e.slug}${e.error ? ` — ${e.error}` : ""}`)
+          : ["jspace: ok: no actionable pending writes"];
+        for (const iss of issues) lines.push(`warning: ${iss.path}: ${iss.message}`);
+        return { lines, ...(issues.length > 0 ? { exitCode: 1 } : {}) };
+      },
+    },
+    {
+      name: "apply",
+      summary: "replay staged retryable pending gbrain write envelopes",
+      features: { dir: true, json: true },
+      positionals: [{ name: "id", required: false, help: "optional envelope UUID to apply" }],
+      handler: async (ctx, args): Promise<CmdResult> => {
+        const gbrain = realGbrain();
+        const res = await applyPending(ctx.root, gbrain, optS(args.id));
+        let reconciledIngests = 0;
+        const warnings: string[] = [];
+        for (const id of [...res.applied, ...res.recovered]) {
+          try {
+            const env = readEnvelope(ctx.root, id);
+            if (env.producer === "asset-ingest") {
+              const rec = await reconcileIngestBySlug(ctx.root, env.slug, gbrain);
+              reconciledIngests += rec.reconciled;
+              warnings.push(...rec.warnings);
+            }
+          } catch {
+            /* ignore if envelope vanished */
+          }
+        }
+        const hasFailures = res.failed.length > 0 || res.terminal.length > 0;
+        if (b(args.json)) {
+          return {
+            lines: [],
+            data: { ...res, reconciled_ingests: reconciledIngests },
+            ...(warnings.length > 0 ? { warnings } : {}),
+            ...(hasFailures ? { exitCode: 1 } : {}),
+          };
+        }
+        return {
+          lines: [
+            `jspace: pending apply: applied=${res.applied.length} recovered=${res.recovered.length} retry=${res.failed.length} terminal=${res.terminal.length} skipped=${res.skipped.length}${reconciledIngests > 0 ? ` reconciled_ingest=${reconciledIngests}` : ""}`,
+          ],
+          ...(warnings.length > 0 ? { warnings } : {}),
+          ...(hasFailures ? { exitCode: 1 } : {}),
+        };
+      },
+    },
+    {
+      name: "ack",
+      summary: "acknowledge a terminal_failed pending envelope after manual repair",
+      features: { dir: true, json: true },
+      positionals: [{ name: "id", required: true, help: "pending envelope UUID" }],
+      options: [{ name: "--note", takesValue: true, metavar: "TEXT", help: "optional resolution note" }],
+      handler: (ctx, args): CmdResult => {
+        const env = ackEnvelope(ctx.root, s(args.id), optS(args.note));
+        if (b(args.json)) return { lines: [], data: env };
+        return { lines: [`jspace: ok: acknowledged pending envelope ${env.id} (${env.slug})`] };
+      },
+    },
+  ],
+};
+
 export const workspaceSpec: CommandSpec = {
   name: "workspace",
-  summary: "inspect, upgrade, wire harnesses, sync skills, or self-update jspace",
+  summary: "inspect, upgrade, wire harnesses, sync skills, manage pending writes, or self-update jspace",
   commandArgName: "workspace_command",
-  children: [workspaceDiffSpec, workspaceUpgradeSpec, updateSpec, harnessSpec, skillsSpec],
+  children: [workspaceDiffSpec, workspaceUpgradeSpec, pendingSpec, updateSpec, harnessSpec, skillsSpec],
 };

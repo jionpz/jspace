@@ -12,6 +12,7 @@ import { BUNDLE_MANIFEST } from "../../cli/manifest.generated.ts";
 import { resolvePath } from "../../cli/paths.ts";
 import { sha256Of } from "../workspace/manifest.ts";
 import { addAsset } from "./add.ts";
+import { readJournals, writeJournal } from "./journal.ts";
 
 let root: string;
 let wb: string;
@@ -208,4 +209,45 @@ test("jspace add retains non-inbox filehub source and rejects --entry on regular
   expect(r.exitCode).toBeUndefined();
   expect((r.data as { sourceRemoved: boolean }).sourceRemoved).toBe(false);
   expect(existsSync(fhExternal)).toBe(true);
+});
+
+test("jspace add supports --dry-run, --retain-source, relative _inbox path from wb, and cross-project same-bytes", async () => {
+  projectAdd(wb, "beta", undefined, undefined, false);
+  const src = join(fh, "_inbox", "shared-spec.md");
+  writeFileSync(src, "shared-spec-bytes");
+  const { deps } = fakeGbrain();
+
+  // --dry-run does not create index.md or copy file
+  const dry = await addAsset(wb, { source: "_inbox/shared-spec.md", to: "alpha", dryRun: true, json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((dry.data as { outcome: string }).outcome).toBe("dry_run");
+  expect(existsSync(join(fh, "projects", "alpha", "index.md"))).toBe(false);
+
+  // --retain-source + relative _inbox/... from wb cwd preserves inbox source
+  const resAlpha = await addAsset(wb, { source: "_inbox/shared-spec.md", to: "alpha", retainSource: true, cwd: wb, json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((resAlpha.data as { outcome: string; sourceRemoved: boolean }).outcome).toBe("committed");
+  expect((resAlpha.data as { sourceRemoved: boolean }).sourceRemoved).toBe(false);
+  expect(existsSync(src)).toBe(true);
+
+  // Same bytes into a DIFFERENT project beta succeeds (no cross-project false duplicate)
+  const resBeta = await addAsset(wb, { source: src, to: "beta", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((resBeta.data as { outcome: string; sourceRemoved: boolean }).outcome).toBe("committed");
+  expect((resBeta.data as { sourceRemoved: boolean }).sourceRemoved).toBe(true);
+  expect(existsSync(src)).toBe(false);
+});
+
+test("jspace add recovers a cleanup-pending journal when _inbox source is already gone", async () => {
+  const src = join(fh, "_inbox", "vanished.txt");
+  writeFileSync(src, "vanished-bytes");
+  const { deps } = fakeGbrain();
+  await addAsset(wb, { source: src, to: "alpha", retainSource: true, json: true }, { gbrain: deps, sleepMs: async () => {} });
+  const j = readJournals(wb).records[0]!;
+  if (j.schema_version !== 2) throw new Error("expected v2");
+  // Simulate crash right after unlink before writing committed.
+  writeJournal(wb, { ...j, status: "failed", failedStep: "committed", failureReason: "source cleanup pending" });
+  rmSync(src, { force: true });
+
+  const recovered = await addAsset(wb, { source: "_inbox/vanished.txt", to: "alpha", cwd: wb, json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(recovered.exitCode).toBeUndefined();
+  expect((recovered.data as { outcome: string }).outcome).toBe("committed");
+  expect(readJournals(wb).records[0]!.status).toBe("committed");
 });

@@ -1,6 +1,6 @@
 // application/lock.ts — O_EXCL file lock primitives and workbench/pending/ingest mutation locks.
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fail } from "../core/shared/errors.ts";
 
@@ -11,21 +11,43 @@ export interface LockFs {
   readFileSync: (p: string) => string;
   statSync: (p: string) => { mtimeMs: number };
   unlinkSync: (p: string) => void;
+  renameSync?: (oldPath: string, newPath: string) => void;
   existsSync: (p: string) => boolean;
   now: () => number;
 }
 export interface ExclusiveLock { readonly held: boolean; release: () => void; }
-export interface MutationLockDeps { fs?: LockFs; now?: () => number; token?: string; }
+export interface MutationLockDeps {
+  fs?: LockFs;
+  now?: () => number;
+  token?: string;
+  retryDelaysMs?: readonly number[];
+  sleepMs?: (ms: number) => Promise<void>;
+}
 
 export const MUTATION_LOCK_STALE_MS = 30_000;
 export const PENDING_MUTATION_LOCK_STALE_MS = 120_000;
 export const INGEST_MUTATION_LOCK_STALE_MS = 120_000;
 
-const realFs: LockFs = { openSync, writeSync, closeSync, readFileSync: (p) => readFileSync(p, "utf-8"), statSync, unlinkSync, existsSync, now: Date.now };
+const realFs: LockFs = { openSync, writeSync, closeSync, readFileSync: (p) => readFileSync(p, "utf-8"), statSync, unlinkSync, renameSync, existsSync, now: Date.now };
 const isEexist = (e: unknown): boolean => (e as { code?: string; message?: string })?.code === "EEXIST" || String((e as { message?: string })?.message ?? "").includes("EEXIST");
+const REAL_TOKEN_RE = /^(\d+):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+function isDeadLocalHolder(token: string): boolean {
+  const m = REAL_TOKEN_RE.exec(token.trim());
+  if (!m) return false;
+  const pid = Number(m[1]);
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
 
 export function acquireLock(path: string, token: string, staleMs: number, fs: LockFs = realFs): ExclusiveLock | null {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     let created = false, fd: number | undefined;
     try {
       fd = fs.openSync(path, "wx"); created = true; fs.writeSync(fd, token);
@@ -35,8 +57,24 @@ export function acquireLock(path: string, token: string, staleMs: number, fs: Lo
       };
     } catch (e) {
       if (!isEexist(e)) { if (created) try { fs.unlinkSync(path); } catch { /* gone */ } throw e; }
-      try { if (fs.now() - fs.statSync(path).mtimeMs < staleMs) return null; fs.unlinkSync(path); }
-      catch { return null; }
+      try {
+        const age = fs.now() - fs.statSync(path).mtimeMs;
+        const holder = fs.readFileSync(path);
+        const deadPid = fs.renameSync !== undefined && isDeadLocalHolder(holder);
+        if (age < staleMs && !deadPid) return null;
+        if (fs.renameSync) {
+          // Atomic rename reclaim prevents two concurrent reclaimers from unlinking a winner's fresh lock.
+          const reclaimPath = `${path}.reclaim.${randomUUID()}`;
+          fs.renameSync(path, reclaimPath);
+          try { fs.unlinkSync(reclaimPath); } catch { /* ignore */ }
+        } else {
+          if (fs.readFileSync(path) !== holder) continue;
+          fs.unlinkSync(path);
+        }
+      } catch {
+        // If another reclaimer moved/unlinked it first, retry openSync("wx") cleanly.
+        continue;
+      }
     } finally {
       if (fd !== undefined) try { fs.closeSync(fd); } catch { /* ignore */ }
     }
@@ -52,14 +90,30 @@ export const pendingMutationLockPath = (root: string): string => join(root, ".js
 export const ingestMutationLockPath = (root: string): string => join(root, ".jspace", "state", "locks", "ingest.lock");
 
 const held = new Set<string>();
-function acquireMut(lockPath: string, key: string, noun: string, staleMs: number, deps: MutationLockDeps): ExclusiveLock {
+function tryAcquireMut(lockPath: string, key: string, noun: string, staleMs: number, deps: MutationLockDeps): ExclusiveLock | null {
   mkdirSync(dirname(lockPath), { recursive: true });
   if (held.has(lockPath)) throw new Error(`internal: nested ${noun} mutation lock for ${key}`);
   const fs = deps.fs ?? realFs;
   const lock = acquireLockWithClock(lockPath, deps.token ?? `${process.pid}:${randomUUID()}`, staleMs, deps.now ?? fs.now, fs);
-  if (!lock) fail(`another jspace process is modifying this ${noun} (lock: ${lockPath}); retry after stale timeout (${staleMs / 1000}s)`);
-  held.add(lockPath);
+  if (lock) held.add(lockPath);
   return lock;
+}
+
+function acquireMut(lockPath: string, key: string, noun: string, staleMs: number, deps: MutationLockDeps): ExclusiveLock {
+  const lock = tryAcquireMut(lockPath, key, noun, staleMs, deps);
+  if (!lock) fail(`another jspace process is modifying this ${noun} (lock: ${lockPath}); retry after stale timeout (${staleMs / 1000}s)`);
+  return lock;
+}
+
+async function acquireMutAsync(lockPath: string, key: string, noun: string, staleMs: number, deps: MutationLockDeps): Promise<ExclusiveLock> {
+  const delays = deps.retryDelaysMs ?? (deps.fs ? [] : [25, 50]);
+  const sleep = deps.sleepMs ?? defaultSleep;
+  for (let i = 0; i <= delays.length; i++) {
+    const lock = tryAcquireMut(lockPath, key, noun, staleMs, deps);
+    if (lock) return lock;
+    if (i < delays.length) await sleep(delays[i]!);
+  }
+  fail(`another jspace process is modifying this ${noun} (lock: ${lockPath}); retry after stale timeout (${staleMs / 1000}s)`);
 }
 
 const withLockSync = <T>(lockPath: string, key: string, noun: string, staleMs: number, fn: () => T, deps: MutationLockDeps): T => {
@@ -67,7 +121,7 @@ const withLockSync = <T>(lockPath: string, key: string, noun: string, staleMs: n
   try { return fn(); } finally { lock.release(); held.delete(lockPath); }
 };
 const withLockAsync = async <T>(lockPath: string, key: string, noun: string, staleMs: number, fn: () => Promise<T>, deps: MutationLockDeps): Promise<T> => {
-  const lock = acquireMut(lockPath, key, noun, staleMs, deps);
+  const lock = await acquireMutAsync(lockPath, key, noun, staleMs, deps);
   try { return await fn(); } finally { lock.release(); held.delete(lockPath); }
 };
 

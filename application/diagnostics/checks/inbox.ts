@@ -1,11 +1,11 @@
 // application/diagnostics/checks/inbox.ts — filehub, pending, ingest, and domain health checks.
-import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { readWorkbenchState } from "../../../adapters/fs/workbench-state.ts";
 import type { RegistryDiagnostic } from "../../../core/contracts/diagnostics.ts";
 import type { HubV1 } from "../../../core/contracts/hub.ts";
 import { primaryPathForResourceType, resolveEffectiveRegistry } from "../../../core/registry/effective.ts";
-import { readJournals } from "../../ingest/journal.ts";
+import { isCleanupPending, readJournals } from "../../ingest/journal.ts";
 import { readEnvelopes } from "../../pending/envelope.ts";
 import { FILEHUB_CONTRACT_VERSION, inspectFilehubContractBlock, parseFilehubContractVersion } from "../../registry/filehub-block.ts";
 import { countInbox, inboxBlockersPath, locateInbox, readInboxBlockers } from "../../registry/inbox.ts";
@@ -57,7 +57,8 @@ export function checkInbox(reads: WorkbenchReads): RegistryDiagnostic[] {
   }
 
   const now = Date.now();
-  const registered = new Set((reads.hub.status === "ok" ? reads.hub.value.projects ?? [] : []).map((p) => p.asset_rel_path));
+  const registered = (reads.hub.status === "ok" ? reads.hub.value.projects ?? [] : []).map((p) => p.asset_rel_path.replace(/\/+$/, ""));
+  const isRegisteredDir = (rel: string): boolean => registered.some((rp) => rp === rel || rp.startsWith(`${rel}/`));
   const projectsDir = join(fhRoot, "projects");
   const pNames = probeDir(projectsDir) === "dir" ? safeReaddir(projectsDir) : null;
   if (pNames === null && probeDir(projectsDir) === "dir") {
@@ -67,7 +68,7 @@ export function checkInbox(reads: WorkbenchReads): RegistryDiagnostic[] {
     const dirs = pNames.filter((n) => !n.startsWith(".")).map((n) => ({ name: n, abs: join(projectsDir, n) })).filter(({ abs }) => probeDir(abs) === "dir");
     pushCapped(
       diags,
-      dirs.filter(({ name }) => !registered.has(`projects/${name}`)).map(({ name }) => name),
+      dirs.filter(({ name }) => !isRegisteredDir(`projects/${name}`)).map(({ name }) => name),
       (name) => ({ severity: "info", code: "registry.project_unlinked", path: `filehub.projects.${name}`, message: `filehub project ${name} is not registered in hub.json; register via "jspace project add <id> --asset-rel-path projects/${name}"` }),
       (shown, total) => ({ severity: "info", code: "registry.project_unlinked", path: "filehub.projects", message: `filehub: ${total} project(s) under projects/ unregistered in hub.json (first ${shown} shown)` }),
     );
@@ -100,13 +101,17 @@ export function checkInboxBlockers(root: string): RegistryDiagnostic[] {
     return diags;
   }
   const inbox = locateInbox(root);
-  if (inbox !== null && read.snapshot.inboxRoot !== inbox) {
-    diags.push({ severity: "info", code: "filehub.inbox_blockers_inbox_mismatch", path: "filehub.state.inbox_blockers", message: `inbox blocker snapshot belongs to ${read.snapshot.inboxRoot}, not ${inbox}; cached decisions are not applied` });
+  let canonicalInbox = inbox;
+  if (inbox !== null) {
+    try { canonicalInbox = realpathSync(inbox); } catch { /* keep unresolved path */ }
+  }
+  if (canonicalInbox !== null && read.snapshot.inboxRoot !== canonicalInbox && read.snapshot.inboxRoot !== inbox) {
+    diags.push({ severity: "info", code: "filehub.inbox_blockers_inbox_mismatch", path: "filehub.state.inbox_blockers", message: `inbox blocker snapshot belongs to ${read.snapshot.inboxRoot}, not ${canonicalInbox}; cached decisions are not applied` });
   }
   return diags;
 }
 
-const UPGRADE_HINT = "jspace filehub upgrade";
+const UPGRADE_HINT = "jspace project filehub upgrade";
 
 export function checkFilehubContract(reads: WorkbenchReads): RegistryDiagnostic[] {
   const diags: RegistryDiagnostic[] = [], fhRoot = resolveFhRoot(reads);
@@ -138,31 +143,50 @@ export function checkFilehubContract(reads: WorkbenchReads): RegistryDiagnostic[
 export function checkPending(root: string): RegistryDiagnostic[] {
   const diags: RegistryDiagnostic[] = [], envRead = readEnvelopes(root);
   for (const iss of envRead.issues) diags.push({ severity: "warning", code: "pending.decode", path: `pending.${iss.path}`, message: `pending envelope unreadable: ${iss.message}` });
-  const n = envRead.records.filter((e) => e.status === "staged" || e.status === "terminal_failed").length;
-  if (n > 0) diags.push({ severity: "warning", code: "pending.applies", path: join(root, ".jspace", "state", "pending"), message: `workbench: ${n} actionable pending gbrain write(s); run "jspace doctor --deep --fix"` });
+  const staged = envRead.records.filter((e) => e.status === "staged").length;
+  const terminal = envRead.records.filter((e) => e.status === "terminal_failed").length;
+  if (staged > 0) diags.push({ severity: "warning", code: "pending.applies", path: join(root, ".jspace", "state", "pending"), message: `workbench: ${staged} retryable pending gbrain write(s); run "jspace doctor --deep --fix"` });
+  if (terminal > 0) diags.push({ severity: "warning", code: "pending.terminal", path: join(root, ".jspace", "state", "pending"), message: `workbench: ${terminal} terminal_failed pending write(s) requiring manual repair; run "jspace workspace pending list"` });
   return diags;
 }
 
 export function checkIngest(root: string): RegistryDiagnostic[] {
-  return readJournals(root).issues.map((iss) => ({ severity: "warning", code: "ingest.journal_decode", path: `ingest.${iss.path}`, message: `ingest journal unreadable: ${iss.message}` }));
+  const { records, issues } = readJournals(root);
+  const diags: RegistryDiagnostic[] = issues.map((iss) => ({
+    severity: "warning",
+    code: "ingest.journal_decode",
+    path: `ingest.${iss.path}`,
+    message: `ingest journal unreadable: ${iss.message}`,
+  }));
+  for (const j of records) {
+    if (j.status === "committed") continue;
+    if (j.status === "failed" && j.failureReason === "rolled back" && !isCleanupPending(j)) continue;
+    diags.push({
+      severity: "warning",
+      code: "ingest.journal_stuck",
+      path: `ingest.${j.id}`,
+      message: `ingest journal ${j.id} (${j.slug}) is ${j.status}${j.failedStep ? `:${j.failedStep}` : ""}${j.failureReason ? ` — ${j.failureReason}` : ""}; re-run "jspace add" or "jspace doctor --fix"`,
+    });
+  }
+  return diags;
 }
 
 export function checkDomains(root: string, hub: HubV1 | null): RegistryDiagnostic[] {
   const diags: RegistryDiagnostic[] = [], now = Date.now(), registered = new Set((hub?.domains ?? []).map((d) => d.path));
   for (const d of hub?.domains ?? []) {
     const p = join(root, d.path);
-    if (!existsSync(p) || !statSync(p).isDirectory()) continue;
+    if (probeDir(p) !== "dir") continue;
     const last = lastActivityMs(p, { stopWhenNewerThan: now - DOMAIN_DORMANT_DAYS * 86_400_000 });
     if (last && (now - last) / 86_400_000 >= DOMAIN_DORMANT_DAYS) {
       diags.push({ severity: "info", code: "domain.dormant", path: `domain.${d.id}`, message: `domain ${d.path} untouched in ${Math.round((now - last) / 86_400_000)}d (>=${DOMAIN_DORMANT_DAYS}d)` });
     }
   }
   const ws = join(root, "workspace");
-  if (existsSync(ws) && statSync(ws).isDirectory()) {
-    for (const n of readdirSync(ws)) {
+  if (probeDir(ws) === "dir") {
+    for (const n of safeReaddir(ws) ?? []) {
       if (n.startsWith(".")) continue;
       const p = join(ws, n);
-      if (!statSync(p).isDirectory()) continue;
+      if (probeDir(p) !== "dir") continue;
       const rel = `workspace/${n}`;
       if (![...registered].some((rp) => rp === rel || rp.startsWith(`${rel}/`))) {
         diags.push({ severity: "warning", code: "domain.unregistered", path: `domain.${n}`, message: `${rel} is not registered in hub.json; run "jspace project domain add" or remove stale dir` });

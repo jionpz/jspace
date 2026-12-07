@@ -100,7 +100,9 @@ export function beginIngest(root: string, plan: IngestPlan, ops: IngestFileOps):
       throw new Error(`ingest: source not found: ${plan.source}`);
     }
     const sourceHash = sha256File(plan.source);
-    const committed = journals.find((j) => j.status === "committed" && j.sourceHash === sourceHash);
+    const committed = journals.find(
+      (j) => j.status === "committed" && j.sourceHash === sourceHash && j.ownerKind === plan.ownerKind && j.ownerId === plan.ownerId,
+    );
     if (committed) return { kind: "duplicate", journal: committed };
     const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source && j.sourceHash === sourceHash);
     if (cleanup) return { kind: "cleanup-pending", journal: cleanup };
@@ -152,7 +154,12 @@ export async function advanceIngest(root: string, id: string, step: "gbrain" | "
 }
 
 export function completeIngest(
-  root: string, id: string, ops: IngestFileOps, write: JournalWriter = writeJournal, refreshedGbrainEvidence?: IngestGbrainEvidence,
+  root: string,
+  id: string,
+  ops: IngestFileOps,
+  write: JournalWriter = writeJournal,
+  refreshedGbrainEvidence?: IngestGbrainEvidence,
+  opts: { retainSource?: boolean; externalSource?: boolean } = {},
 ): CompleteResult {
   return withIngestMutationLock(root, () => {
     const j = readJournalV2(root, id), cleanupPending = isCleanupPending(j);
@@ -186,20 +193,23 @@ export function completeIngest(
       }
     } catch (err) { return block(`index ${j.indexPath} unreadable: ${(err as Error).message}`); }
 
-    if (existsSync(j.source)) {
-      try { if (sha256File(j.source) !== j.sourceHash) return block(`inbox source changed after begin (${j.source}); both copies were preserved`); }
-      catch (err) { return block(`inbox source unreadable: ${(err as Error).message}`); }
-    } else if (!cleanupPending) {
-      return block(`inbox source disappeared before verified cleanup (${j.source}); target preserved`);
+    const skipSourceCleanup = opts.retainSource === true || opts.externalSource === true;
+    if (!skipSourceCleanup) {
+      if (existsSync(j.source)) {
+        try { if (sha256File(j.source) !== j.sourceHash) return block(`inbox source changed after begin (${j.source}); both copies were preserved`); }
+        catch (err) { return block(`inbox source unreadable: ${(err as Error).message}`); }
+      } else if (!cleanupPending) {
+        return block(`inbox source disappeared before verified cleanup (${j.source}); target preserved`);
+      }
     }
 
     let pending = j;
-    if (!cleanupPending) {
+    if (!cleanupPending && !skipSourceCleanup) {
       pending = withStamp({ ...j, gbrainEvidence: gb, status: "failed", failedStep: "committed", failureReason: "source cleanup pending" });
       try { write(root, pending); }
       catch (err) { throw new Error(`ingest ${id}: could not record cleanup-pending: ${(err as Error).message}`); }
     }
-    if (existsSync(pending.source)) {
+    if (!skipSourceCleanup && existsSync(pending.source)) {
       try { ops.unlink(pending.source); }
       catch (err) {
         const rec = withStamp({ ...pending, failureReason: `source cleanup pending: ${(err as Error).message}` });

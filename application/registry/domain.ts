@@ -14,7 +14,7 @@ import { cleanTags, confinedWithin, findIndex, isWithin } from "./helpers.ts";
 
 const PURGE_TRASH_SEGS = [CONFIG_DIR, "state", "trash"] as const;
 const TRASH_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-export const DEFAULT_DOMAIN_PURPOSE = "本域由 jspace domain add 创建，尚未填充用途；请按需补充管理方式/工作流。";
+export const DEFAULT_DOMAIN_PURPOSE = "本域由 jspace project domain add 创建，尚未填充用途；请按需补充管理方式/工作流。";
 
 const DOMAIN_PROJECTS_SECTION = `\n## 本域进行中的项目\n\n| 项目 | 资产目录 | 状态 |\n|---|---|---|\n| <项目id> | filehub/projects/<项目>/ | 进行中 |\n\n> 跟踪新项目三步(资产协议,见工作台 README「资产管理」):\n> ① 资产层建 filehub/projects/<项目>/index.md(dashboard);\n> ② 本表挂一行;\n> ③ 记忆层建实体(gbrain,记录项目事实与指针)。\n`;
 
@@ -31,7 +31,7 @@ export function writeDomainSkeleton(domainDir: string, domainId: string, purpose
   mkdirSync(domainDir, { recursive: true });
   const readme = join(domainDir, "README.md");
   if (!existsSync(readme)) {
-    writeFileSync(readme, `# ${domainId} domain\n\n本域由 jspace domain add 创建，尚未填充内容；请按需补充管理方式/工作流。\n${DOMAIN_PROJECTS_SECTION}`, "utf-8");
+    writeFileSync(readme, `# ${domainId} domain\n\n本域由 jspace project domain add 创建，尚未填充内容；请按需补充管理方式/工作流。\n${DOMAIN_PROJECTS_SECTION}`, "utf-8");
     created.push(readme);
   }
   const meta = join(domainDir, "domain.json");
@@ -77,6 +77,8 @@ export function domainRemove(root: string, id: string, purge: boolean, dryRun: b
     if (index === null) fail(`no such domain: ${id}`);
     const refs = hub.resources.filter((r) => r.domain === id).map((r) => r.id);
     if (refs.length) fail(`domain ${id} is referenced by resources: ${refs.join(", ")} (remove them first)`);
+    const projRefs = hub.projects.filter((p) => p.domain === id).map((p) => p.id);
+    if (projRefs.length) fail(`domain ${id} is referenced by projects: ${projRefs.join(", ")} (reassign or remove them first)`);
     const domainPath = hub.domains[index]!.path;
     let purgeTarget: { domainDir: string; realDir: string } | undefined;
     if (purge) {

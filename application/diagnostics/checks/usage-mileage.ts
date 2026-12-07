@@ -19,7 +19,7 @@ export function checkUsageMileageLedger(root: string): RegistryDiagnostic[] {
       severity: "info",
       code: "usage.mileage_ledger_missing",
       path: "usage.mileage",
-      message: `M7 evidence ledger not initialized — copy the bundled template to ${LEDGER} (gitignored) and fill real paths/dates; protocol: ~/.agents/skills/jspace-use/references/usage-mileage.md`,
+      message: `M7 evidence ledger not initialized — copy the bundled template to ${LEDGER} (gitignored) and fill real paths/dates; protocol: .jspace/skills/jspace-use/references/usage-mileage.md`,
     },
   ];
 }

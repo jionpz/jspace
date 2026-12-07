@@ -13,7 +13,7 @@ import { fail } from "../../core/shared/errors.ts";
 import type { CmdResult } from "../commands/command.ts";
 import { ensureCurrentIndexRow, isCurrentOwnershipLine, ownerRootFromIndexPath, ownershipRowMatchIssue, parseCurrentOwnershipLine, type ExpectedOwnershipRow } from "../filehub/index-parse.ts";
 import { isBundleMetadataPath, isRestrictedPath } from "../filehub/path-policy.ts";
-import { withPendingMutationLock } from "../lock.ts";
+import { withIngestMutationLock, withPendingMutationLock } from "../lock.ts";
 import { applyPending } from "../pending/apply.ts";
 import { readEnvelopes, stageEnvelope } from "../pending/envelope.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
@@ -21,14 +21,14 @@ import { confinedWithin, resolveRealPath } from "../registry/helpers.ts";
 import { localStamp } from "../time.ts";
 import { sha256Of } from "../workspace/manifest.ts";
 import { beginBundleIngest, completeBundleIngest, prepareBundlePlan, recordBundleGbrainCheckpoint, recordBundleIndexCheckpoint, runCreatedBundleCopy } from "./bundle.ts";
-import { advanceIngest, beginIngest, completeIngest, completeRetryCommand, isCleanupPending, readJournal, type IngestFileOps } from "./journal.ts";
+import { advanceIngest, beginIngest, completeIngest, completeRetryCommand, isCleanupPending, readJournal, readJournals, writeJournal, type IngestFileOps } from "./journal.ts";
 
 export interface IngestBeginArgs {
   file: string; target: string; slug: string; ownerKind: IngestOwnerKind; ownerId: string;
   indexLine: string; bundle?: boolean; entry?: string;
 }
 export interface IngestRunArgs extends IngestBeginArgs {
-  pageFile?: string; pageContent?: string; allowExternalSource?: boolean;
+  pageFile?: string; pageContent?: string; allowExternalSource?: boolean; retainSource?: boolean;
   origin?: GbrainContentOrigin; expectedRevision?: string; json?: boolean;
 }
 export interface IngestRunDeps { gbrain?: GbrainDeps; sleepMs?: (ms: number) => Promise<void>; }
@@ -99,10 +99,17 @@ function prepareValidatedPlan(root: string, fh: string, args: IngestBeginArgs, a
   let source: string;
   if (allowExternal) {
     const abs = isAbsolute(args.file) ? args.file : resolve(args.file);
-    let st: ReturnType<typeof lstatSync>;
-    try { st = lstatSync(abs); } catch { fail(`source does not exist: ${args.file}`); }
-    if (st.isSymbolicLink()) fail(`source must not be a symlink: ${args.file}`);
-    source = resolveRealPath(abs);
+    const cleanupMatch = !existsSync(abs)
+      ? readJournals(root).records.find((j) => isCleanupPending(j) && j.source === abs && j.ownerId === args.ownerId)
+      : undefined;
+    if (cleanupMatch) {
+      source = cleanupMatch.source;
+    } else {
+      let st: ReturnType<typeof lstatSync>;
+      try { st = lstatSync(abs); } catch { fail(`source does not exist: ${args.file}`); }
+      if (st.isSymbolicLink()) fail(`source must not be a symlink: ${args.file}`);
+      source = resolveRealPath(abs);
+    }
   } else {
     const inbox = confinedWithin(join(fh, "_inbox"), fh);
     const confined = inbox ? confinedWithin(resolve(args.file), inbox) : null;
@@ -267,9 +274,25 @@ async function ensureGbrainStep(
     }
   }
   if (!resolved) {
-    const requestId = crypto.randomUUID(), origin: GbrainContentOrigin = args.origin ?? "inferred";
+    let requestId: string = j.gbrainRequestId ?? "";
+    if (requestId) {
+      const priorRec = await gbrain.getWriteRequest(requestId);
+      if (priorRec.ok && priorRec.receipt.state === "committed") resolved = true;
+    }
+    if (!resolved) {
+      requestId = requestId || crypto.randomUUID();
+      if (j.gbrainRequestId !== requestId) {
+        withIngestMutationLock(root, () => {
+          const cur = readJournal(root, j.id);
+          if (cur.status === "staged" && !cur.gbrainRequestId) {
+            writeJournal(root, { ...cur, gbrainRequestId: requestId, updatedAt: localStamp() });
+          }
+        });
+      }
+    }
+    const origin: GbrainContentOrigin = args.origin ?? "inferred";
     let lastError = "unknown gbrain error";
-    for (let i = 0; i <= RETRY_DELAYS_MS.length; i++) {
+    for (let i = 0; !resolved && i <= RETRY_DELAYS_MS.length; i++) {
       if (i > 0) {
         await sleepMs(RETRY_DELAYS_MS[i - 1]!);
         const rec = await gbrain.getWriteRequest(requestId);
@@ -348,7 +371,8 @@ export async function ingestRun(root: string, args: IngestRunArgs, deps: IngestR
     if (begin.kind === "target-exists") return errResult(`ingest target already exists: ${plan.target}`, [`jspace: ingest conflict: target already exists: ${plan.target}`], json, { outcome: "target_exists", target: plan.target });
     if (begin.kind === "duplicate") return { lines: json ? [] : [`jspace: ok: already ingested (${begin.journal.id})`], ...(json ? { data: { outcome: "duplicate", journalId: begin.journal.id } } : {}) };
     if (begin.kind === "failed") return errResult(`ingest ${begin.journal.id} is already failed`, [`jspace: ingest ${begin.journal.id}: failed`], json, { outcome: "failed", journalId: begin.journal.id, failedStep: begin.journal.failedStep });
-    journal = begin.journal;
+    if (begin.kind === "cleanup-pending") journal = begin.journal;
+    else journal = begin.journal;
   }
 
   const pageContent = stampFrontmatter(rawPage, journal, fh);
@@ -378,11 +402,78 @@ export async function ingestRun(root: string, args: IngestRunArgs, deps: IngestR
       return { lines: json ? [] : [`jspace: ok: ingest ${journal.id} -> committed`, `  slug=${journal.slug} index=${journal.indexPath}`, `  source_retained: ${done.journal.source}`], ...(json ? { data } : {}) };
     }
     if ("assetKind" in refreshed) fail(`ingest ${journal.id}: schema-2 cannot carry bundle evidence`);
-    const done = completeIngest(root, journal.id, ops, undefined, refreshed);
+    const retainSource = args.retainSource === true;
+    const done = completeIngest(root, journal.id, ops, undefined, refreshed, {
+      retainSource,
+      externalSource: !sourceInsideInbox,
+    });
     if (done.kind === "blocked") return errResult(`ingest ${journal.id}: ${done.error.message}`, [`jspace: ingest ${journal.id}: blocked: ${done.error.message}`], json, { outcome: "blocked", journalId: journal.id, reason: done.error.message });
     if (done.kind === "cleanup-pending") return errResult(`ingest ${journal.id}: source cleanup failed: ${done.error.message}`, [`jspace: ingest ${journal.id}: cleanup pending; ${completeRetryCommand(journal.id)}`], json, { outcome: "cleanup_pending", journalId: journal.id, retry: completeRetryCommand(journal.id) });
-    const data = { outcome: "committed", journalId: journal.id, status: "committed", owner: `${journal.ownerKind}:${journal.ownerId}`, slug: journal.slug, indexPath: journal.indexPath, target: journal.target, sourceRemoved: sourceInsideInbox };
-    return { lines: json ? [] : [`jspace: ok: ingest ${journal.id} -> committed`, `  slug=${journal.slug} index=${journal.indexPath} target=${journal.relPath}`], ...(json ? { data } : {}) };
+    const sourceRemoved = sourceInsideInbox && !retainSource;
+    const data = { outcome: "committed", journalId: journal.id, status: "committed", owner: `${journal.ownerKind}:${journal.ownerId}`, slug: journal.slug, indexPath: journal.indexPath, target: journal.target, sourceRemoved, sourceRetained: !sourceRemoved };
+    return { lines: json ? [] : [`jspace: ok: ingest ${journal.id} -> committed`, `  slug=${journal.slug} index=${journal.indexPath} target=${journal.relPath}${!sourceRemoved ? " (source retained)" : ""}`], ...(json ? { data } : {}) };
   }
   fail(`ingest ${journal.id}: unexpected journal state ${journal.status}`);
+}
+
+export async function reconcileIngestBySlug(
+  root: string,
+  slug: string,
+  gbrain: GbrainDeps,
+): Promise<{ reconciled: number; warnings: string[] }> {
+  const fh = resolveFilehubRoot(root);
+  if (!fh || !existsSync(fh)) return { reconciled: 0, warnings: [] };
+  const fhReal = resolveRealPath(fh);
+  const inbox = confinedWithin(join(fhReal, "_inbox"), fhReal);
+  const matching = readJournals(root).records.filter(
+    (j) => j.slug === slug && (j.status === "staged" || j.status === "gbrain" || j.status === "index" || isCleanupPending(j)),
+  );
+  let reconciled = 0;
+  const warnings: string[] = [];
+  for (let journal of matching) {
+    try {
+      const sourceInsideInbox = inbox !== null && confinedWithin(journal.source, inbox) !== null;
+      const ops = filehubOps(root, !sourceInsideInbox);
+      const expRel = expectedPageRelPath(journal, fhReal);
+      const expectedRow: ExpectedOwnershipRow = { ownerRoot: ownerRootFromIndexPath(journal.indexPath), relPath: expRel, slug: journal.slug };
+      if (journal.status === "staged") {
+        const ev = await verifyGbrainPage(journal, gbrain, fhReal);
+        if (journal.schema_version === 3) {
+          if (!("assetKind" in ev) || ev.assetKind !== "bundle") throw new Error("missing bundle fields");
+          recordBundleGbrainCheckpoint(root, journal.id, ev);
+        } else {
+          await advanceIngest(root, journal.id, "gbrain", () => Promise.resolve(ev));
+        }
+        journal = readJournal(root, journal.id);
+      }
+      if (journal.status === "gbrain") {
+        writeConfinedIndex(fhReal, journal.indexPath, journal.indexEntry, expectedRow);
+        const verifyIdx = (r: IngestJournal): IngestIndexEvidence => {
+          const c = ops.readIndex(r.indexPath);
+          if (!isCurrentOwnershipLine(c, r.indexEntry, expectedRow)) throw new Error(`index ${r.indexPath} missing planned row`);
+          return { verifiedAt: localStamp(), path: r.indexPath, contentHash: createHash("sha256").update(c).digest("hex"), line: r.indexEntry };
+        };
+        if (journal.schema_version === 3) recordBundleIndexCheckpoint(root, journal.id, verifyIdx(journal));
+        else await advanceIngest(root, journal.id, "index", (r) => Promise.resolve(verifyIdx(r)));
+        journal = readJournal(root, journal.id);
+      }
+      if (journal.status === "index" || isCleanupPending(journal)) {
+        const refreshed = await verifyGbrainPage(journal, gbrain, fhReal);
+        if (journal.schema_version === 3) {
+          if (!("assetKind" in refreshed) || refreshed.assetKind !== "bundle") throw new Error("missing bundle fields");
+          const done = completeBundleIngest(root, journal.id, fhReal, ops.readIndex, refreshed);
+          if (done.kind === "blocked") warnings.push(`ingest ${journal.id}: ${done.error.message}`);
+          else reconciled++;
+        } else {
+          if ("assetKind" in refreshed) throw new Error("schema-2 cannot carry bundle evidence");
+          const done = completeIngest(root, journal.id, ops, undefined, refreshed, { externalSource: !sourceInsideInbox });
+          if (done.kind !== "committed") warnings.push(`ingest ${journal.id}: ${done.error.message}`);
+          else reconciled++;
+        }
+      }
+    } catch (e) {
+      warnings.push(`ingest ${journal.id} reconcile failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return { reconciled, warnings };
 }
