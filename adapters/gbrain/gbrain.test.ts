@@ -86,6 +86,19 @@ test("Morning Note preview distinguishes empty, capped, backlogged, and invalid 
   expect(await preview(note([noteQuestion, noteQuestion]))).toMatchObject({ ok: false, code: "schema_error" });
   expect(await preview(note([noteQuestion, { ...noteQuestion, id: "105" }]), 1)).toMatchObject({ ok: false, code: "schema_error" });
   expect(await preview({ ok: true })).toMatchObject({ ok: false, code: "schema_error" });
+  for (const payload of [
+    { ...note([]), window: { since: "not a date", default: true } },
+    note([], { count: -2 }),
+    note([{ kind: "fact_added", state: "pending" }]),
+    note([{ ...noteQuestion, state: "pnding" }]),
+    note([{ ...noteQuestion, created_at: "1" }]),
+    note([{ ...noteQuestion, created_at: "2026-02-30T06:00:00.000Z" }]),
+    note([{ ...noteQuestion, evidence: [{ source_id: "work" }] }]),
+    note([{ ...noteQuestion, evidence: [{ source_id: "work", slug: "project/keel/state", proposal_id: 9 }] }]),
+    note([{ ...noteQuestion, evidence: [{ source_id: "work", fact_id: "not-a-native-id" }] }]),
+  ]) {
+    expect(await preview(payload)).toMatchObject({ ok: false, code: "schema_error" });
+  }
 });
 
 test("getPage calls get_page with include_content and parses the typed page", async () => {

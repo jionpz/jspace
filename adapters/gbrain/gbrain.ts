@@ -1,8 +1,8 @@
 import { spawnProcess, type SpawnOpts, type SpawnResult } from "../process/spawn.ts";
 import type {
   GbrainDeps, GbrainBacklinksResult, GbrainErrorCode, GbrainFailure,
-  GbrainListCursor, GbrainListResult, GbrainListRow, GbrainPageResult,
-  GbrainLearnedResult, GbrainMorningNote, GbrainPutResult, GbrainWriteRequestResult,
+  GbrainLearnedQuestion, GbrainLearnedResult, GbrainListCursor, GbrainListResult, GbrainListRow,
+  GbrainMorningNote, GbrainPageResult, GbrainPutResult, GbrainWriteRequestResult,
 } from "../../core/contracts/gbrain.ts";
 
 export type { GbrainDeps };
@@ -112,27 +112,50 @@ function parseBacklinks(raw: unknown): GbrainBacklinksResult {
   return { ok: true, rows, total: num(c, "total") ?? rows.length, truncated: c.truncated === true, ...(typeof c.cursor === "string" ? { cursor: c.cursor } : {}), coverage };
 }
 
+const LEARNED_STATES = new Set(["pending", "kept", "undone", "answered", "expired"]);
+const LEARNED_KINDS = new Set(["conflict_found", "duplicate_to_confirm", "promise_found", "fact_added", "page_filled", "you_wrote"]);
+const LEARNED_REFERENCE_IDS = ["proposal_id", "fact_id", "loop_id", "version_id"] as const;
+const nonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const nativeId = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]*$/.test(value);
+
+function validTimestamp(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+function isLearnedReference(ref: unknown): ref is Record<string, unknown> {
+  return isRecord(ref) && nonEmptyString(ref.source_id) &&
+    (ref.slug === undefined || nonEmptyString(ref.slug)) &&
+    LEARNED_REFERENCE_IDS.every((key) => ref[key] === undefined || nativeId(ref[key])) &&
+    (ref.slug !== undefined || LEARNED_REFERENCE_IDS.some((key) => ref[key] !== undefined));
+}
+
 function parseLearned(raw: unknown, sourceId: string, limit: number): GbrainLearnedResult {
   if (!isRecord(raw) || !Array.isArray(raw.items) || raw.count !== raw.items.length || raw.items.length > limit ||
-      !isRecord(raw.window) || raw.window.default !== true || typeof raw.window.since !== "string" ||
-      (raw.conflict_backlog !== null && (!isRecord(raw.conflict_backlog) || typeof raw.conflict_backlog.count !== "number"))) {
+      !isRecord(raw.window) || raw.window.default !== true || !validTimestamp(raw.window.since)) {
     return failure("schema_error", "gbrain learned returned an invalid Morning Note");
   }
-  const questions: Extract<GbrainLearnedResult, { ok: true }>["questions"] = [];
+  const backlog = raw.conflict_backlog;
+  if (backlog !== null && (!isRecord(backlog) || typeof backlog.count !== "number" || !Number.isSafeInteger(backlog.count) || backlog.count < 1)) {
+    return failure("schema_error", "gbrain learned returned an invalid conflict backlog");
+  }
+  const questions: GbrainLearnedQuestion[] = [];
   const seen = new Set<string>();
-  let partial = raw.items.length === limit || raw.conflict_backlog !== null;
+  let partial = raw.items.length === limit || backlog !== null;
   for (const item of raw.items) {
-    if (!isRecord(item) || typeof item.kind !== "string" || typeof item.state !== "string") {
+    if (!isRecord(item) || typeof item.kind !== "string" || !LEARNED_KINDS.has(item.kind) ||
+        typeof item.state !== "string" || !LEARNED_STATES.has(item.state)) {
       return failure("schema_error", "gbrain learned returned an invalid item");
     }
-    if (item.state !== "pending" || (item.kind !== "conflict_found" && item.kind !== "duplicate_to_confirm")) continue;
     const { id, kind, created_at: createdAt, text, source_id: itemSource } = item;
-    if (typeof id !== "string" || !/^[1-9][0-9]*$/.test(id) || seen.has(id) || typeof itemSource !== "string" ||
-        typeof createdAt !== "string" || typeof text !== "string" || !Array.isArray(item.evidence) || !item.evidence.length ||
-        !item.evidence.every((ref) => isRecord(ref) && typeof ref.source_id === "string")) {
-      return failure("schema_error", "gbrain learned returned an invalid question");
+    if (!nativeId(id) || seen.has(id) || !nonEmptyString(itemSource) ||
+        !validTimestamp(createdAt) || !nonEmptyString(text) || !Array.isArray(item.evidence) || !item.evidence.length ||
+        !item.evidence.every(isLearnedReference)) {
+      return failure("schema_error", "gbrain learned returned an invalid item");
     }
     seen.add(id);
+    if (item.state !== "pending" || (kind !== "conflict_found" && kind !== "duplicate_to_confirm")) continue;
     // GBrain's trusted local duplicate preview can include members from another source.
     if (itemSource !== sourceId || item.evidence.some((ref) => ref.source_id !== sourceId)) {
       partial = true;

@@ -11,9 +11,9 @@ export async function previewMemoryReview(gbrain: GbrainMorningNote, sourceId: s
     const message = unsupported ? "This GBrain installation does not expose learned."
       : code === "timeout" ? "GBrain did not respond within the read budget."
       : code === "migrations_pending" ? "The GBrain learning ledger needs a migration. Check gbrain doctor on the brain host."
-      : code === "schema_error" ? "GBrain returned an incompatible Morning Note response."
+      : code === "schema_error" ? "GBrain returned an incompatible Morning Note response. Check the installed version with gbrain --version and consult its Morning Note guide."
       : "Could not read the GBrain Morning Note. Check GBRAIN_BIN or PATH, the registered source, and gbrain doctor.";
-    return { exitCode: 1, lines: [], errors: [message], data: { sourceId, coverage: "unknown", code, message } };
+    return { exitCode: 1, lines: [], errors: [`${message} Coverage is unknown.`], data: { sourceId, coverage: "unknown", code, message } };
   }
 
   const { since, coverage, questions } = result;
