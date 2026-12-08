@@ -16,6 +16,13 @@ const ROOT: CommandSpec = { name: "", summary: "", children: COMMANDS };
 const tmp = "/tmp/jspace-error-semantics"; // never written to — deps are stubbed
 const ctx = (over: Partial<CmdContext> = {}): CmdContext => ({ json: false, dryRun: false, dir: undefined, root: tmp, cwd: tmp, ...over });
 
+test("memory-review rejects ambiguous sources and an overridden limit before calling GBrain", () => {
+  expect(() => parse(["memory-review", "--source", "default", "--source=private-test"], ROOT))
+    .toThrow("argument --source: provide only once");
+  expect(() => parse(["memory-review", "--source", "default", "--limit", "0", "--limit", "1"], ROOT))
+    .toThrow("argument --limit: provide only once");
+});
+
 test("skills install: write failure -> errors + exit 1, not a silent warning", () => {
   // handler iterates the REAL machine-global names (SKILLS_MANIFEST.global), so
   // the injected asset key must match one of them for installSkills to reach writeFile.
