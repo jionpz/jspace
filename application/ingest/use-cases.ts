@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { accessSync, constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { readWorkbenchState, writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
+import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { bundleMemberPathIssue } from "../../core/contracts/asset-bundle.ts";
 import type { GbrainContentOrigin, GbrainDeps, GbrainErrorCode } from "../../core/contracts/gbrain.ts";
@@ -22,6 +22,7 @@ import { localStamp } from "../time.ts";
 import { sha256Of } from "../workspace/manifest.ts";
 import { beginBundleIngest, completeBundleIngest, prepareBundlePlan, recordBundleGbrainCheckpoint, recordBundleIndexCheckpoint, runCreatedBundleCopy } from "./bundle.ts";
 import { advanceIngest, beginIngest, completeIngest, completeRetryCommand, isCleanupPending, readJournal, readJournals, writeJournal, type IngestFileOps } from "./journal.ts";
+import { resolveAssetOwner } from "./owner.ts";
 
 export interface IngestBeginArgs {
   file: string; target: string; slug: string; ownerKind: IngestOwnerKind; ownerId: string;
@@ -69,29 +70,17 @@ function filehubOps(root: string, allowExternal = false): IngestFileOps {
 }
 
 function resolveOwner(root: string, fh: string, kind: IngestOwnerKind, id: string): { ownerRootRel: string; indexPath: string } {
-  if (!id || id !== id.trim() || id === "." || id === ".." || /[\\/]/.test(id)) fail(`--owner-id must be one non-empty path segment: ${id}`);
-  if (kind === "project") {
-    const reads = readWorkbenchState(root);
-    if (reads.hub.status !== "ok") fail(`cannot read hub.json for workbench ${root}`);
-    const p = reads.hub.value.projects.find((c) => c.id === id);
-    if (!p) fail(`no registered project: ${id}; run "jspace project add ${id}" first`);
-    if (p.status !== "active") fail(`project ${id} is ${p.status}; choose an active owner`);
-    return { ownerRootRel: p.asset_rel_path, indexPath: `${p.asset_rel_path}/index.md` };
-  }
-  const ownerRootRel = `areas/${id}`, rootAbs = join(fh, ownerRootRel);
-  if (!confinedWithin(rootAbs, fh)) fail(`area root escapes filehub: ${ownerRootRel}`);
-  let st: ReturnType<typeof lstatSync>;
-  try { st = lstatSync(rootAbs); } catch { fail(`no existing area: ${ownerRootRel}`); }
-  if (st.isSymbolicLink() || !st.isDirectory()) fail(`invalid area root: ${ownerRootRel}`);
-
+  const owner = resolveAssetOwner(root, fh, `${kind}:${id}`);
+  const ownerRootRel = owner.ownerRootRel;
   const indexPath = `${ownerRootRel}/index.md`, indexAbs = join(fh, indexPath);
+  if (kind === "project") return { ownerRootRel, indexPath };
   let iSt: ReturnType<typeof lstatSync>;
-  try { iSt = lstatSync(indexAbs); } catch { fail(`area index missing: ${indexPath}`); }
-  if (iSt.isSymbolicLink() || !iSt.isFile()) fail(`invalid area index: ${indexPath}`);
+  try { iSt = lstatSync(indexAbs); } catch { fail(`${kind} index missing: ${indexPath}`); }
+  if (iSt.isSymbolicLink() || !iSt.isFile()) fail(`invalid ${kind} index: ${indexPath}`);
   const { fields } = parseMarkdown(readFileSync(indexAbs, "utf-8"));
-  if (fields.type && fields.type.trim() !== "area-index") fail(`area index type must be "area-index" or omitted`);
-  const declOwner = (fields.owner ?? fields.area ?? "").trim();
-  if (declOwner && declOwner !== id) fail(`area index owner must be ${id}`);
+  if (fields.type && fields.type.trim() !== `${kind}-index`) fail(`${kind} index type must be "${kind}-index" or omitted`);
+  const declOwner = (fields.owner ?? fields[kind] ?? "").trim();
+  if (declOwner && declOwner !== id) fail(`${kind} index owner must be ${id}`);
   return { ownerRootRel, indexPath };
 }
 
@@ -100,7 +89,7 @@ function prepareValidatedPlan(root: string, fh: string, args: IngestBeginArgs, a
   if (allowExternal) {
     const abs = isAbsolute(args.file) ? args.file : resolve(args.file);
     const cleanupMatch = !existsSync(abs)
-      ? readJournals(root).records.find((j) => isCleanupPending(j) && j.source === abs && j.ownerId === args.ownerId)
+      ? readJournals(root).records.find((j) => isCleanupPending(j) && j.source === abs && j.ownerKind === args.ownerKind && j.ownerId === args.ownerId)
       : undefined;
     if (cleanupMatch) {
       source = cleanupMatch.source;
@@ -191,6 +180,7 @@ async function verifyGbrainPage(j: IngestJournal, gbrain: GbrainDeps, fh: string
   const rel = expectedPageRelPath(j, fh);
   if (j.ownerKind === "project" && !rel.startsWith("projects/")) fail(`project asset rel_path must begin with projects/: ${rel}`);
   if (j.ownerKind === "area" && !rel.startsWith(`areas/${j.ownerId}/`)) fail(`area asset rel_path must begin with areas/${j.ownerId}/: ${rel}`);
+  if (j.ownerKind === "resource" && !rel.startsWith(`resources/${j.ownerId}/`)) fail(`resource asset rel_path must begin with resources/${j.ownerId}/: ${rel}`);
   return {
     verifiedAt: localStamp(), revision: p.revision, contentHash: p.contentHash,
     slug: p.slug, ownerKind: j.ownerKind, ownerId: j.ownerId, relPath: j.relPath,

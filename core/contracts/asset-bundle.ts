@@ -22,7 +22,7 @@ export const BUNDLE_MAX_MANIFEST_BYTES = 8 * 1024 * 1024;
 export const BUNDLE_METADATA_DIR = ".jspace/bundles";
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
-export const BUNDLE_OWNER_KINDS = ["project", "area"] as const;
+export const BUNDLE_OWNER_KINDS = ["project", "area", "resource"] as const;
 export type BundleOwnerKind = (typeof BUNDLE_OWNER_KINDS)[number];
 export interface BundleSource { label: string; version?: string; }
 export type BundleMember =
@@ -63,7 +63,7 @@ export function bundleRootPathIssue(path: string): string | null {
   const portable = portabilityIssues(path);
   if (portable.length) return portable.join("; ");
   if (path.split("/").some((s) => !s)) return "must not contain empty path segments";
-  if (!path.startsWith("projects/") && !path.startsWith("areas/")) return "must be a filehub-relative path under projects/ or areas/";
+  if (!path.startsWith("projects/") && !path.startsWith("areas/") && !path.startsWith("resources/")) return "must be a filehub-relative path under projects/, areas/ or resources/";
   return null;
 }
 
@@ -140,7 +140,7 @@ export function decodeAssetBundleManifest(input: unknown): DecodeResult<AssetBun
   if (input.kind !== ASSET_BUNDLE_KIND) issues.add(`${p}.kind.invalid`, `${p}.kind`, `kind must be ${ASSET_BUNDLE_KIND}`);
 
   const ownerKind = BUNDLE_OWNER_KINDS.includes(input.ownerKind as BundleOwnerKind) ? (input.ownerKind as BundleOwnerKind) : undefined;
-  if (!ownerKind) issues.add(`${p}.ownerKind`, `${p}.ownerKind`, "ownerKind must be project or area");
+  if (!ownerKind) issues.add(`${p}.ownerKind`, `${p}.ownerKind`, "ownerKind must be project, area or resource");
   const ownerId = readRequiredString(input, "ownerId", p, `${p}.ownerId`, issues);
   const slug = readRequiredString(input, "slug", p, `${p}.slug`, issues);
   const rootRelPath = readRequiredString(input, "rootRelPath", p, `${p}.rootRelPath`, issues);
@@ -150,6 +150,7 @@ export function decodeAssetBundleManifest(input: unknown): DecodeResult<AssetBun
   if (rootRelPath) {
     const r = bundleRootPathIssue(rootRelPath);
     if (r) issues.add(`${p}.rootRelPath`, `${p}.rootRelPath`, r);
+    else if (ownerKind === "resource" && ownerId && !rootRelPath.startsWith(`resources/${ownerId}/`)) issues.add(`${p}.rootRelPath`, `${p}.rootRelPath`, `resource bundle must be under resources/${ownerId}/`);
   }
   if (entry) {
     const e = bundleMemberPathIssue(entry);

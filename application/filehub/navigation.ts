@@ -1,8 +1,8 @@
 // application/filehub/navigation.ts — derived filehub navigation blocks.
 //
 // Navigation is a VIEW of registry + owner entries, never a second source of
-// truth: active/archived come only from hub `projects[].status`, areas only
-// from direct `areas/*` directories, and nothing reads project plans or writes
+// truth: active/archived come only from hub `projects[].status`, areas and
+// resources from their direct owner directories, and nothing reads project plans or writes
 // gbrain. The two blocks live in their own managed markers so the static
 // `filehub upgrade` contract block can never overwrite them.
 
@@ -32,6 +32,7 @@ export interface NavArea {
 export interface NavInput {
   projects: readonly NavProject[];
   areas: readonly NavArea[];
+  resources?: readonly NavArea[];
   /** Direct `projects/*` directories that no registered project owns. */
   unregistered: readonly string[];
   /** `archive/` exists as a real directory (a physical entry, not a status). */
@@ -64,13 +65,14 @@ function entryLink(target: string, text: string): string {
   return `- [${escapeText(text)}](${encodeTarget(target)})`;
 }
 
-/** Root README view: active projects + areas + the full-directory entry.
+/** Root README view: active projects + areas + resources + the full-directory entry.
  *  Archived projects stay out of the daily entry; one link reaches all of them. */
 export function renderRootNavBlock(input: NavInput): string {
   const active = [...input.projects]
     .filter((project) => project.status === "active")
     .sort((a, b) => cmpBytes(a.assetRelPath, b.assetRelPath));
   const areas = [...input.areas].sort((a, b) => cmpBytes(a.id, b.id));
+  const resources = [...(input.resources ?? [])].sort((a, b) => cmpBytes(a.id, b.id));
 
   const lines = [NAV_BLOCK_START, `> filehub-nav-version: ${NAV_VERSION}`, "", "## 活跃项目"];
   if (active.length === 0) {
@@ -96,6 +98,20 @@ export function renderRootNavBlock(input: NavInput): string {
         area.hasIndex
           ? `${entryLink(indexPath, area.id)} — \`area:${area.id}\``
           : `- ${escapeText(area.id)} — 待补 \`${indexPath}\``,
+      );
+    }
+  }
+
+  lines.push("", "## 可复用资源");
+  if (resources.length === 0) {
+    lines.push("- （无）");
+  } else {
+    for (const resource of resources) {
+      const indexPath = `resources/${resource.id}/index.md`;
+      lines.push(
+        resource.hasIndex
+          ? `${entryLink(indexPath, resource.id)} — \`resource:${resource.id}\``
+          : `- ${escapeText(resource.id)} — 待补 \`${indexPath}\``,
       );
     }
   }

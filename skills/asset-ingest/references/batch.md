@@ -13,8 +13,10 @@
 同时满足「类型明确 + 归属唯一 + `get_page` 无重名 + 命名可定」的文件，准备 `page.md` 后逐份执行：
 
 ```bash
-jspace add "<src>" --to <owner> [--kind project|area] --page-file page.md
+jspace add "<src>" --to <owner> --page-file page.md
 ```
+
+`--to` 显式指定为 `project:<id>`、`area:<id>` 或 `resource:<id>`。裸 `<id>` 仅在它唯一对应一个 owner 时可用；若同一 id 对应多个 owner kind，先解决归属歧义再入库，因为 gbrain slug `assets/<owner>/...` 不包含 owner kind。`resource:<id>` 的 owner 是 `<filehub>/resources/<id>/`，且须有 `index.md`。`archive/` 是已归档资料的存放位置，不用于新入库。
 
 - 单份原子入库；锁冲突会自动落工作台 pending 队列（不越过 checkpoint），其余文件继续处理。
 - 遇归属模糊或来源未核实：立即执行 `jspace project inbox block <entry> --reason owner_ambiguous|source_unverified --missing "<gap>" [--candidates ...]`，绝不猜目标。

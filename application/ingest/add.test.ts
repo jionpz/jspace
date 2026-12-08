@@ -12,6 +12,7 @@ import { BUNDLE_MANIFEST } from "../../cli/manifest.generated.ts";
 import { resolvePath } from "../../cli/paths.ts";
 import { sha256Of } from "../workspace/manifest.ts";
 import { addAsset } from "./add.ts";
+import { filehubCheck } from "../filehub/check.ts";
 import { readJournals, writeJournal } from "./journal.ts";
 
 let root: string;
@@ -46,7 +47,7 @@ function fakeGbrain(overrides: Partial<GbrainDeps> = {}): {
       return { ok: true, requestId: args.requestId, state: "committed", revision };
     },
     async listPages() {
-      return { ok: true, rows: [], total: 0 };
+      return { ok: true, rows: [...pages.values()].map((page) => ({ slug: page.slug, updatedAt: page.updatedAt ?? "2026-12-07T00:00:00Z" })), total: pages.size };
     },
     async getBacklinks() {
       return { ok: false, code: "not_found", message: "missing" };
@@ -192,6 +193,60 @@ test("jspace add resolves existing area owners and rejects unknown owners", asyn
   await expect(addAsset(wb, { source: missing, to: "nobody" }, { gbrain: deps, sleepMs: async () => {} })).rejects.toThrow(
     /unknown asset owner/,
   );
+});
+
+test("resource owner accepts single file and bundle with index and GBrain readback", async () => {
+  const ownerRoot = join(fh, "resources", "manuals");
+  mkdirSync(ownerRoot, { recursive: true });
+  writeFileSync(join(ownerRoot, "index.md"), "---\ntype: resource-index\nowner: manuals\n---\n# Manuals\n");
+  const { deps, pages } = fakeGbrain();
+  const single = join(fh, "_inbox", "guide.pdf");
+  writeFileSync(single, "guide bytes");
+  const first = await addAsset(wb, { source: single, to: "resource:manuals", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((first.data as { outcome: string }).outcome).toBe("committed");
+  expect(pages.get("assets/manuals/guide")?.content).toContain("owner_kind: resource");
+  expect(readFileSync(join(ownerRoot, "index.md"), "utf-8")).toContain("assets/manuals/guide");
+
+  const bundle = join(fh, "_inbox", "robot-kit");
+  mkdirSync(bundle);
+  writeFileSync(join(bundle, "README.md"), "# Kit\n");
+  writeFileSync(join(bundle, "diagram.txt"), "diagram");
+  const second = await addAsset(wb, { source: bundle, to: "manuals", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((second.data as { outcome: string }).outcome).toBe("committed");
+  expect(pages.get("assets/manuals/robot-kit")?.content).toContain("asset_kind: bundle");
+  const audit = await filehubCheck(deps, { root: fh, projects: [{ id: "alpha", asset_rel_path: "projects/alpha", status: "active" }] });
+  expect(audit.status).toBe("ok");
+  expect(audit.coverage.files.verified_bundles).toBe(1);
+  expect(audit.findings).toHaveLength(0);
+});
+
+test("owner collision and resource without index are rejected before any write", async () => {
+  const src = join(fh, "_inbox", "candidate.txt");
+  writeFileSync(src, "candidate");
+  const { deps } = fakeGbrain();
+  mkdirSync(join(fh, "resources", "alpha"), { recursive: true });
+  writeFileSync(join(fh, "resources", "alpha", "index.md"), "# Alpha\n");
+  await expect(addAsset(wb, { source: src, to: "alpha" }, { gbrain: deps })).rejects.toThrow(/multiple kinds/);
+  await expect(addAsset(wb, { source: src, to: "resource:alpha" }, { gbrain: deps })).rejects.toThrow(/multiple kinds/);
+  expect(existsSync(join(fh, "projects", "alpha", "index.md"))).toBe(false);
+  mkdirSync(join(fh, "resources", "manuals"), { recursive: true });
+  await expect(addAsset(wb, { source: src, to: "resource:manuals" }, { gbrain: deps })).rejects.toThrow(/resource owner index missing/);
+  await expect(addAsset(wb, { source: src, to: "resource:manuals", dryRun: true }, { gbrain: deps })).rejects.toThrow(/resource owner index missing/);
+  writeFileSync(join(fh, "resources", "manuals", "index.md"), "---\ntype: area-index\nowner: other\n---\n");
+  await expect(addAsset(wb, { source: src, to: "resource:manuals", dryRun: true }, { gbrain: deps })).rejects.toThrow(/resource index type/);
+  writeFileSync(join(fh, "resources", "manuals", "index.md"), "---\ntype: resource-index\nowner: other\n---\n");
+  await expect(addAsset(wb, { source: src, to: "resource:manuals", dryRun: true }, { gbrain: deps })).rejects.toThrow(/resource index owner must be manuals/);
+  expect(existsSync(src)).toBe(true);
+});
+
+test("owner IDs that fold to an existing area or resource are rejected", async () => {
+  const src = join(fh, "_inbox", "candidate.txt");
+  writeFileSync(src, "candidate");
+  mkdirSync(join(fh, "areas", "Manuals"), { recursive: true });
+  mkdirSync(join(fh, "resources", "manuals"), { recursive: true });
+  writeFileSync(join(fh, "resources", "manuals", "index.md"), "# Manuals\n");
+  await expect(addAsset(wb, { source: src, to: "resource:manuals", dryRun: true })).rejects.toThrow(/Unicode\/case normalization/);
+  expect(existsSync(join(fh, "resources", "manuals", "candidate.txt"))).toBe(false);
 });
 
 test("jspace add retains non-inbox filehub source and rejects --entry on regular file", async () => {

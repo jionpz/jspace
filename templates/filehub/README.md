@@ -3,7 +3,7 @@
 本目录是你的 JSpace **重资产本体库**（pdf / ppt / excel / 工程资料包等），可被 Obsidian 直接作为 vault 打开（纯 Markdown + 相对链接，不进工作台 git，内容走网盘或 Obsidian Sync）。
 
 <!-- JSPACE:FILEHUB:START -->
-> filehub-contract-version: 8
+> filehub-contract-version: 9
 
 ## 归档契约
 
@@ -14,8 +14,11 @@ filehub/
   _inbox/             # 待处理文件先落此处（点文件 / README / .skip-inbox-tidy 跳过）
   projects/<项目>/    # 活跃项目资产，必须有 index.md
   areas/<领域>/       # 长期职责域（如 areas/周报/），必须有 index.md 才能接收入库
+  resources/<资源 owner>/ # 可复用资源的归属 owner，必须有 index.md
   archive/<年>/       # 结项冷资料（须用户确认显式迁入）
 ```
+
+`resources/<资源 owner>/` 表示文件中心内资料的归属 owner。它与工作台 `hub.json` 的 resource registry 不同：registry 描述可访问的资源入口及其元数据，不是文件夹，也不决定这些文件归谁。新入库目标可选 `projects/`、`areas/` 或 `resources/` 中具备 `index.md` 的 owner；`archive/` 只接收明确归档的既有资料，不能作为新入库 owner。
 
 ### 索引、历史与支持路径
 

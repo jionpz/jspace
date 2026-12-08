@@ -24,7 +24,7 @@ import { readJournal, readJournals, writeJournal, type IngestFileOps } from "./j
 
 export interface BundlePrepareInput {
   source: string; target: string; ownerRootRel: string; rootRelPath: string; entry: string;
-  ownerKind: "project" | "area"; ownerId: string; slug: string; indexPath: string; indexEntry: string;
+  ownerKind: "project" | "area" | "resource"; ownerId: string; slug: string; indexPath: string; indexEntry: string;
 }
 export interface BundleIngestPlan {
   journal: Omit<IngestBundleJournalV3, "id" | "status" | "operation" | "createdAt" | "updatedAt">;
@@ -46,7 +46,7 @@ const throwIfScanFailed = (scan: BundleTreeScan, stage: string): void => {
 };
 
 export function buildBundleManifest(input: {
-  scan: BundleTreeScan; ownerKind: "project" | "area"; ownerId: string; slug: string;
+  scan: BundleTreeScan; ownerKind: "project" | "area" | "resource"; ownerId: string; slug: string;
   rootRelPath: string; entry: string; sourceLabel: string; sourceVersion?: string;
 }): AssetBundleManifestV1 {
   if (input.scan.state !== "ok" || !input.scan.aggregateSha256) throw new Error(`bundle preflight failed: ${input.scan.detail ?? "unreadable"}`);

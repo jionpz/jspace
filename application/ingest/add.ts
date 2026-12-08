@@ -3,16 +3,17 @@
 // and default gbrain page frontmatter mechanically, then delegates to ingestRun.
 import { existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
-import { readWorkbenchState, writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
+import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import type { CmdResult } from "../commands/command.ts";
 import type { GbrainContentOrigin } from "../../core/contracts/gbrain.ts";
-import type { IngestOwnerKind } from "../../core/contracts/ingest.ts";
 import { serializeFrontmatter } from "../../core/markdown/frontmatter.ts";
 import { fail } from "../../core/shared/errors.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { confinedWithin, resolveRealPath } from "../registry/helpers.ts";
 import { localDate } from "../time.ts";
 import { isCleanupPending, readJournals } from "./journal.ts";
+import { ownerRootFromIndexPath } from "../filehub/index-parse.ts";
+import { parseOwnerReference, resolveAssetOwner } from "./owner.ts";
 import { ingestRun, type IngestRunArgs, type IngestRunDeps } from "./use-cases.ts";
 
 export interface AddAssetArgs {
@@ -80,34 +81,7 @@ function resolveAutoEntry(dirAbs: string): string {
   fail("directory asset requires --entry <rel> (no unique README.md / index.md found at directory root)");
 }
 
-function resolveOwnerForAdd(
-  root: string,
-  fh: string,
-  ownerId: string,
-): { ownerKind: IngestOwnerKind; ownerRootRel: string } {
-  const reads = readWorkbenchState(root);
-  if (reads.hub.status !== "ok") fail(`cannot read hub.json for workbench ${root}`);
-  const project = reads.hub.value.projects.find((p) => p.id === ownerId);
-  if (project) {
-    if (project.status !== "active") fail(`project ${ownerId} is ${project.status}; choose an active owner`);
-    return { ownerKind: "project", ownerRootRel: project.asset_rel_path };
-  }
-  const areaRel = `areas/${ownerId}`;
-  const areaConfined = confinedWithin(join(fh, areaRel), fh);
-  if (areaConfined) {
-    try {
-      const st = lstatSync(areaConfined);
-      if (!st.isSymbolicLink() && st.isDirectory()) {
-        return { ownerKind: "area", ownerRootRel: areaRel };
-      }
-    } catch {
-      /* not an existing area */
-    }
-  }
-  fail(`unknown asset owner "${ownerId}"; register a project with "jspace project add ${ownerId}" or create areas/${ownerId}`);
-}
-
-function ensureOwnerIndexExists(fh: string, ownerId: string, ownerRootRel: string): void {
+function ensureOwnerIndexExists(fh: string, ownerId: string, ownerRootRel: string, ownerKind: "project" | "area" | "resource"): void {
   const indexRel = `${ownerRootRel}/index.md`;
   const ownerAbs = confinedWithin(join(fh, ownerRootRel), fh);
   if (!ownerAbs) fail(`owner root escapes the filehub: ${ownerRootRel}`);
@@ -122,6 +96,7 @@ function ensureOwnerIndexExists(fh: string, ownerId: string, ownerRootRel: strin
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   if (exists) return;
+  if (ownerKind === "resource") fail(`resource owner index missing: ${indexRel}`);
   const content = [
     `# ${ownerId}`,
     "",
@@ -153,9 +128,12 @@ export function deriveAssetPlan(
   const fh = resolveRealPath(configuredFh);
 
   const absSource = resolveSourceCandidate(root, fh, args.source, args.cwd);
-  const cleanupMatch = !existsSync(absSource)
-    ? readJournals(root).records.find((j) => isCleanupPending(j) && j.source === absSource && j.ownerId === args.to)
-    : undefined;
+  const requested = parseOwnerReference(args.to);
+  const cleanupMatches = !existsSync(absSource)
+    ? readJournals(root).records.filter((j) => isCleanupPending(j) && j.source === absSource && j.ownerId === requested.id && (!requested.kind || j.ownerKind === requested.kind))
+    : [];
+  if (cleanupMatches.length > 1) fail(`multiple cleanup-pending journals match ${args.to}; use a typed --to owner and resolve the ambiguity`);
+  const cleanupMatch = cleanupMatches[0];
 
   let bundle = false;
   let realSource = absSource;
@@ -167,7 +145,7 @@ export function deriveAssetPlan(
       slug: cleanupMatch.slug,
       ownerKind: cleanupMatch.ownerKind,
       ownerId: cleanupMatch.ownerId,
-      ownerRootRel: cleanupMatch.ownerKind === "project" ? `projects/${cleanupMatch.ownerId}` : `areas/${cleanupMatch.ownerId}`,
+      ownerRootRel: ownerRootFromIndexPath(cleanupMatch.indexPath),
       indexLine: cleanupMatch.indexEntry,
       pageContent: [
         serializeFrontmatter(
@@ -207,7 +185,7 @@ export function deriveAssetPlan(
   if (!bundle && args.entry !== undefined) fail("--entry is only valid when source is a directory");
 
   realSource = resolveRealPath(absSource);
-  const { ownerKind, ownerRootRel } = resolveOwnerForAdd(root, fh, args.to);
+  const { ownerKind, ownerId, ownerRootRel } = resolveAssetOwner(root, fh, args.to);
 
   const base = basename(realSource);
   const entry = bundle ? (args.entry?.trim() || resolveAutoEntry(realSource)) : undefined;
@@ -219,8 +197,8 @@ export function deriveAssetPlan(
 
   const rawSlug = args.slug?.trim();
   const slug = rawSlug
-    ? (rawSlug.startsWith("assets/") ? rawSlug : `assets/${args.to}/${rawSlug}`)
-    : `assets/${args.to}/${sanitizeSlugLeaf(base, bundle)}`;
+    ? (rawSlug.startsWith("assets/") ? rawSlug : `assets/${ownerId}/${rawSlug}`)
+    : `assets/${ownerId}/${sanitizeSlugLeaf(base, bundle)}`;
   if (args.pageFile !== undefined && !existsSync(args.pageFile)) {
     fail(`page-file not found: ${args.pageFile}`);
   }
@@ -237,7 +215,7 @@ export function deriveAssetPlan(
     const summaryText = args.summary?.trim() || `Archived asset from ${base}.`;
     const fm = serializeFrontmatter(
       {
-        project: args.to,
+        project: ownerId,
         owner_kind: ownerKind,
         rel_path: expectedPageRelPath,
         source: "jspace-cli",
@@ -252,7 +230,7 @@ export function deriveAssetPlan(
     target: targetRel,
     slug,
     ownerKind,
-    ownerId: args.to,
+    ownerId,
     ownerRootRel,
     indexLine,
     ...(args.pageFile !== undefined ? { pageFile: args.pageFile } : { pageContent }),
@@ -293,6 +271,6 @@ export async function addAsset(
           ],
         };
   }
-  ensureOwnerIndexExists(fh, args.to, ownerRootRel);
+  ensureOwnerIndexExists(fh, plan.ownerId, ownerRootRel, plan.ownerKind);
   return ingestRun(root, plan, deps);
 }

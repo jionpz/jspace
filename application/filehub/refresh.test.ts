@@ -40,9 +40,11 @@ beforeEach(() => {
   mkdirSync(join(root, "projects", "old"), { recursive: true });
   mkdirSync(join(root, "projects", "stray"), { recursive: true });
   mkdirSync(join(root, "areas", "research"), { recursive: true });
+  mkdirSync(join(root, "resources", "manuals"), { recursive: true });
   writeFileSync(join(root, "projects", "acme", "index.md"), "# Acme\n");
   writeFileSync(join(root, "projects", "old", "index.md"), "# Old\n");
   writeFileSync(join(root, "areas", "research", "index.md"), "# Research\n");
+  writeFileSync(join(root, "resources", "manuals", "index.md"), "# Manuals\n");
   mkdirSync(join(wb, ".jspace"), { recursive: true });
   writeFileSync(
     join(wb, ".jspace", "hub.json"),
@@ -97,6 +99,7 @@ describe("filehubRefresh", () => {
     expect(rootReadme).toContain("projects/acme/index.md");
     expect(rootReadme).not.toContain("projects/old");
     expect(rootReadme).toContain("areas/research/index.md");
+    expect(rootReadme).toContain("resources/manuals/index.md");
 
     const projectsReadme = readFileSync(join(root, "projects", "README.md"), "utf-8");
     expect(projectsReadme).toContain("[acme](acme/index.md)");

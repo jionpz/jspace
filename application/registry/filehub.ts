@@ -45,18 +45,27 @@ export function filehubUpgrade(pathArg: string | undefined, deps: FilehubUpgrade
     next = replaceFilehubContractBlock(current, block);
     action = next === current ? "no-op" : state.kind === "ok" ? "update-block" : "create-block";
   }
-  if (action === "no-op") return { lines: [`jspace: ok: no-op: filehub README contract is current (${readme})`, "jspace: info: assets untouched (only the README contract block is managed)"] };
+  const resources = join(root, "resources");
+  let resourcesStat: ReturnType<typeof lstatSync> | null = null;
+  try { resourcesStat = lstatSync(resources); }
+  catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") fail(`cannot inspect filehub resources path: ${resources}`); }
+  if (resourcesStat?.isSymbolicLink()) fail(`refusing to use a symlinked filehub resources path: ${resources}`);
+  if (resourcesStat && !resourcesStat.isDirectory()) fail(`filehub resources path exists but is not a directory: ${resources}`);
+  const resourcesMissing = resourcesStat === null;
 
-  if (rStat) {
+  if (action === "no-op" && !resourcesMissing) return { lines: [`jspace: ok: no-op: filehub V9 structure and README contract are current (${readme})`, "jspace: info: assets untouched (only the README contract block is managed)"] };
+
+  if (action !== "no-op" && rStat) {
     try { accessSync(readme, constants.W_OK); } catch { fail(`filehub README is not writable: ${readme}`); }
     let now: ReturnType<typeof lstatSync>;
     try { now = lstatSync(readme); } catch { fail(`filehub README disappeared while upgrading: ${readme}`); }
     if (now.isSymbolicLink()) fail(`refusing to write a symlinked README: ${readme}`);
     if (now.ino !== rStat.ino || now.size !== rStat.size || now.mtimeMs !== rStat.mtimeMs) fail(`filehub README changed while upgrading (concurrent edit): ${readme}`);
   }
-  if (dryRun) return { lines: [`jspace: ok: would ${action}: ${readme} (dry-run, nothing written)`, "jspace: info: assets untouched (only the README contract block is managed)"] };
-  writeBytesAtomic(readme, next, rStat?.mode);
-  return { lines: [`jspace: ok: ${action}: ${readme}`, "jspace: info: assets untouched (only the README contract block is managed)"] };
+  if (dryRun) return { lines: [`jspace: ok: would ${action}: ${readme} (dry-run, nothing written)`, ...(resourcesMissing ? [`jspace: ok: would create directory: ${resources} (dry-run, nothing written)`] : []), "jspace: info: assets untouched (only the README contract block is managed)"] };
+  if (resourcesMissing) mkdirSync(resources);
+  if (action !== "no-op") writeBytesAtomic(readme, next, rStat?.mode);
+  return { lines: [`jspace: ok: ${action === "no-op" ? "no-op" : action + ": " + readme}`, ...(resourcesMissing ? [`jspace: ok: created directory: ${resources}`] : []), "jspace: info: assets untouched (only the README contract block is managed)"] };
 }
 
 function validateFilehubRegistration(wbRoot: string, domainOpt: string | undefined) {
@@ -102,6 +111,12 @@ function registerFilehubImpl(wbRoot: string, root: string, domainOpt: string | u
 export function filehubInit(rootArg: string, register: boolean, domainOpt: string | undefined, deps: FilehubDeps, dryRun: boolean): CmdResult {
   const root = deps.resolvePath(deps.expandTilde(rootArg));
   if (existsSync(root) && !statSync(root).isDirectory()) fail(`not a directory: ${root}`);
+  const resourcesPath = join(root, "resources");
+  try {
+    if (lstatSync(resourcesPath).isSymbolicLink()) fail(`refusing to use a symlinked filehub resources path: ${resourcesPath}`);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+  }
   const lines: string[] = [], reg = () => dryRun ? registerFilehubImpl(deps.wbRoot, root, domainOpt, lines, true) : withWorkbenchMutationLock(deps.wbRoot, () => registerFilehubImpl(deps.wbRoot, root, domainOpt, lines, false));
 
   if (dryRun) {
@@ -115,7 +130,7 @@ export function filehubInit(rootArg: string, register: boolean, domainOpt: strin
     withWorkbenchMutationLock(deps.wbRoot, () => validateFilehubRegistration(deps.wbRoot, domainOpt));
   }
   mkdirSync(root, { recursive: true });
-  for (const d of ["_inbox", "projects", "areas", "archive"]) mkdirSync(join(root, d), { recursive: true });
+  for (const d of ["_inbox", "projects", "areas", "archive", "resources"]) mkdirSync(join(root, d), { recursive: true });
   const readme = join(root, "README.md");
   if (!isFile(readme)) { writeBytesAtomic(readme, deps.filehubReadme()); lines.push(`jspace: ok: initialized filehub at ${root}`); }
   else lines.push(`jspace: ok: filehub already initialized at ${root} (skeleton kept, nothing overwritten)`);

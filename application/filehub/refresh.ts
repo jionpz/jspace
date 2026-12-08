@@ -33,11 +33,12 @@ function navInput(root: string, wbRoot: string): NavInput {
     hasIndex: readableIndex(join(root, p.asset_rel_path, "index.md")),
   }));
   const areas = directDirectories(join(root, "areas")).map((id) => ({ id, hasIndex: readableIndex(join(root, "areas", id, "index.md")) }));
+  const resources = directDirectories(join(root, "resources")).map((id) => ({ id, hasIndex: readableIndex(join(root, "resources", id, "index.md")) }));
   const registered = projects.map((p) => p.assetRelPath);
   const unregistered = directDirectories(join(root, "projects")).map((n) => `projects/${n}`).filter((rel) => !registered.some((o) => o === rel || o.startsWith(`${rel}/`)));
   let hasArchive = false;
   try { const st = lstatSync(join(root, "archive")); hasArchive = st.isDirectory() && !st.isSymbolicLink(); } catch { /* skip */ }
-  return { projects, areas, unregistered, hasArchive, hasArchiveIndex: hasArchive && readableIndex(join(root, "archive", "README.md")) };
+  return { projects, areas, resources, unregistered, hasArchive, hasArchiveIndex: hasArchive && readableIndex(join(root, "archive", "README.md")) };
 }
 
 export function filehubRefresh(deps: FilehubRefreshDeps, dryRun: boolean, json: boolean): CmdResult {

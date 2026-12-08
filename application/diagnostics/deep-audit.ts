@@ -86,7 +86,7 @@ function safeConfinedFile(rootReal: string, relPath: string): { ok: true; abs: s
 
 function collectDiskAssets(rootReal: string, projects: readonly FilehubRegistryProject[] | null) {
   const ownerRoots = new Set<string>(projects?.map((p) => p.asset_rel_path.replace(/\\/g, "/").replace(/\/+$/, "")) ?? []);
-  for (const prefix of ["projects", "areas"]) {
+  for (const prefix of ["projects", "areas", "resources"]) {
     const abs = join(rootReal, prefix);
     if (!existsSync(abs)) continue;
     try {
@@ -116,7 +116,7 @@ function collectDiskAssets(rootReal: string, projects: readonly FilehubRegistryP
     }
   };
   try { for (const t of readdirSync(rootReal)) if (!t.startsWith(".")) scannedObjects++; } catch { /* skip */ }
-  for (const dir of ["projects", "areas"]) { const a = join(rootReal, dir); if (existsSync(a)) walk(a); }
+  for (const dir of ["projects", "areas", "resources"]) { const a = join(rootReal, dir); if (existsSync(a)) walk(a); }
   for (const ownerRootRel of [...ownerRoots].sort()) {
     const indexRel = `${ownerRootRel}/index.md`, check = safeConfinedFile(rootReal, indexRel);
     if (!check.ok) continue;

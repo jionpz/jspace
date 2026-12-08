@@ -13,7 +13,7 @@ import {
 } from "./diagnostics.ts";
 import { isAbsolutePath, portabilityIssues } from "./paths.ts";
 
-export const INGEST_OWNER_KINDS = ["project", "area"] as const;
+export const INGEST_OWNER_KINDS = ["project", "area", "resource"] as const;
 export type IngestOwnerKind = (typeof INGEST_OWNER_KINDS)[number];
 export const INGEST_STATUSES = ["staged", "gbrain", "index", "committed", "failed"] as const;
 export type IngestStatus = (typeof INGEST_STATUSES)[number];

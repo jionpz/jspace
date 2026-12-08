@@ -30,7 +30,7 @@ export function sha256File(p: string): string {
 }
 
 export interface IngestPlan {
-  source: string; target: string; relPath: string; ownerKind: "project" | "area";
+  source: string; target: string; relPath: string; ownerKind: "project" | "area" | "resource";
   ownerId: string; slug: string; indexPath: string; indexEntry: string;
 }
 export interface IngestFileOps {
@@ -95,7 +95,7 @@ export function beginIngest(root: string, plan: IngestPlan, ops: IngestFileOps):
   return withIngestMutationLock(root, () => {
     const journals = readJournals(root).records.filter((j): j is IngestJournalV2 => j.schema_version === 2);
     if (!existsSync(plan.source)) {
-      const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source);
+      const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source && j.ownerKind === plan.ownerKind && j.ownerId === plan.ownerId && j.slug === plan.slug && j.target === plan.target);
       if (cleanup) return { kind: "cleanup-pending", journal: cleanup };
       throw new Error(`ingest: source not found: ${plan.source}`);
     }
@@ -104,7 +104,7 @@ export function beginIngest(root: string, plan: IngestPlan, ops: IngestFileOps):
       (j) => j.status === "committed" && j.sourceHash === sourceHash && j.ownerKind === plan.ownerKind && j.ownerId === plan.ownerId,
     );
     if (committed) return { kind: "duplicate", journal: committed };
-    const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source && j.sourceHash === sourceHash);
+    const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source && j.sourceHash === sourceHash && j.ownerKind === plan.ownerKind && j.ownerId === plan.ownerId && j.slug === plan.slug && j.target === plan.target);
     if (cleanup) return { kind: "cleanup-pending", journal: cleanup };
 
     const same = (j: IngestJournalV2): boolean =>
