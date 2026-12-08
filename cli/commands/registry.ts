@@ -1,4 +1,4 @@
-// cli/commands/registry.ts — top-level CommandSpec tree (8 primary commands + workspace + protocol context).
+// cli/commands/registry.ts — top-level CommandSpec tree.
 import type { CommandSpec } from "../../application/commands/command.ts";
 import { doctorCommandRun } from "../../application/diagnostics/doctor.ts";
 import { skillProjections } from "../../application/workspace/manifest.ts";
@@ -10,6 +10,7 @@ import { statusSpec } from "./status.ts";
 import { briefSpec } from "./brief.ts";
 import { addSpec } from "./add.ts";
 import { rememberSpec } from "./remember.ts";
+import { memoryReviewSpec } from "./memory-review.ts";
 import { projectSpec } from "./project.ts";
 import { cronSpec } from "./cron.ts";
 import { updateSpec, workspaceSpec } from "./workspace.ts";
@@ -73,6 +74,7 @@ export const COMMANDS: CommandSpec[] = [
   withSection(WORKBENCH_SECTION, briefSpec),
   withSection(WORKBENCH_SECTION, addSpec),
   withSection(WORKBENCH_SECTION, rememberSpec),
+  withSection(WORKBENCH_SECTION, memoryReviewSpec),
   withSection(WORKBENCH_SECTION, projectSpec),
   withSection(WORKBENCH_SECTION, cronSpec),
   withSection(WORKBENCH_SECTION, doctorSpec),

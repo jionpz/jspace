@@ -1,6 +1,6 @@
 // application/commands/command.ts — declarative CommandSpec parser, help, and rendering.
 export interface PositionalSpec { name: string; required?: boolean; rest?: boolean; validate?: (value: string) => string | null; help: string; }
-export interface OptionSpec { name: string; short?: string; dest?: string; takesValue: boolean; required?: boolean; repeatable?: boolean; group?: string; validate?: (value: string) => string | null; metavar?: string; help: string; }
+export interface OptionSpec { name: string; short?: string; dest?: string; takesValue: boolean; required?: boolean; repeatable?: boolean; singleUse?: boolean; group?: string; validate?: (value: string) => string | null; metavar?: string; help: string; }
 export interface OptionGroup { id: string; members: string[]; required: boolean; message: string; }
 export interface CommandFeatures { dir?: boolean; json?: boolean; dryRun?: boolean; }
 export interface CommandSpec<T = Record<string, unknown>> {
@@ -95,6 +95,7 @@ function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]
       if (isHelp(name)) return { flags, positionals, help: true };
       const opt = opts.find((o) => o.name === name);
       if (!opt) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${raw}`);
+      if (opt.singleUse && flags.has(name)) err(usage, prog, `argument ${name}: provide only once`);
       if (opt.takesValue) {
         let val = inlineVal;
         if (val === null) {

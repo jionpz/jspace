@@ -1,8 +1,8 @@
 import { spawnProcess, type SpawnOpts, type SpawnResult } from "../process/spawn.ts";
 import type {
   GbrainDeps, GbrainBacklinksResult, GbrainErrorCode, GbrainFailure,
-  GbrainListCursor, GbrainListResult, GbrainListRow, GbrainPageResult,
-  GbrainPutResult, GbrainWriteRequestResult,
+  GbrainLearnedQuestion, GbrainLearnedResult, GbrainListCursor, GbrainListResult, GbrainListRow,
+  GbrainMorningNote, GbrainPageResult, GbrainPutResult, GbrainWriteRequestResult,
 } from "../../core/contracts/gbrain.ts";
 
 export type { GbrainDeps };
@@ -112,11 +112,73 @@ function parseBacklinks(raw: unknown): GbrainBacklinksResult {
   return { ok: true, rows, total: num(c, "total") ?? rows.length, truncated: c.truncated === true, ...(typeof c.cursor === "string" ? { cursor: c.cursor } : {}), coverage };
 }
 
-export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GBRAIN_TIMEOUT_MS, bin: string = resolveGbrainCliBin()): GbrainDeps {
+const LEARNED_STATES = new Set(["pending", "kept", "undone", "answered", "expired"]);
+const LEARNED_KINDS = new Set(["conflict_found", "duplicate_to_confirm", "promise_found", "fact_added", "page_filled", "you_wrote"]);
+const LEARNED_REFERENCE_IDS = ["proposal_id", "fact_id", "loop_id", "version_id"] as const;
+const nonEmptyString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const nativeId = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]*$/.test(value);
+
+function validTimestamp(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+function isLearnedReference(ref: unknown): ref is Record<string, unknown> {
+  return isRecord(ref) && nonEmptyString(ref.source_id) &&
+    (ref.slug === undefined || nonEmptyString(ref.slug)) &&
+    LEARNED_REFERENCE_IDS.every((key) => ref[key] === undefined || nativeId(ref[key])) &&
+    (ref.slug !== undefined || LEARNED_REFERENCE_IDS.some((key) => ref[key] !== undefined));
+}
+
+function parseLearned(raw: unknown, sourceId: string, limit: number): GbrainLearnedResult {
+  if (!isRecord(raw) || !Array.isArray(raw.items) || raw.count !== raw.items.length || raw.items.length > limit ||
+      !isRecord(raw.window) || raw.window.default !== true || !validTimestamp(raw.window.since)) {
+    return failure("schema_error", "gbrain learned returned an invalid Morning Note");
+  }
+  const backlog = raw.conflict_backlog;
+  if (backlog !== null && (!isRecord(backlog) || typeof backlog.count !== "number" || !Number.isSafeInteger(backlog.count) || backlog.count < 1)) {
+    return failure("schema_error", "gbrain learned returned an invalid conflict backlog");
+  }
+  const questions: GbrainLearnedQuestion[] = [];
+  const seen = new Set<string>();
+  let partial = raw.items.length === limit || backlog !== null;
+  for (const item of raw.items) {
+    if (!isRecord(item) || typeof item.kind !== "string" || !LEARNED_KINDS.has(item.kind) ||
+        typeof item.state !== "string" || !LEARNED_STATES.has(item.state)) {
+      return failure("schema_error", "gbrain learned returned an invalid item");
+    }
+    const { id, kind, created_at: createdAt, text, source_id: itemSource } = item;
+    if (!nativeId(id) || seen.has(id) || !nonEmptyString(itemSource) ||
+        !validTimestamp(createdAt) || !nonEmptyString(text) || !Array.isArray(item.evidence) || !item.evidence.length ||
+        !item.evidence.every(isLearnedReference)) {
+      return failure("schema_error", "gbrain learned returned an invalid item");
+    }
+    seen.add(id);
+    if (item.state !== "pending" || (kind !== "conflict_found" && kind !== "duplicate_to_confirm")) continue;
+    // GBrain's trusted local duplicate preview can include members from another source.
+    if (itemSource !== sourceId || item.evidence.some((ref) => ref.source_id !== sourceId)) {
+      partial = true;
+      continue;
+    }
+    const evidence = item.evidence.map((ref) => {
+      const slug = str(ref, "slug"), proposalId = str(ref, "proposal_id"), factId = str(ref, "fact_id");
+      return {
+        ...(slug !== undefined ? { slug } : {}), ...(proposalId !== undefined ? { proposalId } : {}),
+        ...(factId !== undefined ? { factId } : {}),
+      };
+    });
+    questions.push({ id, kind, createdAt, text, evidence });
+  }
+  return { ok: true, since: raw.window.since, coverage: partial ? "partial" : "complete", questions };
+}
+
+export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GBRAIN_TIMEOUT_MS, bin: string = resolveGbrainCliBin()): GbrainDeps & GbrainMorningNote {
   const base: SpawnOpts = { cwd: process.cwd(), platform: process.platform, timeoutMs };
-  async function call(method: string, args: Record<string, unknown>, callTimeoutMs?: number): Promise<{ ok: true; value: unknown } | GbrainFailure> {
+  async function call(method: string, args: Record<string, unknown>, callTimeoutMs?: number, sourceId?: string): Promise<{ ok: true; value: unknown } | GbrainFailure> {
     const effectiveTimeoutMs = callTimeoutMs ?? timeoutMs;
-    const r = await run([bin, "call", method, JSON.stringify(args)], { ...base, timeoutMs: effectiveTimeoutMs });
+    const sourceArgs = sourceId === undefined ? [] : ["--source", sourceId];
+    const r = await run([bin, "call", ...sourceArgs, method, JSON.stringify(args)], { ...base, timeoutMs: effectiveTimeoutMs });
     if (r.timedOut) return failure("timeout", `gbrain ${method} timed out after ${effectiveTimeoutMs}ms`);
     if (r.exit !== 0) return normalizeError(r.stdout, r.stderr);
     const parsed = parseJson(r.stdout);
@@ -124,6 +186,10 @@ export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GB
   }
 
   return {
+    async previewLearned(sourceId, limit) {
+      const r = await call("learned", { limit, dry_run: true }, undefined, sourceId);
+      return r.ok ? parseLearned(r.value, sourceId, limit) : r;
+    },
     async getPage(slug, opts = {}) {
       const r = await call("get_page", { slug, include_content: true }, opts.timeoutMs);
       return r.ok ? parsePage(r.value, slug) : r;

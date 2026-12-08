@@ -50,3 +50,9 @@ embed_skip: true                # 仅 embedding 不可达时加
 - 当前结构化契约已在 gbrain `0.60.614.0` 上验证；历史基线 `0.60.294.0` 同样通过。更高版本必须重新跑 `gbrain call` 契约验证，不默认宣称兼容。
 - 升级前运行 `gbrain doctor --json` / `gbrain models doctor --json`；升级后确认无 `migrations_pending` / `schema_behind` 并重启 `gbrain serve`。
 - embedding 不可达时写入加 `embed_skip: true`，检索降级为关键词并显式提示。
+
+## 6. Morning Note 手动预览
+
+- 用户显式请求时运行 `jspace memory-review --source <id> [--limit 1..5] [--json]`，来源 ID 用 `gbrain sources list` 核对。只在已授权的本机终端查看该来源的候选。
+- 预览通过 `learned` 的 `dry_run` 读取原生窗口，默认最多 5 条原生记录，展示待答冲突和疑似重复实体。保留 GBrain 原生 ID、时间和证据，不将条目标为已展示、已回答或已确认。跨来源的重复实体不展示。
+- `partial` 表示本次达到原生条数上限、存在积压或跳过跨来源条目。读取失败返回非零和 `unknown`，空预览只说明本次未看到待答问题。GBrain 的 dream、trust 确认和原生答复由 GBrain 管理。预览不会启用任何计划任务。
