@@ -59,7 +59,7 @@ function beginPlan(): IngestBundleJournalV3 {
 
 function gbrainEvidence(journal: {
   slug: string;
-  ownerKind: "project" | "area";
+  ownerKind: "project" | "area" | "resource";
   ownerId: string;
   relPath: string;
   targetHash?: string;

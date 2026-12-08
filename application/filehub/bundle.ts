@@ -184,7 +184,7 @@ export function bundleMetadataFromFields(
 
 export function manifestIdentityIssues(
   manifest: AssetBundleManifestV1,
-  expected: { ownerKind: "project" | "area"; ownerId: string; slug: string; rootRelPath: string; entry: string },
+  expected: { ownerKind: "project" | "area" | "resource"; ownerId: string; slug: string; rootRelPath: string; entry: string },
 ): string[] {
   const out: string[] = [];
   if (manifest.kind !== ASSET_BUNDLE_KIND) out.push(`manifest kind must be ${ASSET_BUNDLE_KIND}`);

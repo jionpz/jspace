@@ -11,7 +11,7 @@ export const addSpec: CommandSpec = {
   features: { dir: true, json: true, dryRun: true },
   positionals: [{ name: "source", required: true, help: "file or directory to archive" }],
   options: [
-    { name: "--to", required: true, takesValue: true, metavar: "OWNER", help: "registered project id or existing area id" },
+    { name: "--to", required: true, takesValue: true, metavar: "OWNER", help: "project:<id>, area:<id>, resource:<id>, or a unique legacy owner id" },
     { name: "--slug", takesValue: true, metavar: "SLUG", help: "semantic leaf or full assets/<owner>/<leaf> slug" },
     { name: "--type", takesValue: true, metavar: "KIND", help: "asset type column (document, spreadsheet, bundle, ...)" },
     { name: "--target", takesValue: true, metavar: "PATH", help: "target relative path under the owner root" },

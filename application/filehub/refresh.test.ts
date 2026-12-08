@@ -40,9 +40,11 @@ beforeEach(() => {
   mkdirSync(join(root, "projects", "old"), { recursive: true });
   mkdirSync(join(root, "projects", "stray"), { recursive: true });
   mkdirSync(join(root, "areas", "research"), { recursive: true });
+  mkdirSync(join(root, "resources", "manuals"), { recursive: true });
   writeFileSync(join(root, "projects", "acme", "index.md"), "# Acme\n");
   writeFileSync(join(root, "projects", "old", "index.md"), "# Old\n");
   writeFileSync(join(root, "areas", "research", "index.md"), "# Research\n");
+  writeFileSync(join(root, "resources", "manuals", "index.md"), "# Manuals\n");
   mkdirSync(join(wb, ".jspace"), { recursive: true });
   writeFileSync(
     join(wb, ".jspace", "hub.json"),
@@ -97,6 +99,7 @@ describe("filehubRefresh", () => {
     expect(rootReadme).toContain("projects/acme/index.md");
     expect(rootReadme).not.toContain("projects/old");
     expect(rootReadme).toContain("areas/research/index.md");
+    expect(rootReadme).toContain("resources/manuals/index.md");
 
     const projectsReadme = readFileSync(join(root, "projects", "README.md"), "utf-8");
     expect(projectsReadme).toContain("[acme](acme/index.md)");
@@ -203,4 +206,17 @@ describe("filehubRefresh", () => {
     expect(() => run()).toThrow(/no registered filehub/);
     expect(existsSync(join(root, "README.md"))).toBe(false);
   });
+});
+
+test.skipIf(process.platform === "win32")("refresh skips a symlinked resources root", () => {
+  const outside = join(wb, "outside-resources");
+  mkdirSync(outside);
+  mkdirSync(join(outside, "manuals"));
+  writeFileSync(join(outside, "manuals", "index.md"), "# External\n");
+  rmSync(join(root, "resources"), { recursive: true, force: true });
+  symlinkSync(outside, join(root, "resources"));
+  const result = run();
+  expect(result.exitCode ?? 0).toBe(0);
+  const readme = readFileSync(join(root, "README.md"), "utf-8");
+  expect(readme).not.toContain("resources/manuals/index.md");
 });

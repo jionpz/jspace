@@ -237,6 +237,9 @@ describe("isCurrentOwnershipLine", () => {
 
     expect(ownerRootFromIndexPath("projects/acme/index.md")).toBe("projects/acme");
     expect(resolveOwnerIndexPath("projects/acme", "bundle/README.md")).toBe("projects/acme/bundle/README.md");
+    expect(resolveOwnerIndexPath("projects/acme", "resources/guide.md")).toBe("projects/acme/resources/guide.md");
+    expect(resolveOwnerIndexPath("areas/research", "resources/guide.md")).toBe("areas/research/resources/guide.md");
+    expect(resolveOwnerIndexPath("resources/manuals", "resources/manuals/guide.md")).toBe("resources/manuals/guide.md");
     const parsedBundle = parseCurrentOwnershipLine("| [[bundle/README.md]] | bundle | 2026-10-24 | assets/acme/bundle |");
     expect(parsedBundle).not.toBeNull();
     expect(

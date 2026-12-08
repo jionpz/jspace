@@ -11,6 +11,7 @@ import { ackIncidents, openOrUpdate } from "../automation/incidents.ts";
 import { stageEnvelope, writeEnvelope } from "../pending/envelope.ts";
 import type { CronHealthDeps } from "./deps.ts";
 import { statusWorkbench } from "./status.ts";
+import { FILEHUB_CONTRACT_VERSION } from "../registry/filehub-block.ts";
 
 const initDeps = { resolvePath, expandTilde, isCompiled, devRoot, materialize: materializeTree, manifest: BUNDLE_MANIFEST };
 let wb: string;
@@ -67,7 +68,7 @@ test("status reports active projects, cwd focus, and clean next command", () => 
 });
 
 test("status prioritizes cron failures and pending/inbox actionable counts", () => {
-  writeFileSync(join(fh, "README.md"), "<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n<!-- JSPACE:FILEHUB:END -->\n");
+  writeFileSync(join(fh, "README.md"), `<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: ${FILEHUB_CONTRACT_VERSION}\n<!-- JSPACE:FILEHUB:END -->\n`);
   writeFileSync(join(fh, "_inbox", "report.pdf"), "pdf");
   const afterInbox = statusWorkbench(wb, stubCron, wb, true).data as { inbox: { actionable: number }; nextCommand: string };
   expect(afterInbox.inbox.actionable).toBe(1);
@@ -90,7 +91,7 @@ test("status prioritizes cron failures and pending/inbox actionable counts", () 
 });
 
 test("status surfaces acknowledged cron incidents distinctly and points terminal pending to workspace pending list", () => {
-  writeFileSync(join(fh, "README.md"), "<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n<!-- JSPACE:FILEHUB:END -->\n");
+  writeFileSync(join(fh, "README.md"), `<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: ${FILEHUB_CONTRACT_VERSION}\n<!-- JSPACE:FILEHUB:END -->\n`);
   openOrUpdate(wb, "weekly", "failed", "11111111-1111-4111-8111-111111111111");
   ackIncidents(wb, "weekly");
   const env = stageEnvelope(wb, {

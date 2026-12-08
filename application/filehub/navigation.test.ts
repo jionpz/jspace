@@ -18,6 +18,7 @@ const INPUT: NavInput = {
     { id: "research", hasIndex: true },
     { id: "no-index", hasIndex: false },
   ],
+  resources: [{ id: "manuals", hasIndex: true }, { id: "missing", hasIndex: false }],
   unregistered: ["projects/stray"],
 };
 
@@ -30,6 +31,7 @@ describe("root navigation", () => {
     expect(block).not.toContain("beta");
     expect(block).not.toContain("stray");
     expect(block).toContain("[research](areas/research/index.md) — `area:research`");
+    expect(block).toContain("[manuals](resources/manuals/index.md) — `resource:manuals`");
     expect(block).toContain("[全部项目（活跃 / 已结束）](projects/README.md)");
     expect(block.endsWith("<!-- JSPACE:FILEHUB:NAV:END -->")).toBe(true);
   });
@@ -38,6 +40,7 @@ describe("root navigation", () => {
     const block = renderRootNavBlock(INPUT);
     expect(block).toContain("- gap — 待补 `projects/gap/index.md`");
     expect(block).toContain("- no-index — 待补 `areas/no-index/index.md`");
+    expect(block).toContain("- missing — 待补 `resources/missing/index.md`");
     expect(block).not.toContain("(projects/gap/index.md)");
     expect(block).not.toContain("(areas/no-index/index.md)");
   });
@@ -49,7 +52,7 @@ describe("root navigation", () => {
 
   test("empty registries are explicit, not blank sections", () => {
     const block = renderRootNavBlock({ projects: [], areas: [], unregistered: [] });
-    expect(block.match(/- （无）/g)).toHaveLength(2);
+    expect(block.match(/- （无）/g)).toHaveLength(3);
   });
 
   test("an existing archive root is reachable, without inventing a project status", () => {

@@ -55,12 +55,31 @@ test("init creates skeleton + README (only when missing); re-run is a no-op", ()
   const fh = join(wb, "filehub");
   const r1 = filehubInit(fh, false, undefined, fhDeps(wb), false);
   expect(r1.lines[0]).toContain("initialized filehub");
-  for (const d of ["_inbox", "projects", "areas", "archive"]) {
+  for (const d of ["_inbox", "projects", "areas", "archive", "resources"]) {
     expect(existsSync(join(fh, d))).toBe(true);
   }
   expect(existsSync(join(fh, "README.md"))).toBe(true);
   const r2 = filehubInit(fh, false, undefined, fhDeps(wb), false);
   expect(r2.lines[0]).toContain("already initialized"); // README not overwritten
+});
+
+test("init refuses resources directory and dangling symlinks without changing existing files", () => {
+  const targetDir = join(wb, "external-resources");
+  mkdirSync(targetDir);
+  for (const [name, target] of [["directory-link", targetDir], ["dangling-link", join(wb, "missing-resources")]] as const) {
+    const fh = join(wb, name);
+    mkdirSync(fh);
+    const readme = "# User content\n";
+    writeFileSync(join(fh, "README.md"), readme);
+    const keepFile = join(fh, "keep.txt");
+    writeFileSync(keepFile, "keep");
+    symlinkSync(target, join(fh, "resources"), "dir");
+
+    expect(() => filehubInit(fh, false, undefined, fhDeps(wb), false)).toThrow(/symlinked filehub resources/);
+    expect(readFileSync(join(fh, "README.md"), "utf-8")).toBe(readme);
+    expect(readFileSync(keepFile, "utf-8")).toBe("keep");
+    expect(lstatSync(join(fh, "resources")).isSymbolicLink()).toBe(true);
+  }
 });
 
 test("dry-run writes nothing", () => {
@@ -111,6 +130,9 @@ test("embedded contract keeps types as metadata and does not judge directory nam
   expect(block!).toContain("必须有 index.md 才能接收入库");
   // lifecycle is in place, not a physical move
   expect(block!).toContain("project set-status");
+  expect(block!).toContain("resources/<资源 owner>/");
+  expect(block!).toContain("resource registry 不同");
+  expect(block!).toMatch(/archive.*不能.*新入库/);
 });
 
 // ---- `jspace filehub upgrade` ----
@@ -121,6 +143,57 @@ test("upgrade creates the README when missing (contract-bearing template)", () =
   const r = filehubUpgrade(fh, fhDeps(wb), false);
   expect(r.lines.join("\n")).toContain("create-readme");
   expect(readFileSync(join(fh, "README.md"), "utf-8")).toBe(README_V2);
+  expect(existsSync(join(fh, "resources"))).toBe(true);
+});
+
+test("V8 to V9 dry-run plans resources and README changes without writing", () => {
+  const fh = join(wb, "filehub");
+  mkdirSync(fh, { recursive: true });
+  const oldBlock = "<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n\n旧契约\n<!-- JSPACE:FILEHUB:END -->";
+  const original = `# 用户说明\n\n${oldBlock}\n\n块外文字保留\n`;
+  writeFileSync(join(fh, "README.md"), original);
+
+  const r = filehubUpgrade(fh, fhDeps(wb), true);
+  expect(r.lines.join("\n")).toContain("would update-block");
+  expect(r.lines.join("\n")).toContain("would create directory");
+  expect(existsSync(join(fh, "resources"))).toBe(false);
+  expect(readFileSync(join(fh, "README.md"), "utf-8")).toBe(original);
+});
+
+test("V8 upgrade creates resources and updates only the managed block", () => {
+  const fh = join(wb, "filehub");
+  mkdirSync(fh, { recursive: true });
+  mkdirSync(join(fh, "projects"));
+  writeFileSync(join(fh, "projects", "keep.md"), "keep");
+  const before = "# 用户标题\n\n";
+  const after = "\n\n# 用户自有说明\n";
+  const oldBlock = "<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n\n旧契约\n<!-- JSPACE:FILEHUB:END -->";
+  writeFileSync(join(fh, "README.md"), `${before}${oldBlock}${after}`);
+
+  const r = filehubUpgrade(fh, fhDeps(wb), false);
+  expect(r.lines.join("\n")).toContain("created directory");
+  expect(existsSync(join(fh, "resources"))).toBe(true);
+  expect(readFileSync(join(fh, "projects", "keep.md"), "utf-8")).toBe("keep");
+  const updated = readFileSync(join(fh, "README.md"), "utf-8");
+  expect(updated.startsWith(before)).toBe(true);
+  expect(updated.endsWith(after)).toBe(true);
+  expect(parseFilehubContractVersion(extractFilehubContractBlock(updated)!)).toBe(9);
+  expect(filehubUpgrade(fh, fhDeps(wb), false).lines.join("\n")).toContain("no-op");
+});
+
+test("upgrade refuses resources symlinks, including dangling links, without changing README", () => {
+  const targetDir = join(wb, "external-resources");
+  mkdirSync(targetDir);
+  for (const [name, target] of [["directory-link", targetDir], ["dangling-link", join(wb, "missing-resources")]] as const) {
+    const fh = join(wb, name);
+    mkdirSync(fh);
+    const original = `# User README\n\n${README_V2.replace(`filehub-contract-version: ${FILEHUB_CONTRACT_VERSION}`, "filehub-contract-version: 8")}`;
+    writeFileSync(join(fh, "README.md"), original);
+    symlinkSync(target, join(fh, "resources"), "dir");
+
+    expect(() => filehubUpgrade(fh, fhDeps(wb), false)).toThrow(/symlinked filehub resources/);
+    expect(readFileSync(join(fh, "README.md"), "utf-8")).toBe(original);
+  }
 });
 
 test("upgrade inserts the block at the top and preserves user text byte-for-byte", () => {
@@ -262,6 +335,22 @@ test("upgrade refuses a read-only README instead of silently replacing it", () =
   try {
     expect(() => filehubUpgrade(fh, fhDeps(wb), false)).toThrow(/not writable/);
     expect(readFileSync(p, "utf-8")).toBe("# 用户说明\n");
+  } finally {
+    chmodSync(p, 0o644);
+  }
+});
+
+test("upgrade creates missing resources when the current README is read-only", () => {
+  const fh = join(wb, "filehub");
+  mkdirSync(fh, { recursive: true });
+  const p = join(fh, "README.md");
+  writeFileSync(p, README_V2);
+  chmodSync(p, 0o444);
+  try {
+    const result = filehubUpgrade(fh, fhDeps(wb), false);
+    expect(result.lines.join("\n")).toContain("created directory");
+    expect(existsSync(join(fh, "resources"))).toBe(true);
+    expect(readFileSync(p, "utf-8")).toBe(README_V2);
   } finally {
     chmodSync(p, 0o644);
   }

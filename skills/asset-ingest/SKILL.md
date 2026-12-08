@@ -30,7 +30,7 @@ triggers:
 
 ## 写集
 
-- 资产本体与 index：`<filehub>/projects/<id>/` 或 `<filehub>/areas/<id>/` 下的目标文件与 `index.md`。
+- 资产本体与 index：`<filehub>/projects/<id>/`、`<filehub>/areas/<id>/` 或 `<filehub>/resources/<id>/` 下的目标文件与 `index.md`。
 - 批次日志（仅批处理）：`<filehub>/.jspace-logs/inbox-batch.md`（未注册 filehub 时写 `.jspace/logs/inbox-batch.md`）。
 - 记忆页：gbrain `assets/<owner>/<语义名>`（带 `source_sha256` / `rel_path` / `owner_kind` / 唯一来源 tag）。
 
@@ -40,13 +40,14 @@ triggers:
 
 ## 主流程
 
-1. **辨识与查重**：提取元数据与关键摘要（大 pdf / excel / ppt 调 `.jspace/skills/asset-ingest/scripts/extract.py` 抽取伴生正文），读取目标 owner `index.md` 与 `profile/filing-prefs`（若存在）确定归属（`project:<id>` 或 `area:<id>`）与语义名（推荐 `YYYY-MM-DD-语义名-vN.ext`）；检查目标目录及 `get_page(include_content:true)` 是否已存在。
+1. **辨识与查重**：提取元数据与关键摘要（大 pdf / excel / ppt 调 `.jspace/skills/asset-ingest/scripts/extract.py` 抽取伴生正文），读取目标 owner `index.md` 与 `profile/filing-prefs`（若存在）确定归属（`project:<id>`、`area:<id>` 或 `resource:<id>`）与语义名（推荐 `YYYY-MM-DD-语义名-vN.ext`）；检查目标目录及 `get_page(include_content:true)` 是否已存在。优先显式写 owner kind；裸 `<id>` 仅在它唯一对应一个 owner 时使用。
 2. **原子归位（推荐入口）**：
    - 先准备好完整的 `page.md`（frontmatter 含 `project`、`owner_kind`、`source`、`tags: [asset, ..., source:session|cron]`，正文含核心结论与 `Pointer`）。
    - 执行单命令入库（支持单文件与资料包）：
      ```bash
-     jspace add <src> --to <owner> [--page-file page.md] [--target <rel>] [--slug <slug>] [--type <kind>] [--summary "..."] [--entry <rel>] [--dir <wb>]
+     jspace add <src> --to project:<id> [--page-file page.md] [--target <rel>] [--slug <slug>] [--type <kind>] [--summary "..."] [--entry <rel>] [--dir <wb>]
      ```
+     `--to` 也可显式指定 `area:<id>` 或 `resource:<id>`。
    - 如 owner 模糊或来源无法核实，**停止猜测并记录阻塞**：`jspace project inbox block <entry> --reason owner_ambiguous|source_unverified --missing "<gap>"`。
 3. **批量模式（整理 `_inbox/`）**：
    - 两遍走法：第一遍确定性文件零提问入库，模糊项进第二遍清单（人工会话统一询问；无头 cron 跳过提问留在 `_inbox/`）。

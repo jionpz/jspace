@@ -77,7 +77,7 @@ const filehubSpec: CommandSpec = {
       handler: (ctx, args) => filehubInit(s(args.root), b(args.register), optS(args.domain), { resolvePath, expandTilde, filehubReadme, devRoot, wbRoot: ctx.root }, b(args.dryRun)),
     },
     {
-      name: "upgrade", summary: "upgrade the README contract block", positionals: [{ name: "path", help: "filehub root (default: registered primary path)" }],
+      name: "upgrade", summary: "ensure V9 resources root and upgrade the README contract block", positionals: [{ name: "path", help: "filehub root (default: registered primary path)" }],
       features: { dir: true, dryRun: true },
       handler: (ctx, args) => filehubUpgrade(optS(args.path), { resolvePath, expandTilde, filehubReadme, wbRoot: ctx.root }, b(args.dryRun)),
     },

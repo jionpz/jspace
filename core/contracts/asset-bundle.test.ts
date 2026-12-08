@@ -92,6 +92,18 @@ describe("manifest serialization and decoding", () => {
     );
   });
 
+  test("resource manifest stays under its declared owner", () => {
+    const valid = manifest({ ownerKind: "resource", ownerId: "manuals", slug: "assets/manuals/report", rootRelPath: "resources/manuals/report-bundle" });
+    expect(decodeAssetBundleManifest(valid).ok).toBe(true);
+    expect(decodeAssetBundleManifest({ ...valid, rootRelPath: "areas/manuals/report-bundle" }).ok).toBe(false);
+    expect(decodeAssetBundleManifest({ ...valid, rootRelPath: "resources/other/report-bundle" }).ok).toBe(false);
+  });
+
+  test("legacy project and area manifests keep their V8 read compatibility", () => {
+    expect(decodeAssetBundleManifest(manifest({ rootRelPath: "areas/legacy/report-bundle" })).ok).toBe(true);
+    expect(decodeAssetBundleManifest(manifest({ ownerKind: "area", rootRelPath: "projects/legacy/report-bundle" })).ok).toBe(true);
+  });
+
   test("rejects unsorted, duplicate, fold-colliding and parent/type member paths", () => {
     const base = manifest();
     const unsorted = decodeAssetBundleManifest({ ...base, members: [...base.members].reverse() });

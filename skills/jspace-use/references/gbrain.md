@@ -30,7 +30,7 @@ gbrain call get_backlinks '{"slug":"<old-slug>","group":"page","limit":100}'
 type: project-state | decision | lesson | record | knowledge | profile | asset
 source: codex | claude | grok | opencode | pi | manual
 project: <owner-id>             # profile/* 与周快照填工作台 id；knowledge/<domain>/* 填 domain id
-owner_kind: project | area      # asset 页必填
+owner_kind: project | area | resource # asset 页必填
 tags: [<routing>, source:session|cron]
 embed_skip: true                # 仅 embedding 不可达时加
 ---
