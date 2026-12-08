@@ -73,6 +73,13 @@ test("clean filehub + matching gbrain page + sha256 + .extract.md companion pass
   expect(renderFilehubCheck(report).exitCode).toBeUndefined();
 });
 
+test("filehub check reports malformed policy using the policy root cause", async () => {
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(join(fh, ".jspace", "policy.json"), "{broken");
+  const report = await filehubCheck(fakeGbrain({}), { root: fh, projects: PROJECTS });
+  expect(report.findings.some((f) => f.code === "filehub.policy.invalid" && f.path === ".jspace/policy.json")).toBe(true);
+});
+
 test("flags missing file, missing/mismatched page, sha256 mismatch, and unindexed disk file", async () => {
   writeFileSync(join(fh, "projects", "acme", "real.txt"), "new-bytes");
   writeFileSync(join(fh, "projects", "acme", "orphan.txt"), "unindexed");
