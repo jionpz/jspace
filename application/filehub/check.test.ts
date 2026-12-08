@@ -1,7 +1,7 @@
 // application/filehub/check.test.ts — contract tests for cross-store filehub audit.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -168,4 +168,18 @@ test("degrades to partial when gbrain inventory fails", async () => {
   );
   expect(report.status).toBe("partial");
   expect(report.coverage.memory.state).toBe("unknown");
+});
+
+test.skipIf(process.platform === "win32")("symlinked resources root is partial and never scanned", async () => {
+  const outside = join(fh, "outside-resources");
+  mkdirSync(join(outside, "manuals"), { recursive: true });
+  writeFileSync(join(outside, "manuals", "manual.txt"), "outside filehub root");
+  writeFileSync(join(outside, "manuals", "index.md"), "| manual.txt | document | 2026-12-07 | assets/manuals/manual |\n");
+  rmSync(join(fh, "resources"), { recursive: true, force: true });
+  symlinkSync(outside, join(fh, "resources"));
+  const report = await filehubCheck(fakeGbrain({}), { root: fh, projects: PROJECTS });
+  expect(report.status).toBe("partial");
+  expect(report.coverage.files.state).toBe("partial");
+  expect(report.findings.map((finding) => finding.code)).toContain("filehub.resources_root_invalid");
+  expect(report.findings.some((finding) => finding.path === "resources/manuals/manual.txt")).toBe(false);
 });

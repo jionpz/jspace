@@ -19,6 +19,8 @@ const readableIndex = (p: string): boolean => {
 
 function directDirectories(p: string): string[] {
   let names: string[];
+  try { const st = lstatSync(p); if (st.isSymbolicLink() || !st.isDirectory()) return []; }
+  catch { return []; }
   try { names = readdirSync(p); } catch { return []; }
   return names.filter((n) => {
     if (n.startsWith(".")) return false;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GbrainDeps, GbrainPage } from "../../core/contracts/gbrain.ts";
@@ -247,6 +247,23 @@ test("owner IDs that fold to an existing area or resource are rejected", async (
   writeFileSync(join(fh, "resources", "manuals", "index.md"), "# Manuals\n");
   await expect(addAsset(wb, { source: src, to: "resource:manuals", dryRun: true })).rejects.toThrow(/Unicode\/case normalization/);
   expect(existsSync(join(fh, "resources", "manuals", "candidate.txt"))).toBe(false);
+});
+
+test.skipIf(process.platform === "win32")("area and resources root symlinks are not accepted as owners", async () => {
+  const areaTarget = join(fh, "areas", "real");
+  mkdirSync(areaTarget, { recursive: true });
+  writeFileSync(join(areaTarget, "index.md"), "# Real area\n");
+  symlinkSync(areaTarget, join(fh, "areas", "linked"));
+  const resourcesTarget = join(fh, "resources-target");
+  mkdirSync(join(resourcesTarget, "manuals"), { recursive: true });
+  writeFileSync(join(resourcesTarget, "manuals", "index.md"), "---\ntype: resource-index\nowner: manuals\n---\n");
+  rmSync(join(fh, "resources"), { recursive: true, force: true });
+  symlinkSync(resourcesTarget, join(fh, "resources"));
+  const source = join(fh, "_inbox", "candidate.txt");
+  writeFileSync(source, "candidate");
+  const { deps } = fakeGbrain();
+  await expect(addAsset(wb, { source, to: "area:linked" }, { gbrain: deps })).rejects.toThrow(/no existing area/);
+  await expect(addAsset(wb, { source, to: "resource:manuals" }, { gbrain: deps })).rejects.toThrow(/no existing resource owner/);
 });
 
 test("jspace add retains non-inbox filehub source and rejects --entry on regular file", async () => {

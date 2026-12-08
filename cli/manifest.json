@@ -59,7 +59,7 @@
     },
     {
       "path": "templates/filehub/README.md",
-      "sha256": "35ef750303e6a4403b8255223d5603ff3615b181cd5cb7000da5c0ee9a7546b3",
+      "sha256": "eeb064d3038463bcb08011c53f7369de0c97bb1c15e67c6ad887fb061a1cf4f0",
       "ownership": "managed"
     },
     {
@@ -74,7 +74,7 @@
     },
     {
       "path": "skills/jspace-use/references/gbrain.md",
-      "sha256": "830dec78f0b465bc2ca3bf03aac2670d64d74b4a2661135d156d31002aa10f52",
+      "sha256": "822d6b2d9009d0322da7feb639b1fac537ebb9da5a16923ddf605a074f81e5bc",
       "ownership": "seed"
     },
     {

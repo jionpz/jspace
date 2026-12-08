@@ -164,7 +164,7 @@ export const normalizeIndexRelPath = (value: string): string =>
 
 export function resolveOwnerIndexPath(ownerRoot: string, rawPath: string): string {
   const root = normalizeIndexRelPath(ownerRoot).replace(/\/+$/, ""), norm = normalizeIndexRelPath(rawPath);
-  return norm.startsWith(`${root}/`) || norm.startsWith("projects/") || norm.startsWith("areas/") || norm.startsWith("resources/") || norm.startsWith("archive/")
+  return norm.startsWith(`${root}/`) || norm.startsWith("projects/") || norm.startsWith("areas/") || norm.startsWith("archive/")
     ? norm : normalizeIndexRelPath(`${root}/${norm}`);
 }
 

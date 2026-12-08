@@ -207,3 +207,16 @@ describe("filehubRefresh", () => {
     expect(existsSync(join(root, "README.md"))).toBe(false);
   });
 });
+
+test.skipIf(process.platform === "win32")("refresh skips a symlinked resources root", () => {
+  const outside = join(wb, "outside-resources");
+  mkdirSync(outside);
+  mkdirSync(join(outside, "manuals"));
+  writeFileSync(join(outside, "manuals", "index.md"), "# External\n");
+  rmSync(join(root, "resources"), { recursive: true, force: true });
+  symlinkSync(outside, join(root, "resources"));
+  const result = run();
+  expect(result.exitCode ?? 0).toBe(0);
+  const readme = readFileSync(join(root, "README.md"), "utf-8");
+  expect(readme).not.toContain("resources/manuals/index.md");
+});

@@ -32,4 +32,4 @@ filehub/
 ## 命名与常规用法
 
 - 推荐命名：`YYYY-MM-DD-语义名-vN.ext`（原生工程内部结构保持原名）。
-- 新文件丢进 `_inbox/` 后调用 `jspace add <file> --to <owner>` 或触发 `asset-ingest` 技能完成归位、登记与 gbrain 写入；`jspace project filehub upgrade` 仅升级上方契约块，不移动任何资产。
+- 新文件丢进 `_inbox/` 后调用 `jspace add <file> --to <owner>` 或触发 `asset-ingest` 技能完成归位、登记与 gbrain 写入；`jspace project filehub upgrade` 会补齐缺失的 V9 `resources/` 根并更新 README 契约块，不移动任何资产。

@@ -18,11 +18,16 @@ export function parseOwnerReference(value: string): { kind?: IngestOwnerKind; id
 }
 
 function existingDirectory(fh: string, rel: string): boolean {
-  const abs = confinedWithin(join(fh, rel), fh);
-  if (!abs) return false;
+  const rawAbs = join(fh, rel);
   try {
-    const stat = lstatSync(abs);
-    return !stat.isSymbolicLink() && stat.isDirectory();
+    const rootStat = lstatSync(join(fh, rel.split("/")[0]!));
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
+    const stat = lstatSync(rawAbs);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+    const abs = confinedWithin(rawAbs, fh);
+    if (!abs) return false;
+    const confinedStat = lstatSync(abs);
+    return !confinedStat.isSymbolicLink() && confinedStat.isDirectory();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
@@ -33,7 +38,11 @@ function checkFoldedCollision(fh: string, id: string): void {
   const folded = id.normalize("NFC").toLowerCase();
   for (const kind of ["areas", "resources"] as const) {
     let names: string[];
-    try { names = readdirSync(join(fh, kind)); }
+    try {
+      const rootPath = join(fh, kind), rootStat = lstatSync(rootPath);
+      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) continue;
+      names = readdirSync(rootPath);
+    }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw error;
