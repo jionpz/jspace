@@ -49,6 +49,45 @@ const PAGE = {
   trust_tier: "agent_written",
 };
 
+const NOTE_TIME = "2026-12-08T06:00:00.000Z";
+const noteQuestion = {
+  id: "104", kind: "conflict_found", state: "pending", created_at: NOTE_TIME, source_id: "work",
+  text: "Newer: 10\nOlder: 6", evidence: [{ source_id: "work", slug: "project/keel/state", proposal_id: "9", read: ["gbrain", "get", "project/keel/state"] }],
+};
+
+const note = (items: unknown[], conflict_backlog: unknown = null) => ({
+  window: { since: NOTE_TIME, default: true }, count: items.length, items, conflict_backlog,
+});
+
+test("Morning Note preview uses dry_run and keeps only pending questions within the explicit source", async () => {
+  const { run, calls } = fakeRun(() => okRes(note([
+    noteQuestion,
+    { ...noteQuestion, id: "105", state: "answered" },
+    { ...noteQuestion, id: "106", kind: "fact_added" },
+    { ...noteQuestion, id: "107", kind: "duplicate_to_confirm", text: "private text", evidence: [
+      ...noteQuestion.evidence, { source_id: "personal", slug: "people/private" },
+    ] },
+  ])));
+  const result = await realGbrain(run, 1250, "test-gbrain").previewLearned("work", 5);
+  expect(calls.map(({ argv }) => argv)).toEqual([["test-gbrain", "call", "--source", "work", "learned", '{"limit":5,"dry_run":true}']]);
+  expect(calls[0]!.opts.timeoutMs).toBe(1250);
+  expect(result).toEqual({
+    ok: true, since: NOTE_TIME, coverage: "partial", questions: [
+      { id: "104", kind: "conflict_found", createdAt: NOTE_TIME, text: "Newer: 10\nOlder: 6", evidence: [{ slug: "project/keel/state", proposalId: "9" }] },
+    ],
+  });
+});
+
+test("Morning Note preview distinguishes empty, capped, backlogged, and invalid responses", async () => {
+  const preview = (payload: unknown, limit = 5) => realGbrain(fakeRun(() => okRes(payload)).run).previewLearned("work", limit);
+  expect(await preview(note([]))).toEqual({ ok: true, since: NOTE_TIME, coverage: "complete", questions: [] });
+  expect(await preview(note([noteQuestion]), 1)).toMatchObject({ ok: true, coverage: "partial" });
+  expect(await preview(note([], { count: 2 }))).toMatchObject({ ok: true, coverage: "partial" });
+  expect(await preview(note([noteQuestion, noteQuestion]))).toMatchObject({ ok: false, code: "schema_error" });
+  expect(await preview(note([noteQuestion, { ...noteQuestion, id: "105" }]), 1)).toMatchObject({ ok: false, code: "schema_error" });
+  expect(await preview({ ok: true })).toMatchObject({ ok: false, code: "schema_error" });
+});
+
 test("getPage calls get_page with include_content and parses the typed page", async () => {
   const { run, calls } = fakeRun(() => okRes({ page: PAGE }));
   const g = realGbrain(run, 1234);

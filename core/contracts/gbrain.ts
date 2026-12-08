@@ -151,6 +151,22 @@ export type GbrainBacklinksResult =
     }
   | GbrainFailure;
 
+export interface GbrainLearnedQuestion {
+  id: string;
+  kind: "conflict_found" | "duplicate_to_confirm";
+  createdAt: string;
+  text: string;
+  evidence: { slug?: string; proposalId?: string; factId?: string }[];
+}
+
+export type GbrainLearnedResult =
+  | { ok: true; since: string; coverage: "complete" | "partial"; questions: GbrainLearnedQuestion[] }
+  | GbrainFailure;
+
+export interface GbrainMorningNote {
+  previewLearned: (sourceId: string, limit: number) => Promise<GbrainLearnedResult>;
+}
+
 /** Port consumed by the application layer. Every operation resolves to a
  *  typed result; transport failures never throw into a harness hook.
  *  `getWriteRequest` returns `not_found` for an unknown request id. */
