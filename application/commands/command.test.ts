@@ -96,6 +96,11 @@ test("bare `help` equals --help; `help <cmd...>` equals `<cmd...> --help`", () =
   expect(run(["help", "cron", "run"])).toEqual(run(["cron", "run", "--help"]));
 });
 
+test("`help` inserts --help before a `--` separator so the target never runs", () => {
+  expect(run(["help", "cron", "run", "--"])).toEqual(run(["cron", "run", "--help"]));
+  expect(run(["help", "hello", "--", "x"]).kind).toBe("help");
+});
+
 test("`help help` is an invalid choice (intentional)", () => {
   const e = errText(() => run(["help", "help"]));
   expect(e.message.startsWith("argument command: invalid choice: 'help'")).toBe(true);
@@ -116,6 +121,11 @@ test("subcommand typo inside a group gets a did-you-mean hint with the group's u
 test("very short tokens get no hint (limit is min(2, floor(len/2)))", () => {
   const e = errText(() => run(["resource", "a"]));
   expect(e.message).toBe("argument resource_command: invalid choice: 'a' (choose from 'add')");
+});
+
+test("3-letter token allows only 1 edit (floor, not ceil)", () => {
+  const e = errText(() => run(["cron", "rxx"]));
+  expect(e.message).toBe("argument cron_command: invalid choice: 'rxx' (choose from 'run')");
 });
 
 test("adjacent transposition counts as one edit", () => {

@@ -184,7 +184,10 @@ function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: st
 }
 
 export function parse(argv: string[], root: CommandSpec, env: { prog?: string } = {}): ParseOutcome {
-  if (argv[0] === "help") argv = [...argv.slice(1), "--help"];
+  if (argv[0] === "help") {
+    const rest = argv.slice(1), sep = rest.indexOf("--");
+    argv = sep === -1 ? [...rest, "--help"] : [...rest.slice(0, sep), "--help", ...rest.slice(sep)];
+  }
   const progBase = env.prog ?? "jspace", rootHelp = buildHelp(root, progBase, true), rootUsage = rootHelp.split("\n\n")[0]!;
   if (!argv.length || argv[0]!.startsWith("-") && argv[0] !== "--version" && !isHelp(argv[0]!)) {
     err(rootUsage, progBase, "the following arguments are required: command");
