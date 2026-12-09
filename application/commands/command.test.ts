@@ -90,6 +90,55 @@ function errText(fn: () => void): ArgError {
   throw new Error("expected ArgError");
 }
 
+test("bare `help` equals --help; `help <cmd...>` equals `<cmd...> --help`", () => {
+  expect(run(["help"])).toEqual(run(["--help"]));
+  expect(run(["help", "cron"])).toEqual(run(["cron", "--help"]));
+  expect(run(["help", "cron", "run"])).toEqual(run(["cron", "run", "--help"]));
+});
+
+test("`help help` is an invalid choice (intentional)", () => {
+  const e = errText(() => run(["help", "help"]));
+  expect(e.message.startsWith("argument command: invalid choice: 'help'")).toBe(true);
+});
+
+test("top-level typo gets a did-you-mean hint", () => {
+  const e = errText(() => run(["helo"]));
+  expect(e.message).toBe("argument command: invalid choice: 'helo' (choose from 'hello', 'resource', 'cron'); did you mean 'hello'?");
+});
+
+test("subcommand typo inside a group gets a did-you-mean hint with the group's usage/prog", () => {
+  const e = errText(() => run(["cron", "rnu"]));
+  expect(e.prog).toBe("jspace cron");
+  expect(e.usage.startsWith("usage: jspace cron ")).toBe(true);
+  expect(e.message).toBe("argument cron_command: invalid choice: 'rnu' (choose from 'run'); did you mean 'run'?");
+});
+
+test("very short tokens get no hint (limit is min(2, floor(len/2)))", () => {
+  const e = errText(() => run(["cron", "a"]));
+  expect(e.message).toBe("argument cron_command: invalid choice: 'a' (choose from 'run')");
+});
+
+test("adjacent transposition counts as one edit", () => {
+  const e = errText(() => run(["hlelo"]));
+  expect(e.message).toContain("did you mean 'hello'?");
+});
+
+test("no hint when nothing is within 2 edits", () => {
+  const e = errText(() => run(["zzzzzz"]));
+  expect(e.message).not.toContain("did you mean");
+});
+
+test("hidden commands are omitted from usage, help, choices and hints but still run", () => {
+  const legacy: CommandSpec = { name: "legacy", summary: "retired", hidden: true, handler: () => ({ lines: ["old"] }) };
+  const r: CommandSpec = { name: "", summary: "", children: [helloSpec, legacy] };
+  const help = buildHelp(r, "jspace", true);
+  expect(help).not.toContain("legacy");
+  const e = errText(() => parse(["legacx"], r));
+  expect(e.message).toBe("argument command: invalid choice: 'legacx' (choose from 'hello')");
+  const out = parse(["legacy"], r);
+  expect(out.kind).toBe("run");
+});
+
 test("top help and choices derive from the registry", () => {
   const out = run(["-h"]);
   expect(out.kind).toBe("help");
