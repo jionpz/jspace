@@ -54,4 +54,5 @@ jspace doctor --dir ~/jworkspace
 bunx tsc --noEmit && bun test && bun run scripts/verify-assets.ts && bun run build
 ```
 
-- 工程流程：先走 JStack `route`，详情见 [AGENTS.md](./AGENTS.md)、[CONTRIBUTING.md](./CONTRIBUTING.md)、[SECURITY.md](./SECURITY.md)、[LICENSE](./LICENSE)。
+- 首次克隆开发仓后，在仓库根运行 `python3 scripts/hydrate-jstack.py` 恢复锁定的 JStack 工作流。环境要求见 [恢复项目工作流](./CONTRIBUTING.md#恢复项目工作流)。
+- 工程任务从 JStack `route` 开始，详情见 [AGENTS.md](./AGENTS.md)、[CONTRIBUTING.md](./CONTRIBUTING.md)、[SECURITY.md](./SECURITY.md)、[LICENSE](./LICENSE)。

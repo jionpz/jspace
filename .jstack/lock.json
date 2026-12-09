@@ -366,5 +366,7 @@
       "sha256": "3a9f3b277c1cc33672b3f883d022e7801187ecd2c2cb3f3babb40b907fbbc7b3",
       "created_file": false
     }
-  }
+  },
+  "vendor_mode": "cas",
+  "entry_mode": "full"
 }

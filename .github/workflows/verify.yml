@@ -25,6 +25,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Restore the locked JStack workflow from public source
+        env:
+          JSTACK_CAS_DIR: ${{ runner.temp }}/jspace-jstack-cas
+        run: |
+          python3 scripts/hydrate-jstack.py
+          for harness in claude-code pi omp cursor codex; do
+            route=$(jq -er --arg h "$harness" '.harnesses[$h].records[] | select(endswith("/skills/route"))' .jstack/lock.json)
+            test "$route" -ef .jstack/vendor/plugins/flow/skills/route
+            echo "$harness: $route"
+            "$route/locate.sh"
+          done
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14
