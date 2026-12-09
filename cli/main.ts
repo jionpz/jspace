@@ -18,6 +18,7 @@ const ROOT: CommandSpec = {
   summary: "",
   description:
     "JSpace - create and validate local workbenches.\n\nExit codes: 0 success; 1 business failure / unhealthy check (doctor, cron failures); 2 argument error.",
+  examples: ["jspace help status", "jspace help cron status"],
   children: COMMANDS,
 };
 

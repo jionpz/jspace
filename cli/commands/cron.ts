@@ -62,6 +62,11 @@ const cronRunSpec: CommandSpec = {
 
 export const cronSpec: CommandSpec = {
   name: "cron", summary: "manage scheduled tasks (declarative + launchd)", commandArgName: "cron_command",
+  examples: [
+    "jspace cron list --json",
+    "jspace cron status nightly --json",
+    "jspace cron run --id nightly --dry-run",
+  ],
   children: [
     cronAddSpec,
     { name: "list", summary: "list cron definitions", features: { json: true, dir: true }, handler: (ctx, args) => cronList(ctx.root, b(args.json)) },
@@ -83,6 +88,7 @@ export const cronSpec: CommandSpec = {
       name: "status",
       summary: "show last run result",
       description: "JSON returns a crons array with id and lastRun for each cron. lastRun is null when no run is recorded.",
+      examples: ["jspace cron status --json", "jspace cron status nightly --json"],
       features: { dir: true, json: true },
       positionals: [{ name: "id", help: "cron id (default: all)" }],
       handler: (ctx, args) => cronStatus(ctx.root, optS(args.id)),

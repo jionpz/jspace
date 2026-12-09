@@ -7,6 +7,7 @@ export interface CommandSpec<T = Record<string, unknown>> {
   name: string; summary: string; description?: string; features?: CommandFeatures;
   options?: OptionSpec[]; positionals?: PositionalSpec[]; groups?: OptionGroup[];
   children?: CommandSpec<any>[]; commandArgName?: string; customHelp?: string; section?: string; hidden?: boolean;
+  examples?: readonly string[];
   handler?: (ctx: CmdContext, args: T) => CmdResult | Promise<CmdResult>;
 }
 export interface CmdContext { json: boolean; dryRun: boolean; dir: string | undefined; root: string; cwd: string; }
@@ -105,6 +106,9 @@ export function buildHelp(spec: CommandSpec, prog: string, isRoot: boolean): str
     const rows: [string, string][] = [[`${HELP_OPT.short}, ${HELP_OPT.name}`, HELP_OPT.help], ...(isRoot ? [[optionToken(VERSION_OPT), VERSION_OPT.help] as [string, string]] : []), ...opts.map((o): [string, string] => [optionToken(o), o.help])];
     const w = Math.min(Math.max(...rows.map(([l]) => l.length)), 24);
     for (const [l, d] of rows) lines.push(...(l.length + 2 > w ? [`  ${l}`, `${" ".repeat(w + 2)}${d}`] : [`  ${l.padEnd(w + 2)}${d}`]));
+  }
+  if (spec.examples?.length) {
+    lines.push("", "examples:", ...spec.examples.map((example) => `  ${example}`));
   }
   return lines.join("\n");
 }
