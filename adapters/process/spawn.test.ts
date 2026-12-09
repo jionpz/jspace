@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { spawnProcess, win32SpawnTarget, cronSpawnEnv, withPreventSleep } from "./spawn.ts";
 
 test(".cmd script -> cmd.exe /d /s /c, doubled-quoted tail, verbatim", () => {
@@ -309,11 +309,32 @@ test.skipIf(process.platform !== "darwin")("guarded process-group kill also reap
   // The guard forks a helper that becomes a SIBLING in the same process group.
   // A leftover helper would hold PreventUserIdleSystemSleep forever, so the
   // timeout path must kill the whole group (it does, via kill(-pgid)).
-  const r = await spawnProcess(["/bin/sh", "-c", "trap '' TERM; sleep 30"], {
-    cwd: tmpdir(), platform: "darwin", timeoutMs: 300, killGraceMs: 100, preventSleep: true,
+  // Count only THIS run's wake lock: other sessions/crons on the host hold
+  // their own caffeinate assertions, so a machine-wide count is never 0.
+  // caffeinate reports `on behalf of '<argv0>'`, but pmset TRUNCATES that
+  // path, so the marker is the random temp-dir name (early in the path).
+  const dir = mkdtempSync(join(tmpdir(), "reap-probe-"));
+  const marker = basename(dir);
+  const script = join(dir, "p.sh");
+  writeFileSync(script, "#!/bin/sh\ntrap '' TERM\nsleep 30\n");
+  chmodSync(script, 0o755);
+  const assertions = () => Bun.spawnSync(["pmset", "-g", "assertions"]).stdout.toString();
+  const run = spawnProcess([script], {
+    cwd: tmpdir(), platform: "darwin", timeoutMs: 4000, killGraceMs: 100, preventSleep: true,
   });
-  expect(r.timedOut).toBe(true);
-  // No assertion survives the run: ask pmset what is still holding the wake lock.
-  const leftover = Bun.spawnSync(["bash", "-lc", "pmset -g assertions | grep -c caffeinate || true"]);
-  expect(leftover.stdout.toString().trim()).toBe("0");
-});
+  try {
+    // The assertion registers asynchronously after the helper starts: poll
+    // instead of a fixed sleep (a fixed 500ms raced and failed reliably).
+    for (let waited = 0; waited < 3000 && !assertions().includes(marker); waited += 50) await Bun.sleep(50);
+    // Guard against a vacuous pass: the assertion must exist while running.
+    expect(assertions()).toContain(marker);
+    const r = await run;
+    expect(r.timedOut).toBe(true);
+    // ...and must be gone once the group is killed.
+    expect(assertions()).not.toContain(marker);
+  } finally {
+    // Always let the timeout path reap the group, even if an assertion threw.
+    await run.catch(() => undefined);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
