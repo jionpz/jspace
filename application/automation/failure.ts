@@ -25,6 +25,7 @@ const AUTH_HTTP = /\b(401|403)\b[^\n]*(unauthorized|forbidden|auth)/i;
 // In particular, an API error can refer to an input line numbered (429).
 const PROVIDER_LIMIT_SIGNALS = [
   /\bHTTP(?:\/\d+(?:\.\d+)?|[ _]status(?:[ _]code)?)?[ \t:=]+429\b(?!\.\d)/i,
+  /\brequest failed with status(?: code)?[ \t:=]+429\b(?!\.\d)/i,
   /(?:\bstatus_code|"(?:http_)?status(?:_code)?")[ \t]*[:=][ \t]*429\b(?!\.\d)/i,
   /\brequest (?:rejected|refused)[ \t]*\(429\)/i,
   /\bapi[_ ]error:[ \t]*(?:\(429\)|429(?=[ \t]*(?:$|[({:·-]|too many requests\b)))/im,

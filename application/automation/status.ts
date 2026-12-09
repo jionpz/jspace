@@ -34,7 +34,7 @@ export function findPendingApplies(root: string): { root: string; paths: string[
  *  concludes they need the same fix. */
 const SYSTEM_SLEEP_HINT = " — host slept mid-run; check pmset/closed lid, not the provider";
 
-const QUOTA_HINT = " — provider rate or usage limit reached; check the retry delay or quota reset";
+const QUOTA_HINT = " — provider rate or usage limit reached. Check the retry delay or quota reset";
 
 /** One human line per cron. Reason/duration/overrun are shown only when the
  *  record has them (legacy records keep the old shape). */
