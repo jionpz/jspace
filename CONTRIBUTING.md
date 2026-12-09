@@ -19,9 +19,13 @@ bun install --frozen-lockfile
 python3 scripts/hydrate-jstack.py
 ```
 
-需要 Git、Bash、Python 3.9+ 以及支持符号链接和执行权限的文件系统。Windows 请在 WSL 的 Linux 文件系统中克隆并运行。首次恢复需要访问公开的 [JStack 仓库](https://github.com/jionpz/jstack)。
+需要 Git、Bash、Python 3.9+ 以及支持符号链接和执行权限的文件系统。Windows 请在 WSL 的 Linux 文件系统中克隆并运行。脚本每次运行都会从公开的 [JStack 仓库](https://github.com/jionpz/jstack) 拉取固定提交。
 
-脚本按 `.jstack/lock.json` 的 `jstack.commit` 取出旧源码。该提交包含上游自己随 Git 保存的同一份工作流。脚本用固定版本的迁移工具在临时检出上运行 `migrate-cas` 生成缓存，再对 JSpace 运行 `hydrate`。`doctor` 使用临时用户配置检查本项目及同一个缓存。当三个项目插件的 `LOCK` 均显示 `ok` 且命令退出 0，即可加载项目入口。Claude Code 使用 `.claude/skills/route`；Pi、OMP、Cursor、Codex 共用 `.agents/skills/route`。各入口的 `stages.md` 和 `locate.sh` 分别给出阶段表和提供者位置。
+脚本按 `.jstack/lock.json` 的 `jstack.commit` 取出旧源码。该提交包含上游自己随 Git 保存的同一份工作流。脚本用固定版本的迁移工具在临时检出上运行 `migrate-cas` 生成缓存，再对 JSpace 运行 `hydrate`。`doctor` 使用临时用户配置检查本项目及同一个缓存。三个项目插件的 `LOCK` 均显示 `ok` 且命令退出 0，表示恢复成功。
+
+锁为 Claude Code 登记了 `.claude/skills/route`，为 Pi、OMP、Cursor、Codex 登记了 `.agents/skills/route`。两条路径指向同一目录。可从任一入口读取 `stages.md`。在仓库根运行 `.agents/skills/route/locate.sh`，输出的提供者路径应全部位于本仓的 `.jstack/vendor/` 下。[CI 逐端检查命令](.github/workflows/verify.yml)
+
+从仓库根打开客户端。首次出现项目信任提示时，审阅仓库指令与钩子后再确认。用 Pi 做非交互验证时，`pi --approve --mode rpc` 允许本次进程发现项目技能。发送一行 `{"type":"get_commands"}`，响应应列出 `skill:route`。Codex 加载项目钩子时还需单独确认钩子信任。
 
 恢复的 `.jstack/vendor/` 是只读本地副本。JStack 将其加入 Git 公共目录的 `info/exclude`。缓存默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/jstack/cas`，可通过 `JSTACK_CAS_DIR` 指定空目录复验。单独运行新版 `jstack hydrate` 时，空缓存会让它从新版工具自身取工作流，与本仓旧锁的摘要不符。请使用上面的仓内命令。
 
