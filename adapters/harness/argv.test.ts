@@ -37,7 +37,7 @@ test("per-cron tools override replaces the capability default", () => {
 });
 
 test("codex and pi headless argv shapes are stable", () => {
-  expect(harnessArgv("codex", "do it", "darwin", "/bin/codex")).toEqual(["/bin/codex", "exec", "do it"]);
+  expect(harnessArgv("codex", "do it", "darwin", "/bin/codex")).toEqual(["/bin/codex", "exec", "--skip-git-repo-check", "do it"]);
   expect(harnessArgv("pi", "do it", "darwin", "/bin/pi")).toEqual(["/bin/pi", "-p", "do it"]);
 });
 
@@ -61,7 +61,7 @@ test("per-cron model appends the capability's model flag after permission", () =
 });
 
 test("model flag is per-harness (codex -m, opencode/pi --model)", () => {
-  expect(harnessArgv("codex", "do it", "darwin", "/bin/codex", undefined, "gpt-5")).toEqual(["/bin/codex", "exec", "do it", "-m", "gpt-5"]);
+  expect(harnessArgv("codex", "do it", "darwin", "/bin/codex", undefined, "gpt-5")).toEqual(["/bin/codex", "exec", "--skip-git-repo-check", "do it", "-m", "gpt-5"]);
   expect(harnessArgv("opencode", "do it", "darwin", "/bin/opencode", undefined, "p/m")).toEqual(["/bin/opencode", "run", "--auto", "do it", "--model", "p/m"]);
   expect(harnessArgv("pi", "do it", "darwin", "/bin/pi", undefined, "p/m")).toEqual(["/bin/pi", "-p", "do it", "--model", "p/m"]);
 });
