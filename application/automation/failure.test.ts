@@ -78,6 +78,9 @@ test("429 without an HTTP/API marker is not quota", () => {
     "items processed (429)\n",
     "job status: 429 rows\n",
     "exit status=429\n",
+    "rejected 3 rows (429)\n",
+    "rows refused at line (429)\n",
+    "Connection refused (429)\n",
   ]) {
     expect(classifyFailure(input({ exit: 1, output: out }))).toBe("exit_nonzero");
   }

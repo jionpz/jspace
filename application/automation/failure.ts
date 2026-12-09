@@ -25,11 +25,12 @@ const AUTH_HTTP = /\b(401|403)\b[^\n]*(unauthorized|forbidden|auth)/i;
  *  prints it as `API Error: Request rejected (429)`, and `api[_ ]error` would
  *  otherwise file it as a transient stall. A bare `429` is never enough —
  *  durations like `429.5s` / `duration_ms: 429` are common — so 429 only
- *  counts behind an explicit HTTP/API marker: `rejected (429)`,
+ *  counts behind an explicit HTTP/API marker: `Request rejected (429)`
+ *  (adjacent; a stray `rejected`/`refused` word elsewhere is not a marker),
  *  `API Error ... (429)`, `http_status: 429`, `status_code=429`,
  *  `"status": 429` (quoted JSON key), `HTTP/1.1 429`. A bare `(429)` or
  *  `status: 429` (e.g. `line (429)`, `exit status=429`) is NOT quota. */
-const QUOTA = /(\b(?:rejected|refused|api[_ ]error)\b[^\n]*\(429\)|\bhttp[_ ]?status(?:[_ ]?code)?\s*[:=]\s*429\b|\bstatus_code\s*[:=]\s*429\b|"status(?:_code)?"\s*:\s*429\b|\bHTTP\/\S+\s+429\b|too many requests|usage limit|insufficient[_ ]quota|quota exceeded|exceeded[^\n]*quota|额度)/i;
+const QUOTA = /(\bapi[_ ]error\b[^\n]*\(429\)|\brequest (?:rejected|refused)\s*\(429\)|\bhttp[_ ]?status(?:[_ ]?code)?\s*[:=]\s*429\b|\bstatus_code\s*[:=]\s*429\b|"status(?:_code)?"\s*:\s*429\b|\bHTTP\/\S+\s+429\b|too many requests|usage limit|insufficient[_ ]quota|quota exceeded|exceeded[^\n]*quota|额度)/i;
 const API_STALL = /(request timed out|api[_ ]error|apiconnectionerror|econnreset|etimedout|socket hang up|overloaded_error|502 bad gateway|503 service unavailable|rate limit exceeded)/i;
 const MODEL = /(model not found|invalid model|unknown model|model[^\n]*does not exist)/i;
 
