@@ -109,7 +109,7 @@ export function buildHelp(spec: CommandSpec, prog: string, isRoot: boolean): str
   return lines.join("\n");
 }
 
-function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[], unrecUsage: string, unrecProg: string) {
+function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]) {
   const flags = new Map<string, string[] | true>(), positionals: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const raw = argv[i]!;
@@ -119,7 +119,7 @@ function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]
       const [name, inlineVal] = eq !== -1 ? [raw.slice(0, eq), raw.slice(eq + 1)] : [raw, null];
       if (isHelp(name)) return { flags, positionals, help: true };
       const opt = opts.find((o) => o.name === name);
-      if (!opt) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${raw}`);
+      if (!opt) throw new ArgError(usage, prog, `unrecognized arguments: ${raw}`);
       if (opt.singleUse && flags.has(name)) err(usage, prog, `argument ${name}: provide only once`);
       if (opt.takesValue) {
         let val = inlineVal;
@@ -130,7 +130,7 @@ function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]
         const cur = flags.get(name);
         if (Array.isArray(cur)) cur.push(val); else flags.set(name, [val]);
       } else {
-        if (inlineVal !== null) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${raw}`);
+        if (inlineVal !== null) err(usage, prog, `unrecognized arguments: ${raw}`);
         flags.set(name, true);
       }
     } else positionals.push(raw);
@@ -138,7 +138,7 @@ function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]
   return { flags, positionals, help: false };
 }
 
-function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: string, prog: string, unrecUsage: string, unrecProg: string): Record<string, unknown> {
+function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: string, prog: string): Record<string, unknown> {
   const args: Record<string, unknown> = {}, opts = allOptions(spec), groups = spec.groups ?? [], inGroup = new Set(groups.flatMap((g) => g.members));
   for (const o of opts) {
     const k = o.dest ?? o.name.replace(/^--/, "").replace(/-/g, "_"), raw = col.flags.get(o.name);
@@ -151,9 +151,9 @@ function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: st
 
   const restIdx = pos.findIndex((p) => p.rest);
   if (!pos.length) {
-    if (col.positionals.length) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${col.positionals.join(" ")}`);
+    if (col.positionals.length) err(usage, prog, `unrecognized arguments: ${col.positionals.join(" ")}`);
   } else if (restIdx === -1) {
-    if (col.positionals.length > pos.length) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${col.positionals.slice(pos.length).join(" ")}`);
+    if (col.positionals.length > pos.length) err(usage, prog, `unrecognized arguments: ${col.positionals.slice(pos.length).join(" ")}`);
     for (let i = 0; i < pos.length; i++) {
       const p = pos[i]!, val = col.positionals[i];
       if (val !== undefined) {
@@ -208,10 +208,10 @@ export function parse(argv: string[], root: CommandSpec, env: { prog?: string } 
     if (!c.children?.length) break;
   }
   const helpText = buildHelp(cur, prog, false), usage = helpText.split("\n\n")[0]!;
-  const col = collect(rest, usage, prog, allOptions(cur), rootUsage, progBase);
+  const col = collect(rest, usage, prog, allOptions(cur));
   if (col.help) return { kind: "help", text: helpText };
   if (!cur.handler) err(usage, prog, `the following arguments are required: ${cur.commandArgName ?? "command"}`);
-  const args = buildArgs(cur, col, usage, prog, rootUsage, progBase);
+  const args = buildArgs(cur, col, usage, prog);
   return { kind: "run", spec: cur, args, dir: typeof args.dir === "string" ? args.dir : undefined };
 }
 

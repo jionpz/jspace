@@ -220,9 +220,10 @@ test("extra positional is rejected as unrecognized", () => {
   expect(e.message).toBe("unrecognized arguments: b");
 });
 
-test("unrecognized option inside a subcommand reports top usage/prog", () => {
+test("unrecognized option inside a subcommand reports that subcommand usage/prog", () => {
   const e = errText(() => run(["hello", "--bogus"]));
-  expect(e.prog).toBe("jspace");
+  expect(e.prog).toBe("jspace hello");
+  expect(e.usage.startsWith("usage: jspace hello ")).toBe(true);
   expect(e.message).toBe("unrecognized arguments: --bogus");
 });
 
