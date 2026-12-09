@@ -1,6 +1,6 @@
 // application/diagnostics/status.test.ts — tests for `jspace status`.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initWorkbench } from "../workspace/init.ts";
@@ -12,6 +12,7 @@ import { stageEnvelope, writeEnvelope } from "../pending/envelope.ts";
 import type { CronHealthDeps } from "./deps.ts";
 import { statusWorkbench } from "./status.ts";
 import { FILEHUB_CONTRACT_VERSION } from "../registry/filehub-block.ts";
+import { HUB_FILE } from "../../core/contracts/files.ts";
 
 const initDeps = { resolvePath, expandTilde, isCompiled, devRoot, materialize: materializeTree, manifest: BUNDLE_MANIFEST };
 let wb: string;
@@ -54,6 +55,23 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(wb, { recursive: true, force: true });
+});
+
+test("status rejects an ordinary directory with an actionable error in either mode", () => {
+  for (const json of [false, true]) {
+    expect(statusWorkbench(repoDir, stubCron, repoDir, json)).toEqual({
+      exitCode: 1,
+      lines: [],
+      errors: [`not a jspace workbench: ${repoDir}; run "jspace init" or pass --dir`],
+    });
+  }
+});
+
+test("status reports failed health successfully when an existing workbench lost its hub", () => {
+  unlinkSync(join(wb, HUB_FILE));
+  const result = statusWorkbench(wb, stubCron, wb, true);
+  expect(result.exitCode ?? 0).toBe(0);
+  expect(result.data).toMatchObject({ health: { status: "failed" } });
 });
 
 test("status reports active projects, cwd focus, and clean next command", () => {

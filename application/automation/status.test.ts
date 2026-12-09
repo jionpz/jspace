@@ -176,14 +176,19 @@ test("cronStatus: per-cron last run and never run", () => {
   const r = cronStatus(wb);
   expect(r.lines.join("\n")).toContain("a: ok (exit 0,");
   expect(r.lines.join("\n")).toContain("b: never run");
+  expect(r.data).toMatchObject({ crons: [
+    { id: "a", lastRun: { cronId: "a", status: "ok", exit: 0 } },
+    { id: "b", lastRun: null },
+  ] });
   const one = cronStatus(wb, "a");
   expect(one.lines).toHaveLength(1);
+  expect(one.data).toMatchObject({ crons: [{ id: "a" }] });
   rmSync(wb, { recursive: true, force: true });
 });
 
 test("cronStatus: no crons -> ok line", () => {
   const wb = makeWorkbench({});
-  expect(cronStatus(wb).lines).toEqual(["jspace: ok: no crons defined"]);
+  expect(cronStatus(wb)).toEqual({ lines: ["jspace: ok: no crons defined"], data: { crons: [] } });
   rmSync(wb, { recursive: true, force: true });
 });
 
