@@ -48,6 +48,59 @@ test("API stall / upstream failure", () => {
   expect(classifyFailure(input({ exit: 1, output: "read ECONNRESET\n" }))).toBe("api_stall");
 });
 
+test.each([
+  "API Error: Request rejected (429) · Free usage limit reached",
+  "Request refused (429)",
+  "API Error: (429)",
+  'API Error: 429 {"error":{"type":"rate_limit_error"}}',
+  "API Error: 429",
+  "HTTP 429",
+  "HTTP/2 429",
+  "HTTP/1.1 429 Too Many Requests",
+  "http_status: 429",
+  "status_code=429",
+  '{"status": 429}',
+  "insufficient_quota",
+  "Error: quota exceeded",
+  "You exceeded your current quota",
+  "Error: usage limit reached for this plan",
+  "The usage limit has been reached",
+  "rate limit exceeded",
+  "免费额度已用完",
+])("provider limit: %s", (output) => {
+  expect(classifyFailure(input({ exit: 1, output }))).toBe("quota");
+});
+
+test.each([
+  "line (429)", "retried (429) times", "items processed (429)",
+  "job status: 429 rows", "exit status=429",
+  "rejected 3 rows (429)", "rows refused at line (429)", "Connection refused (429)",
+  "src/index.ts:429:17", "processed 429 tokens",
+  "EDQUOT: disk quota exceeded while writing cache",
+  "Usage limit: 100000. Error writing local cache",
+  "读取配置失败。服务商剩余额度充足。",
+])("ordinary non-zero exit: %s", (output) => {
+  expect(classifyFailure(input({ exit: 1, output }))).toBe("exit_nonzero");
+});
+
+test.each([
+  "API Error: invalid input at line (429)",
+  "API Error: Request timed out after 429s",
+  "API Error: Request timed out after 429.5s",
+  "API Error: Request timed out after 429 seconds",
+  "duration_ms: 429\nread ECONNRESET",
+])("API failure mentioning a count or duration: %s", (output) => {
+  expect(classifyFailure(input({ exit: 1, output }))).toBe("api_stall");
+});
+
+test("quota evidence preserves run outcome and higher-priority failures", () => {
+  const output = "API Error: Request rejected (429)";
+  expect(classifyFailure(input({ output }))).toBeUndefined();
+  expect(classifyFailure(input({ exit: 1, timedOut: true, output }))).toBe("timeout");
+  expect(classifyFailure(input({ exit: 1, output: "Not logged in\n" + output }))).toBe("auth");
+  expect(classifyFailure(input({ exit: 1, output: "jspace: spawn error: ENOENT\n" + output }))).toBe("spawn_error");
+});
+
 test("explicit model errors are model, but the non-fatal claude-code warning is not", () => {
   expect(classifyFailure(input({ exit: 1, output: "model not found: acme/missing\n" }))).toBe("model");
   // This warning appears in successful runs too (query_source: sdk and

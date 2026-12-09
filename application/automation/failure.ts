@@ -21,7 +21,19 @@ const NON_FATAL_MODEL_NOISE = /\[claude-code:unrecognized_model\]|generate_sessi
 const SPAWN_ERROR = /jspace: spawn error:/i;
 const AUTH = /(not logged in|invalid api key|authentication[_ ]error|unauthorized)/i;
 const AUTH_HTTP = /\b(401|403)\b[^\n]*(unauthorized|forbidden|auth)/i;
-const API_STALL = /(request timed out|api[_ ]error|apiconnectionerror|econnreset|etimedout|socket hang up|overloaded_error|502 bad gateway|503 service unavailable|rate limit exceeded)/i;
+// Treat 429 as a status only in the position where the provider reports it.
+// In particular, an API error can refer to an input line numbered (429).
+const PROVIDER_LIMIT_SIGNALS = [
+  /\bHTTP(?:\/\d+(?:\.\d+)?|[ _]status(?:[ _]code)?)?[ \t:=]+429\b(?!\.\d)/i,
+  /(?:\bstatus_code|"(?:http_)?status(?:_code)?")[ \t]*[:=][ \t]*429\b(?!\.\d)/i,
+  /\brequest (?:rejected|refused)[ \t]*\(429\)/i,
+  /\bapi[_ ]error:[ \t]*(?:\(429\)|429(?=[ \t]*(?:$|[({:·-]|too many requests\b)))/im,
+  /\b(?:too many requests|insufficient[_ ]quota|rate_limit_error|exceeded your (?:current )?quota)\b/i,
+  /\b(?:usage|rate)[ _]limit(?:[ _](?:has been|was|is))?[ _](?:reached|exceeded|exhausted)\b/i,
+  /(?:^[ \t]*(?:(?:api[_ ]error|error):[ \t]*)?|\b(?:provider|api|account|billing|daily|monthly|token) )quota[ _](?:exceeded|exhausted)\b/im,
+  /额度(?:已(?:经)?)?(?:用完|用尽|耗尽|不足)/,
+];
+const API_STALL = /(request timed out|api[_ ]error|apiconnectionerror|econnreset|etimedout|socket hang up|overloaded_error|502 bad gateway|503 service unavailable)/i;
 const MODEL = /(model not found|invalid model|unknown model|model[^\n]*does not exist)/i;
 
 /** Evidence that the HOST slept under the run, not that the upstream failed.
@@ -71,6 +83,7 @@ export function classifyFailure(input: FailureInput): RunFailureReason | undefin
   const text = meaningfulOutput(input.output);
   if (SPAWN_ERROR.test(text)) return "spawn_error";
   if (AUTH.test(text) || AUTH_HTTP.test(text)) return "auth";
+  if (PROVIDER_LIMIT_SIGNALS.some((signal) => signal.test(text))) return "quota";
   if (API_STALL.test(text)) return "api_stall";
   if (MODEL.test(text)) return "model";
   return "exit_nonzero";
