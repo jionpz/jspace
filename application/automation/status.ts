@@ -46,18 +46,17 @@ function formatLastRun(id: string, last: RunRecord, timeoutSec: number): string 
   return `${id}: ${last.status}${reason} (exit ${last.exit ?? "?"}${duration}${overrun}, ${last.startedAt}) log ${last.outputLog}`;
 }
 
-/** `jspace cron status` — last run result per cron (all, or one). */
+/** `jspace cron status [--json]` — last run result per cron (all, or one). */
 export function cronStatus(root: string, id?: string): CmdResult {
-  const data = loadCrons(root);
-  const ids = id ? [id] : data.crons.map((c) => c.id);
-  if (ids.length === 0) return { lines: ["jspace: ok: no crons defined"] };
-  const timeoutById = new Map(data.crons.map((c) => [c.id, c.timeoutSec ?? DEFAULT_TIMEOUT_SEC]));
-  const lines = ids.map((cid) => {
-    const last = lastRun(root, cid);
-    if (!last) return `${cid}: never run`;
-    return formatLastRun(cid, last, timeoutById.get(cid) ?? DEFAULT_TIMEOUT_SEC);
+  const { crons: definitions } = loadCrons(root);
+  const ids = id ? [id] : definitions.map((c) => c.id);
+  const crons = ids.map((id) => ({ id, lastRun: lastRun(root, id) }));
+  const timeoutById = new Map(definitions.map((c) => [c.id, c.timeoutSec ?? DEFAULT_TIMEOUT_SEC]));
+  const lines = crons.map(({ id, lastRun }) => {
+    if (!lastRun) return `${id}: never run`;
+    return formatLastRun(id, lastRun, timeoutById.get(id) ?? DEFAULT_TIMEOUT_SEC);
   });
-  return { lines };
+  return { lines: lines.length > 0 ? lines : ["jspace: ok: no crons defined"], data: { crons } };
 }
 
 /**

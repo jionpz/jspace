@@ -129,6 +129,16 @@ test("cron status via the parser returns per-cron lines", () => {
   expect(lines.join("\n")).toContain("a: never run");
 });
 
+test("cron status accepts --json for a selected cron", () => {
+  seedCrons(true);
+  expect(run(["cron", "status", "a", "--json"]).data).toEqual({
+    crons: [{ id: "a", lastRun: null }],
+  });
+  const proc = Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "main.ts"), "cron", "status", "a", "--json", "--dir", wb]);
+  expect(proc.exitCode).toBe(0);
+  expect(JSON.parse(proc.stdout.toString())).toEqual({ crons: [{ id: "a", lastRun: null }] });
+});
+
 test("invocationArgv round-trips through the real cron run parser (batch-identity audit)", () => {
   const cases = [
     { workbench: "/some/wb", cronId: "nightly" },

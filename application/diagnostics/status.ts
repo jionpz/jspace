@@ -30,6 +30,15 @@ export function statusWorkbench(
   cwd: string,
   json: boolean,
 ): CmdResult {
+  const reads = readWorkbenchState(root);
+  if (reads.hub.status === "missing" && reads.marker.status === "missing") {
+    return {
+      exitCode: 1,
+      lines: [],
+      errors: [`not a jspace workbench: ${root}; run "jspace init" or pass --dir`],
+    };
+  }
+
   const doc = doctorWorkbench(root, cron, false);
   const docData = doc.data as { errors: string[]; warnings: string[]; infos: string[] };
   const errCount = docData.errors.length;
@@ -73,7 +82,6 @@ export function statusWorkbench(
     .filter((i) => i.status === "acknowledged")
     .map((i) => ({ cronId: i.cronId, failureClass: i.failureClass, ...(i.acknowledgedAt ? { acknowledgedAt: i.acknowledgedAt } : {}) }));
 
-  const reads = readWorkbenchState(root);
   const activeProjects = reads.hub.status === "ok"
     ? reads.hub.value.projects.filter((p) => p.status === "active").map((p) => p.id)
     : [];

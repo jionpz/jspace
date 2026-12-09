@@ -6,7 +6,7 @@ export interface CommandFeatures { dir?: boolean; json?: boolean; dryRun?: boole
 export interface CommandSpec<T = Record<string, unknown>> {
   name: string; summary: string; description?: string; features?: CommandFeatures;
   options?: OptionSpec[]; positionals?: PositionalSpec[]; groups?: OptionGroup[];
-  children?: CommandSpec<any>[]; commandArgName?: string; customHelp?: string; section?: string;
+  children?: CommandSpec<any>[]; commandArgName?: string; customHelp?: string; section?: string; hidden?: boolean;
   handler?: (ctx: CmdContext, args: T) => CmdResult | Promise<CmdResult>;
 }
 export interface CmdContext { json: boolean; dryRun: boolean; dir: string | undefined; root: string; cwd: string; }
@@ -34,6 +34,31 @@ const optionToken = (o: OptionSpec): string => {
 };
 const lastVal = (l: string[] | true | undefined): string | undefined => (Array.isArray(l) && l.length ? l[l.length - 1] : undefined);
 const isHelp = (tok: string): boolean => tok === "-h" || tok === "--help";
+const visible = (s: CommandSpec): CommandSpec[] => (s.children ?? []).filter((c) => !c.hidden);
+// Optimal string alignment distance: insert/delete/substitute plus adjacent transposition, each cost 1.
+function editDistance(a: string, b: string): number {
+  let prev2: number[] = [];
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j]! + 1, row[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j]!, prev2[j - 2]! + 1);
+    }
+    prev2 = prev;
+    prev = row;
+  }
+  return prev[b.length]!;
+}
+function invalidChoice(usage: string, prog: string, argName: string, tok: string, spec: CommandSpec): never {
+  const names = visible(spec).map((c) => c.name);
+  // Allow at most 2 edits, and never more than half the typed length, so 1-letter tokens get no guess.
+  const limit = Math.min(2, Math.floor(tok.length / 2));
+  let best: string | undefined, bestD = limit + 1;
+  for (const n of names) { const d = editDistance(tok, n); if (d < bestD) { best = n; bestD = d; } }
+  const hint = best ? `; did you mean '${best}'?` : "";
+  throw new ArgError(usage, prog, `argument ${argName}: invalid choice: '${tok}' (choose from '${names.join("', '")}')${hint}`);
+}
 
 function buildUsage(spec: CommandSpec, prog: string, isRoot: boolean): string {
   const parts: string[] = [`[${HELP_OPT.short}]`];
@@ -50,7 +75,7 @@ function buildUsage(spec: CommandSpec, prog: string, isRoot: boolean): string {
   }
   for (const g of groups) if (!emitted.has(g.id)) parts.push(grpText(g));
   for (const p of spec.positionals ?? []) parts.push(p.rest ? `[${p.name} ...]` : p.required ? p.name : `[${p.name}]`);
-  if (spec.children?.length) parts.push(`{${spec.children.map((c) => c.name).join(",")}}`, "...");
+  if (visible(spec).length) parts.push(`{${visible(spec).map((c) => c.name).join(",")}}`, "...");
   return `usage: ${prog} ${parts.join(" ")}`.trimEnd();
 }
 
@@ -58,7 +83,7 @@ export function buildHelp(spec: CommandSpec, prog: string, isRoot: boolean): str
   if (spec.customHelp) return spec.customHelp;
   const lines: string[] = [buildUsage(spec, prog, isRoot)];
   if (spec.description) lines.push("", spec.description);
-  const children = spec.children ?? [];
+  const children = visible(spec);
   if (children.length) {
     const w = Math.max(...children.map((c) => c.name.length));
     if (children.some((c) => c.section !== undefined)) {
@@ -84,7 +109,7 @@ export function buildHelp(spec: CommandSpec, prog: string, isRoot: boolean): str
   return lines.join("\n");
 }
 
-function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[], unrecUsage: string, unrecProg: string) {
+function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]) {
   const flags = new Map<string, string[] | true>(), positionals: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const raw = argv[i]!;
@@ -94,7 +119,7 @@ function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]
       const [name, inlineVal] = eq !== -1 ? [raw.slice(0, eq), raw.slice(eq + 1)] : [raw, null];
       if (isHelp(name)) return { flags, positionals, help: true };
       const opt = opts.find((o) => o.name === name);
-      if (!opt) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${raw}`);
+      if (!opt) throw new ArgError(usage, prog, `unrecognized arguments: ${raw}`);
       if (opt.singleUse && flags.has(name)) err(usage, prog, `argument ${name}: provide only once`);
       if (opt.takesValue) {
         let val = inlineVal;
@@ -105,7 +130,7 @@ function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]
         const cur = flags.get(name);
         if (Array.isArray(cur)) cur.push(val); else flags.set(name, [val]);
       } else {
-        if (inlineVal !== null) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${raw}`);
+        if (inlineVal !== null) err(usage, prog, `unrecognized arguments: ${raw}`);
         flags.set(name, true);
       }
     } else positionals.push(raw);
@@ -113,7 +138,7 @@ function collect(argv: string[], usage: string, prog: string, opts: OptionSpec[]
   return { flags, positionals, help: false };
 }
 
-function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: string, prog: string, unrecUsage: string, unrecProg: string): Record<string, unknown> {
+function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: string, prog: string): Record<string, unknown> {
   const args: Record<string, unknown> = {}, opts = allOptions(spec), groups = spec.groups ?? [], inGroup = new Set(groups.flatMap((g) => g.members));
   for (const o of opts) {
     const k = o.dest ?? o.name.replace(/^--/, "").replace(/-/g, "_"), raw = col.flags.get(o.name);
@@ -126,9 +151,9 @@ function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: st
 
   const restIdx = pos.findIndex((p) => p.rest);
   if (!pos.length) {
-    if (col.positionals.length) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${col.positionals.join(" ")}`);
+    if (col.positionals.length) err(usage, prog, `unrecognized arguments: ${col.positionals.join(" ")}`);
   } else if (restIdx === -1) {
-    if (col.positionals.length > pos.length) throw new ArgError(unrecUsage, unrecProg, `unrecognized arguments: ${col.positionals.slice(pos.length).join(" ")}`);
+    if (col.positionals.length > pos.length) err(usage, prog, `unrecognized arguments: ${col.positionals.slice(pos.length).join(" ")}`);
     for (let i = 0; i < pos.length; i++) {
       const p = pos[i]!, val = col.positionals[i];
       if (val !== undefined) {
@@ -159,6 +184,10 @@ function buildArgs(spec: CommandSpec, col: ReturnType<typeof collect>, usage: st
 }
 
 export function parse(argv: string[], root: CommandSpec, env: { prog?: string } = {}): ParseOutcome {
+  if (argv[0] === "help") {
+    const rest = argv.slice(1), sep = rest.indexOf("--");
+    argv = sep === -1 ? [...rest, "--help"] : [...rest.slice(0, sep), "--help", ...rest.slice(sep)];
+  }
   const progBase = env.prog ?? "jspace", rootHelp = buildHelp(root, progBase, true), rootUsage = rootHelp.split("\n\n")[0]!;
   if (!argv.length || argv[0]!.startsWith("-") && argv[0] !== "--version" && !isHelp(argv[0]!)) {
     err(rootUsage, progBase, "the following arguments are required: command");
@@ -166,20 +195,26 @@ export function parse(argv: string[], root: CommandSpec, env: { prog?: string } 
   if (argv[0] === "--version") return { kind: "version" };
   if (isHelp(argv[0]!)) return { kind: "help", text: rootHelp };
   const top = root.children ?? [];
-  if (!top.some((c) => c.name === argv[0])) err(rootUsage, progBase, `argument command: invalid choice: '${argv[0]}' (choose from '${top.map((c) => c.name).join("', '")}')`);
+  if (!top.some((c) => c.name === argv[0])) invalidChoice(rootUsage, progBase, "command", argv[0]!, root);
 
   let cur = root, prog = progBase, rest = argv;
   while (cur.children?.length) {
     const c = cur.children.find((x) => x.name === rest[0]);
-    if (!c) break;
+    if (!c) {
+      const tok = rest[0];
+      if (cur !== root && !cur.handler && tok !== undefined && !tok.startsWith("-")) {
+        invalidChoice(buildHelp(cur, prog, false).split("\n\n")[0]!, prog, cur.commandArgName ?? "command", tok, cur);
+      }
+      break;
+    }
     prog = `${prog} ${rest[0]}`; cur = c; rest = rest.slice(1);
     if (!c.children?.length) break;
   }
   const helpText = buildHelp(cur, prog, false), usage = helpText.split("\n\n")[0]!;
-  const col = collect(rest, usage, prog, allOptions(cur), rootUsage, progBase);
+  const col = collect(rest, usage, prog, allOptions(cur));
   if (col.help) return { kind: "help", text: helpText };
   if (!cur.handler) err(usage, prog, `the following arguments are required: ${cur.commandArgName ?? "command"}`);
-  const args = buildArgs(cur, col, usage, prog, rootUsage, progBase);
+  const args = buildArgs(cur, col, usage, prog);
   return { kind: "run", spec: cur, args, dir: typeof args.dir === "string" ? args.dir : undefined };
 }
 

@@ -53,6 +53,7 @@ function retiredTopCommand(name: string, replacement: string): CommandSpec {
   return {
     name,
     summary: `retired (use ${replacement})`,
+    hidden: true,
     features: { dir: true, json: true },
     positionals: [{ name: "args", rest: true, help: "legacy arguments" }],
     handler: () => ({
