@@ -71,6 +71,18 @@ test("429 in an HTTP context is quota", () => {
   expect(classifyFailure(input({ exit: 1, output: "HTTP/1.1 429 Too Many Requests\n" }))).toBe("quota");
 });
 
+test("429 without an HTTP/API marker is not quota", () => {
+  for (const out of [
+    "line (429)\n",
+    "retried (429) times\n",
+    "items processed (429)\n",
+    "job status: 429 rows\n",
+    "exit status=429\n",
+  ]) {
+    expect(classifyFailure(input({ exit: 1, output: out }))).toBe("exit_nonzero");
+  }
+});
+
 test("a bare 429 duration is not a quota signal", () => {
   for (const out of [
     "API Error: Request timed out after 429s\n",
