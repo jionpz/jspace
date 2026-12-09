@@ -34,10 +34,15 @@ export function findPendingApplies(root: string): { root: string; paths: string[
  *  concludes they need the same fix. */
 const SYSTEM_SLEEP_HINT = " — host slept mid-run; check pmset/closed lid, not the provider";
 
+/** Quota exhaustion is not fixed by a rerun, unlike `api_stall`. */
+const QUOTA_HINT = " — provider quota/rate limit exhausted; rerun won't help, switch provider or wait for reset";
+
 /** One human line per cron. Reason/duration/overrun are shown only when the
  *  record has them (legacy records keep the old shape). */
 function formatLastRun(id: string, last: RunRecord, timeoutSec: number): string {
-  const hint = last.reason === "system_sleep" ? SYSTEM_SLEEP_HINT : "";
+  const hint = last.reason === "system_sleep" ? SYSTEM_SLEEP_HINT
+    : last.reason === "quota" ? QUOTA_HINT
+    : "";
   const reason = last.reason === undefined ? "" : ` [${last.reason}${hint}]`;
   const duration = last.durationSec === undefined ? "" : `, ${last.durationSec}s`;
   const overrun = last.timedOut && last.durationSec !== undefined && last.durationSec > timeoutSec

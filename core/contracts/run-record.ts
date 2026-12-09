@@ -36,6 +36,10 @@ export const RUN_FAILURE_REASONS = [
    *  harness output). Distinct from `timeout` so the fix goes to the machine
    *  (idle-sleep guard / closed lid) instead of to the provider. */
   "system_sleep",
+  /** Upstream refused for quota/billing (HTTP 429, usage limit, 额度). Distinct
+   *  from `api_stall` because retrying does not help: switch provider or wait
+   *  for the quota to reset (2026-12-07: free-tier exhaustion filed as a stall). */
+  "quota",
 ] as const;
 export type RunFailureReason = (typeof RUN_FAILURE_REASONS)[number];
 
