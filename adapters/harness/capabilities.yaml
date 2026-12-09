@@ -267,7 +267,7 @@ harnesses:
   codex:
     surface: cli
     handoff_mode: explicit_brief
-    headless: ["codex", "exec"]
+    headless: ["codex", "exec", "--skip-git-repo-check"]
     argv_flags:
       model: "-m"
     supports_tool_restriction: false

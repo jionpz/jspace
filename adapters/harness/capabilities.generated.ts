@@ -324,7 +324,8 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
       "handoff_mode": "explicit_brief",
       "headless": [
         "codex",
-        "exec"
+        "exec",
+        "--skip-git-repo-check"
       ],
       "argv_flags": {
         "model": "-m"
