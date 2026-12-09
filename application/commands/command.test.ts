@@ -114,8 +114,8 @@ test("subcommand typo inside a group gets a did-you-mean hint with the group's u
 });
 
 test("very short tokens get no hint (limit is min(2, floor(len/2)))", () => {
-  const e = errText(() => run(["cron", "a"]));
-  expect(e.message).toBe("argument cron_command: invalid choice: 'a' (choose from 'run')");
+  const e = errText(() => run(["resource", "a"]));
+  expect(e.message).toBe("argument resource_command: invalid choice: 'a' (choose from 'add')");
 });
 
 test("adjacent transposition counts as one edit", () => {
