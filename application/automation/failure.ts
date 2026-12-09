@@ -21,6 +21,10 @@ const NON_FATAL_MODEL_NOISE = /\[claude-code:unrecognized_model\]|generate_sessi
 const SPAWN_ERROR = /jspace: spawn error:/i;
 const AUTH = /(not logged in|invalid api key|authentication[_ ]error|unauthorized)/i;
 const AUTH_HTTP = /\b(401|403)\b[^\n]*(unauthorized|forbidden|auth)/i;
+/** Quota / billing refusal. Must be checked BEFORE API_STALL: the harness
+ *  prints it as `API Error: Request rejected (429)`, and `api[_ ]error` would
+ *  otherwise file it as a transient stall. `\b429\b` does not match `429s`. */
+const QUOTA = /(\b429\b|usage limit|insufficient[_ ]quota|quota exceeded|exceeded[^\n]*quota|额度)/i;
 const API_STALL = /(request timed out|api[_ ]error|apiconnectionerror|econnreset|etimedout|socket hang up|overloaded_error|502 bad gateway|503 service unavailable|rate limit exceeded)/i;
 const MODEL = /(model not found|invalid model|unknown model|model[^\n]*does not exist)/i;
 
@@ -71,6 +75,7 @@ export function classifyFailure(input: FailureInput): RunFailureReason | undefin
   const text = meaningfulOutput(input.output);
   if (SPAWN_ERROR.test(text)) return "spawn_error";
   if (AUTH.test(text) || AUTH_HTTP.test(text)) return "auth";
+  if (QUOTA.test(text)) return "quota";
   if (API_STALL.test(text)) return "api_stall";
   if (MODEL.test(text)) return "model";
   return "exit_nonzero";

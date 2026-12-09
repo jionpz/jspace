@@ -48,6 +48,27 @@ test("API stall / upstream failure", () => {
   expect(classifyFailure(input({ exit: 1, output: "read ECONNRESET\n" }))).toBe("api_stall");
 });
 
+// --- quota (2026-12-07) ----------------------------------------------------
+// Free-tier exhaustion came back as `API Error: Request rejected (429)` and was
+// filed as api_stall, so it looked transient and was retried in vain.
+
+test("HTTP 429 behind an API Error line is quota, not api_stall", () => {
+  expect(classifyFailure(input({ exit: 1, output: "API Error: Request rejected (429)\n" }))).toBe("quota");
+});
+
+test("usage-limit and 额度 wording are quota", () => {
+  expect(classifyFailure(input({ exit: 1, output: "Error: usage limit reached for this plan\n" }))).toBe("quota");
+  expect(classifyFailure(input({ exit: 1, output: "免费额度已用完\n" }))).toBe("quota");
+});
+
+test("auth still outranks quota", () => {
+  expect(classifyFailure(input({ exit: 1, output: "Not logged in\nAPI Error: Request rejected (429)\n" }))).toBe("auth");
+});
+
+test("a duration like 429s is not a quota signal", () => {
+  expect(classifyFailure(input({ exit: 1, output: "API Error: Request timed out after 429s\n" }))).toBe("api_stall");
+});
+
 test("explicit model errors are model, but the non-fatal claude-code warning is not", () => {
   expect(classifyFailure(input({ exit: 1, output: "model not found: acme/missing\n" }))).toBe("model");
   // This warning appears in successful runs too (query_source: sdk and
