@@ -65,8 +65,21 @@ test("auth still outranks quota", () => {
   expect(classifyFailure(input({ exit: 1, output: "Not logged in\nAPI Error: Request rejected (429)\n" }))).toBe("auth");
 });
 
-test("a duration like 429s is not a quota signal", () => {
-  expect(classifyFailure(input({ exit: 1, output: "API Error: Request timed out after 429s\n" }))).toBe("api_stall");
+test("429 in an HTTP context is quota", () => {
+  expect(classifyFailure(input({ exit: 1, output: '{"status": 429}\n' }))).toBe("quota");
+  expect(classifyFailure(input({ exit: 1, output: "status_code=429\n" }))).toBe("quota");
+  expect(classifyFailure(input({ exit: 1, output: "HTTP/1.1 429 Too Many Requests\n" }))).toBe("quota");
+});
+
+test("a bare 429 duration is not a quota signal", () => {
+  for (const out of [
+    "API Error: Request timed out after 429s\n",
+    "API Error: Request timed out after 429.5s\n",
+    "API Error: Request timed out after 429 seconds\n",
+    "duration_ms: 429\nread ECONNRESET\n",
+  ]) {
+    expect(classifyFailure(input({ exit: 1, output: out }))).toBe("api_stall");
+  }
 });
 
 test("explicit model errors are model, but the non-fatal claude-code warning is not", () => {
