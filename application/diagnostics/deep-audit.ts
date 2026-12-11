@@ -18,6 +18,7 @@ import { isBundleMetadataPath, isRestrictedPath } from "../filehub/path-policy.t
 import { listPageInventory } from "../gbrain/page-inventory.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { resolveKnownOwners } from "../registry/known-owners.ts";
+import { readFilehubPolicy } from "../filehub/policy.ts";
 
 const PAGE_LIMIT = 100, MAX_PAGES = 50, MAX_ROWS = 5000, MAX_DERIVED = 200, CONCURRENCY = 8, SOFT_LIMIT = 16 * 1024;
 const DEFAULT_SINCE = "2026-10-19T00:00:00+08:00";
@@ -173,6 +174,8 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
   }
 
   const rootReal = realpathSync(input.root);
+  const policy = readFilehubPolicy(rootReal);
+  if (policy.status === "invalid") findings.push({ code: "filehub.policy.invalid", severity: "error", path: ".jspace/policy.json", message: `filehub policy invalid (${policy.issues.map((i) => `${i.path}: ${i.message}`).join("; ")})` });
   const { owners, diskFiles, unreadable, scannedObjects, invalidResourcesRoot } = collectDiskAssets(rootReal, input.projects);
   if (invalidResourcesRoot) findings.push({ code: "filehub.resources_root_invalid", severity: "warning", path: "resources", message: "resources root must be a real directory; symlink or non-directory was skipped" });
   for (const u of unreadable) findings.push({ code: "filehub.unreadable", severity: "warning", path: u, message: `unreadable path: ${u}` });
@@ -353,6 +356,7 @@ export async function deepAuditWorkbench(root: string, gbrain: GbrainDeps): Prom
   const seen = new Set<string>(), diagnostics: RegistryDiagnostic[] = [];
   for (const [list, fb] of [[filehub.findings, "filehub"], [memory.findings, "memory"]] as const) {
     for (const f of list) {
+      if (f.code === "filehub.policy.invalid") continue;
       const k = `${f.code}:${f.slug ?? ""}:${f.path ?? ""}:${f.message}`;
       if (seen.has(k)) continue;
       seen.add(k);

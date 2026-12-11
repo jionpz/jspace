@@ -32,6 +32,25 @@ test("parseMarkdown handles LF, CRLF, quoted scalars, inline & block lists, and 
   expect(parsed.body).toBe("## Body\nLine 1");
 });
 
+test("parseMarkdown reads folded GBrain `>-` scalars without consuming later fields", () => {
+  const parsed = parseMarkdown(`---\nbundle_manifest: >-\n  resources/handbook/.jspace/bundles/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json\n  second line\n\nafter_field: kept\n---\nBody\n`);
+  expect(parsed.fields.bundle_manifest).toBe("resources/handbook/.jspace/bundles/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json second line");
+  expect(parsed.fields.after_field).toBe("kept");
+  expect(parsed.body).toBe("Body\n");
+});
+
+test("folded block scalars preserve paragraph breaks and strip the trailing newline", () => {
+  const parsed = parseMarkdown(`---\nsummary: >-\n  first line\n  second line\n\n  next paragraph\n---\n`);
+  expect(parsed.fields.summary).toBe("first line second line\nnext paragraph");
+});
+
+test("folded tags scalars stay fields and deeper indentation remains a line break", () => {
+  const parsed = parseMarkdown(`---\ntags: >-\n  asset source:session\npath: >-\n  resources/handbook\n    .jspace/bundles/manifest.json\n---\n`);
+  expect(parsed.tags).toEqual([]);
+  expect(parsed.fields.tags).toBe("asset source:session");
+  expect(parsed.fields.path).toBe("resources/handbook\n  .jspace/bundles/manifest.json");
+});
+
 test("parseMarkdown returns hasFrontmatter=false when fences are missing or unclosed", () => {
   expect(parseMarkdown("# Plain\nBody").hasFrontmatter).toBe(false);
   const unclosed = parseMarkdown("---\nname: x\nbody");

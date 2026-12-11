@@ -13,6 +13,7 @@ import { confinedWithin, resolveRealPath } from "../registry/helpers.ts";
 import { localDate } from "../time.ts";
 import { isCleanupPending, readJournals } from "./journal.ts";
 import { ownerRootFromIndexPath } from "../filehub/index-parse.ts";
+import { requireReadableFilehubPolicy } from "../filehub/policy.ts";
 import { parseOwnerReference, resolveAssetOwner } from "./owner.ts";
 import { ingestRun, type IngestRunArgs, type IngestRunDeps } from "./use-cases.ts";
 
@@ -122,10 +123,11 @@ export function deriveAssetPlan(
   root: string,
   args: AddAssetArgs,
   nowDate = localDate(),
-): IngestRunArgs & { ownerRootRel: string } {
+): IngestRunArgs & { ownerRootRel: string; policyRead: ReturnType<typeof requireReadableFilehubPolicy> } {
   const configuredFh = resolveFilehubRoot(root);
   if (!configuredFh) fail(`no filehub registered for workbench ${root}; run "jspace project filehub init <path> --register" first`);
   const fh = resolveRealPath(configuredFh);
+  const policyRead = requireReadableFilehubPolicy(fh);
 
   const absSource = resolveSourceCandidate(root, fh, args.source, args.cwd);
   const requested = parseOwnerReference(args.to);
@@ -170,6 +172,7 @@ export function deriveAssetPlan(
       origin: args.origin ?? "inferred",
       ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
       json: args.json,
+      policyRead,
     };
   }
 
@@ -241,6 +244,7 @@ export function deriveAssetPlan(
     origin: args.origin ?? "inferred",
     ...(args.expectedRevision !== undefined ? { expectedRevision: args.expectedRevision } : {}),
     json: args.json,
+    policyRead,
   };
 }
 
@@ -249,7 +253,7 @@ export async function addAsset(
   args: AddAssetArgs,
   deps: IngestRunDeps = {},
 ): Promise<CmdResult> {
-  const { ownerRootRel, ...plan } = deriveAssetPlan(root, args);
+  const { ownerRootRel, policyRead, ...plan } = deriveAssetPlan(root, args);
   const fh = resolveRealPath(resolveFilehubRoot(root)!);
   if (args.dryRun) {
     const data = {
@@ -261,6 +265,7 @@ export async function addAsset(
       bundle: plan.bundle === true,
       retainSource: plan.retainSource === true,
       indexLine: plan.indexLine,
+      policy: policyRead.status === "ok" ? { status: "valid", revision: policyRead.value.revision } : { status: "missing" },
     };
     return args.json
       ? { lines: [], data }
@@ -268,6 +273,7 @@ export async function addAsset(
           lines: [
             `jspace: dry-run: would ingest ${plan.file} -> ${plan.target} (${plan.slug})`,
             `  owner=${plan.ownerKind}:${plan.ownerId} retainSource=${plan.retainSource === true}`,
+            `  policy=${policyRead.status === "ok" ? `valid revision=${policyRead.value.revision}` : "missing (legacy behavior)"}`,
           ],
         };
   }
