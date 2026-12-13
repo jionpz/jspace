@@ -215,3 +215,51 @@ test("brief and remember specs parse positionals, options, and validation errors
 
   expect(() => parse(["remember", "bogus", "--body", "x"], ROOT)).toThrow(/kind must be one of/);
 });
+
+function tokenizeExample(line: string): string[] {
+  const withoutRedirect = line.replace(/\s*>\s*\S+\s*$/, "").trim();
+  const tokens: string[] = [];
+  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  for (const match of withoutRedirect.matchAll(pattern)) {
+    tokens.push(match[1] ?? match[2] ?? match[3]!);
+  }
+  return tokens;
+}
+
+test("help outputs for root and core commands render examples that parse cleanly", () => {
+  const mainPath = join(import.meta.dir, "main.ts");
+  const rootFlag = Bun.spawnSync([process.execPath, "run", mainPath, "--help"]);
+  const rootSub = Bun.spawnSync([process.execPath, "run", mainPath, "help"]);
+  expect(rootFlag.exitCode).toBe(0);
+  expect(rootSub.exitCode).toBe(0);
+  const rootText = rootFlag.stdout.toString();
+  expect(rootSub.stdout.toString()).toBe(rootText);
+  const marker = "\n\nexamples:\n";
+  const rootIdx = rootText.indexOf(marker);
+  expect(rootIdx).toBeGreaterThan(-1);
+  for (const example of rootText.slice(rootIdx + marker.length).split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const tokens = tokenizeExample(example);
+    expect(tokens[0]).toBe("jspace");
+    expect(parse(tokens.slice(1), ROOT).kind).toBe("help");
+  }
+
+  for (const cmd of [["add"], ["remember"], ["brief"], ["status"], ["cron"], ["cron", "status"]]) {
+    const viaFlag = parse([...cmd, "--help"], ROOT);
+    const viaSub = parse(["help", ...cmd], ROOT);
+    expect(viaFlag).toEqual(viaSub);
+    if (viaFlag.kind !== "help") throw new Error(`expected help for ${cmd.join(" ")}`);
+    const idx = viaFlag.text.indexOf(marker);
+    expect(idx).toBeGreaterThan(-1);
+    const examples = viaFlag.text
+      .slice(idx + marker.length)
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    expect(examples.length).toBeGreaterThan(0);
+    for (const example of examples) {
+      const tokens = tokenizeExample(example);
+      expect(tokens[0]).toBe("jspace");
+      expect(parse(tokens.slice(1), ROOT).kind).toBe("run");
+    }
+  }
+});

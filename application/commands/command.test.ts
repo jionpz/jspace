@@ -111,6 +111,7 @@ test("both help entry points append examples registered on the command", () => {
   if (help.kind !== "help") throw new Error("expected help");
   expect(help.text.endsWith("\n\nexamples:\n  jspace hello Ada\n  jspace hello Ada --json")).toBe(true);
   expect(buildHelp(cronSpec, "jspace cron", false)).not.toContain("examples:");
+  expect(buildHelp({ ...cronSpec, examples: [] }, "jspace cron", false)).not.toContain("examples:");
 });
 
 test("`help help` is an invalid choice (intentional)", () => {
