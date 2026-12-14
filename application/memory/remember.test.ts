@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GbrainDeps, GbrainErrorCode, GbrainPageResult, GbrainPutInput } from "../../core/contracts/gbrain.ts";
-import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
+import { parseMarkdown, stripFrontmatter } from "../../core/markdown/frontmatter.ts";
 import { readEnvelopes } from "../pending/envelope.ts";
 import { rememberMemory, type RememberArgs } from "./remember.ts";
 
@@ -196,6 +196,8 @@ test("remember decision/lesson/knowledge/profile resolve canonical slugs, @file,
     },
     { gbrain: deps, nowDate: "2026-12-07", sleepMs: async () => {} },
   );
+  expect(dec.data).toMatchObject({ status: "committed", supersededOld: { status: "not_found" } });
+  expect(dec.warnings?.[0]).toContain("not found");
   const decSlug = (dec.data as { slug: string }).slug;
   expect(decSlug).toMatch(/^project\/alpha\/decisions\/2026-12-07-/);
   const decPage = parseMarkdown(pages.get(decSlug)!.content);
@@ -361,10 +363,10 @@ test("retry recovers via getWriteRequest receipt and readback failure returns pa
 });
 
 test("--supersedes marks existing old page as status:superseded via CAS and blocks self-supersede", async () => {
-  const { deps, pages } = statefulGbrain();
+  const { deps, pages, putCalls } = statefulGbrain();
   await rememberMemory(
     wb,
-    { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/old", body: "# Old choice\nKeep it.", json: true },
+    { kind: "decision", origin: "inferred", project: "alpha", slug: "project/alpha/decisions/old", body: "# Old choice\nKeep it.", json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   await expect(
@@ -379,7 +381,7 @@ test("--supersedes marks existing old page as status:superseded via CAS and bloc
     wb,
     {
       kind: "decision",
-      origin: "user_said",
+      origin: "tool_output",
       project: "alpha",
       slug: "project/alpha/decisions/new",
       body: "# New choice\nReplace old.",
@@ -390,7 +392,77 @@ test("--supersedes marks existing old page as status:superseded via CAS and bloc
   );
   expect(res.exitCode).toBeUndefined();
   expect((res.data as { supersededOld?: { status: string } }).supersededOld?.status).toBe("marked");
-  expect(parseMarkdown(pages.get("project/alpha/decisions/old")!.content).tags).toContain("status:superseded");
+  expect(putCalls[1]!.contentOrigin).toBe("tool_output");
+  expect(putCalls[2]).toMatchObject({ slug: "project/alpha/decisions/old", contentOrigin: "inferred", expectedRevision: "rev-1" });
+  const tagged = parseMarkdown(pages.get("project/alpha/decisions/old")!.content);
+  expect(tagged.tags).toContain("status:superseded");
+  expect(tagged.fields.content_origin).toBe("inferred");
+});
+
+const correction = {
+  kind: "decision", origin: "tool_output", project: "alpha", slug: "project/alpha/decisions/new",
+  body: "Correction", supersedes: "project/alpha/decisions/old", json: true,
+} as const;
+
+const originalBody = "  Original\r\ncontent_origin: user_said\r\nNo final newline";
+
+function priorDecision(header: string, apiOrigin?: string) {
+  const g = statefulGbrain();
+  const get = g.deps.getPage;
+  const content = header ? `---\n${header}\n---\n${originalBody}` : originalBody;
+  g.pages.set(correction.supersedes, { content, revision: "prior", tags: [] });
+  g.deps.getPage = async (slug) => {
+    const result = await get(slug);
+    if (slug === correction.supersedes && result.ok) result.page.origin = apiOrigin;
+    return result;
+  };
+  return g;
+}
+
+test("--supersedes accepts unambiguous backend origins and leaves the original body intact", async () => {
+  for (const [header, origin] of [
+    ["", "inferred"], ["", "cli:put_page:inferred"], ["content_origin: inferred", "cli:put_page:inferred"],
+  ] as const) {
+    const { deps, putCalls } = priorDecision(header, origin);
+    const res = await rememberMemory(wb, correction, { gbrain: deps });
+    expect(res.data).toMatchObject({ status: "committed", supersededOld: { status: "marked" } });
+    expect(putCalls[1]).toMatchObject({ slug: correction.supersedes, contentOrigin: "inferred", expectedRevision: "prior" });
+    expect(stripFrontmatter(putCalls[1]!.content)).toBe(originalBody);
+  }
+});
+
+test("--supersedes refuses unknown, invalid, duplicate or contradictory prior origins before either write", async () => {
+  for (const [header, apiOrigin] of [
+    ["", undefined], ["", "cli:put_page:unknown"], ["content_origin: invalid", "inferred"],
+    ["content_origin: [inferred]", "inferred"], ["content_origin: inferred\ncontent_origin: user_said", "user_said"],
+    ['"content_origin": inferred\ncontent_origin: user_said', "user_said"], ["content_origin:", "inferred"],
+    ["content_origin: inferred", "cli:put_page:user_said"], ["content_origin: tool_output", "user_said"],
+  ] as const) {
+    const { deps, putCalls } = priorDecision(header, apiOrigin);
+    const res = await rememberMemory(wb, correction, { gbrain: deps });
+    expect(res.exitCode).toBe(1);
+    expect(res.data).toMatchObject({ status: "failed", supersededOld: { status: "failed", reason: expect.stringContaining("origin") } });
+    expect(putCalls).toHaveLength(0);
+    expect(readEnvelopes(wb).records).toHaveLength(0);
+  }
+});
+
+test("--supersedes pins the checked revision and reports partial if the prior page changes", async () => {
+  const { deps, pages } = priorDecision("content_origin: inferred", "inferred");
+  const put = deps.putPage;
+  deps.putPage = async (input) => {
+    if (input.slug === correction.supersedes) {
+      expect(input.expectedRevision).toBe("prior");
+      return { ok: false, code: "revision_conflict", message: "concurrent edit" };
+    }
+    pages.set(correction.supersedes, { revision: "changed", content: "Concurrent edit", tags: [] });
+    return put(input);
+  };
+  const res = await rememberMemory(wb, correction, { gbrain: deps });
+  expect(res.exitCode).toBe(1);
+  expect(res.data).toMatchObject({ status: "partial", supersededOld: { status: "failed" } });
+  expect(pages.get(correction.supersedes)?.content).toBe("Concurrent edit");
+  expect(pages.has(correction.slug)).toBe(true);
 });
 
 test("profile collisions preserve prior preferences unless explicitly replaced against the latest revision", async () => {

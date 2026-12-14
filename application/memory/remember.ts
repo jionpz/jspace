@@ -2,10 +2,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
-import type { GbrainContentOrigin, GbrainDeps, GbrainErrorCode, GbrainPageResult, GbrainWriteReceipt } from "../../core/contracts/gbrain.ts";
+import type { GbrainContentOrigin, GbrainDeps, GbrainErrorCode, GbrainPage, GbrainPageResult, GbrainPutInput, GbrainWriteReceipt } from "../../core/contracts/gbrain.ts";
 import { provenanceTags, sanitizeTaskLeaf, uniqueTags } from "../../core/contracts/memory.ts";
 import { CONTENT_ORIGINS } from "../../core/contracts/pending.ts";
-import { parseMarkdown, serializeFrontmatter } from "../../core/markdown/frontmatter.ts";
+import { findFrontmatterRange, parseMarkdown, serializeFrontmatter, stripFrontmatter, type ParsedMarkdown } from "../../core/markdown/frontmatter.ts";
 import { fail } from "../../core/shared/errors.ts";
 import type { CmdResult } from "../commands/command.ts";
 import { withPendingMutationLock } from "../lock.ts";
@@ -154,8 +154,25 @@ async function preReadWithRetry(
   return res;
 }
 
-function addSupersededTag(rawContent: string): string {
-  const parsed = parseMarkdown(rawContent);
+function backendOrigin(value: string | undefined): GbrainContentOrigin | undefined {
+  return CONTENT_ORIGINS.find((origin) => value === origin || value === `cli:put_page:${origin}`);
+}
+
+function priorContentOrigin(page: GbrainPage, parsed: ParsedMarkdown): GbrainContentOrigin | undefined {
+  // parseMarkdown collapses duplicate scalar keys and stores lists separately.
+  // A tag-only edit must not choose between competing declarations.
+  const range = findFrontmatterRange(page.content);
+  const header = range ? page.content.slice(range.openLen, range.closeLineStart) : "";
+  const declared = parsed.fields.content_origin;
+  const count = header.match(/^(?:content_origin|'content_origin'|"content_origin")[ \t]*:/gm)?.length ?? 0;
+  if (count !== (declared === undefined ? 0 : 1)) return undefined;
+  const api = backendOrigin(page.origin);
+  if (page.origin !== undefined && !api) return undefined;
+  if (declared === undefined) return api;
+  return CONTENT_ORIGINS.find((origin) => declared === origin && (!api || api === origin));
+}
+
+function addSupersededTag(rawContent: string, parsed: ParsedMarkdown): string {
   const nextTags = uniqueTags([
     ...parsed.tags.filter((t) => !t.startsWith("status:")),
     "status:superseded",
@@ -164,8 +181,7 @@ function addSupersededTag(rawContent: string): string {
     parsed.hasFrontmatter ? parsed.fields : {},
     { ...parsed.lists, tags: nextTags },
   );
-  const body = parsed.body.trimStart();
-  return `${fm}${body.endsWith("\n") ? body : `${body}\n`}`;
+  return fm + stripFrontmatter(rawContent);
 }
 
 export async function rememberMemory(root: string, args: RememberArgs, deps: RememberDeps = {}): Promise<CmdResult> {
@@ -273,6 +289,47 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
     };
   }
 
+  // Pin the prior page before committing its successor. Never lend the new
+  // statement's origin to the old content, even when only changing a tag.
+  const warnings: string[] = [];
+  let supersededOld: { slug: string; status: "marked" | "already_superseded" | "not_found" | "failed"; revision?: string; reason?: string } | undefined;
+  let oldMark: GbrainPutInput | undefined;
+  if (oldSlug) {
+    const old = await preReadWithRetry(gbrain, oldSlug, sleepMs);
+    if (!old.ok) {
+      if (old.code === "not_found") {
+        supersededOld = { slug: oldSlug, status: "not_found" };
+        warnings.push(`supersedes target ${oldSlug} not found in gbrain; new page committed without tagging old page`);
+      } else {
+        supersededOld = { slug: oldSlug, status: "failed", reason: `${old.code}: ${old.message}` };
+      }
+    } else {
+      const { page } = old;
+      const parsed = parseMarkdown(page.content);
+      const priorOrigin = priorContentOrigin(page, parsed);
+      if (page.slug !== oldSlug || !page.revision.trim()) {
+        supersededOld = { slug: oldSlug, status: "failed", reason: "wrong slug or missing revision" };
+      } else if (!priorOrigin) {
+        supersededOld = { slug: oldSlug, status: "failed", reason: "missing, invalid or conflicting content origin" };
+      } else if ([...page.tags, ...parsed.tags].includes("status:superseded")) {
+        supersededOld = { slug: oldSlug, status: "already_superseded", revision: page.revision };
+      } else {
+        const markId = crypto.randomUUID();
+        oldMark = {
+          slug: oldSlug, content: addSupersededTag(page.content, parsed), contentOrigin: priorOrigin,
+          requestId: markId, sourceId: markId, expectedRevision: page.revision,
+        };
+      }
+    }
+    if (supersededOld?.status === "failed") {
+      const reason = `cannot supersede ${oldSlug}: ${supersededOld.reason}`;
+      return {
+        exitCode: 1, lines: [], errors: [`remember failed: ${reason}`],
+        ...(json ? { data: { outcome: "failed", status: "failed", kind: args.kind, slug: resolved.slug, reason, supersededOld } } : {}),
+      };
+    }
+  }
+
   const requestId = crypto.randomUUID();
   let lastCode: GbrainErrorCode = "unknown", lastError = "";
   let receipt: GbrainWriteReceipt | undefined;
@@ -367,7 +424,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   const readTags = uniqueTags([...readback.page.tags, ...parsedReadback.tags]);
   const sources = provenanceTags(readTags);
   // Older stores may omit origin or describe their transport. Only compare explicit content origins.
-  const apiOrigin = CONTENT_ORIGINS.find((o) => readback.page.origin === o || readback.page.origin === `cli:put_page:${o}`);
+  const apiOrigin = backendOrigin(readback.page.origin);
   const mismatches: string[] = [];
   if (receipt?.state !== "committed" || receipt.requestId !== requestId || (receipt.slug !== undefined && receipt.slug !== resolved.slug)) mismatches.push("receipt");
   if (!committedRev || readback.page.revision !== committedRev) mismatches.push("revision");
@@ -398,68 +455,22 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   }
   const verifiedRevision = readback.page.revision;
 
-  // Complete supersede lifecycle on the old page when present.
-  const warnings: string[] = [];
-  let supersededOld: { slug: string; status: "marked" | "already_superseded" | "not_found" | "failed"; revision?: string; reason?: string } | undefined;
-  if (oldSlug) {
-    const oldRes = await gbrain.getPage(oldSlug);
-    if (!oldRes.ok) {
-      if (oldRes.code === "not_found") {
-        supersededOld = { slug: oldSlug, status: "not_found" };
-        warnings.push(`supersedes target ${oldSlug} not found in gbrain; new page committed without tagging old page`);
-      } else {
-        const data = {
-          outcome: "partial",
-          status: "partial",
-          kind: args.kind,
-          slug: resolved.slug,
-          intent,
-          revision: verifiedRevision,
-          receipt: { requestId, revision: verifiedRevision },
-          supersededOld: { slug: oldSlug, status: "failed", reason: `${oldRes.code}: ${oldRes.message}` },
-        };
-        return {
-          exitCode: 1,
-          errors: [`remember partial: committed ${resolved.slug} but failed reading superseded target ${oldSlug} [${oldRes.code}]`],
-          lines: json ? [] : [`jspace: partial: committed ${resolved.slug}, failed reading ${oldSlug}`],
-          ...(json ? { data } : {}),
-        };
-      }
-    } else {
-      const oldTags = uniqueTags([...oldRes.page.tags, ...parseMarkdown(oldRes.page.content).tags]);
-      if (oldTags.includes("status:superseded")) {
-        supersededOld = { slug: oldSlug, status: "already_superseded", revision: oldRes.page.revision };
-      } else {
-        const markReq = crypto.randomUUID();
-        const markRes = await gbrain.putPage({
-          slug: oldSlug,
-          content: addSupersededTag(oldRes.page.content),
-          requestId: markReq,
-          contentOrigin: origin,
-          sourceId: markReq,
-          expectedRevision: oldRes.page.revision,
-        });
-        if (!markRes.ok) {
-          const data = {
-            outcome: "partial",
-            status: "partial",
-            kind: args.kind,
-            slug: resolved.slug,
-            intent,
-            revision: verifiedRevision,
-            receipt: { requestId, revision: verifiedRevision },
-            supersededOld: { slug: oldSlug, status: "failed", reason: `${markRes.code}: ${markRes.message}` },
-          };
-          return {
-            exitCode: 1,
-            errors: [`remember partial: committed ${resolved.slug} but failed tagging ${oldSlug} as status:superseded [${markRes.code}]`],
-            lines: json ? [] : [`jspace: partial: committed ${resolved.slug}, failed marking ${oldSlug} superseded`],
-            ...(json ? { data } : {}),
-          };
-        }
-        supersededOld = { slug: oldSlug, status: "marked", revision: markRes.revision };
-      }
+  if (oldMark) {
+    const marked = await gbrain.putPage(oldMark);
+    if (!marked.ok) {
+      const data = {
+        outcome: "partial", status: "partial", kind: args.kind, slug: resolved.slug, intent,
+        revision: verifiedRevision, receipt: { requestId, revision: verifiedRevision },
+        supersededOld: { slug: oldMark.slug, status: "failed", reason: `${marked.code}: ${marked.message}` },
+      };
+      return {
+        exitCode: 1,
+        errors: [`remember partial: committed ${resolved.slug} but failed tagging ${oldMark.slug} as status:superseded [${marked.code}]`],
+        lines: json ? [] : [`jspace: partial: committed ${resolved.slug}, failed marking ${oldMark.slug} superseded`],
+        ...(json ? { data } : {}),
+      };
     }
+    supersededOld = { slug: oldMark.slug, status: "marked", revision: marked.revision };
   }
 
   const data = {
