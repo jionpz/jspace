@@ -15,7 +15,7 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "templates/workbench/.opencode/plugins/jspace.ts", sha256: "fae7b4dc0daf8ca4d6eee10c7575f5da4a8d6fdf1aec179618d388a767874c4d", ownership: "seed" },
   { path: "templates/workbench/AGENTS.md", sha256: "a54a9c9b79fc528cf658d99427ae375624875c4ae237114098907d1718400dc1", ownership: "seed" },
   { path: "templates/workbench/CLAUDE.md", sha256: "336cc4fbf19beaada7ccf9986414fa91851a8d7a07dfb3ccbe800a69eed0ab49", ownership: "seed" },
-  { path: "templates/workbench/README.md", sha256: "e18e49e5a9a6050192044136eaf6622a37846a1a47123d2fb56eaab35bae51f8", ownership: "seed" },
+  { path: "templates/workbench/README.md", sha256: "42e5cb6974f538a8ca7f669872b5623cde71efc955a9bf15457654f4e73ca555", ownership: "seed" },
   { path: "templates/filehub/README.md", sha256: "49f325476834249784c3fef08e57ce9d969a70b108700e55cd9cafd2262796a5", ownership: "managed" },
   { path: "skills/jspace-use/SKILL.md", sha256: "0789cec817303131cf378c304d4c2f776e08f2d9d2fe09623b3672057d6d0aa7", ownership: "seed" },
   { path: "skills/jspace-use/agents/openai.yaml", sha256: "1b9eac16dc410163ce46c6d3135b983036172c1b62cfd51f89d3282d36bf7502", ownership: "seed" },
