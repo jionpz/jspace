@@ -132,6 +132,64 @@ test("remember rejects missing or invalid origin before body, GBrain or pending 
   expect(existsSync(join(wb, ".jspace", "state", "pending"))).toBe(false);
 });
 
+test("noncanonical explicit write targets are rejected before body, GBrain or pending access", async () => {
+  const { deps, pages, putCalls } = statefulGbrain();
+  const canonical = "knowledge/work/café";
+  const get = deps.getPage, reads: string[] = [];
+  deps.getPage = (slug) => { reads.push(slug); return get(slug); };
+  pages.set(canonical, { content: "Current", revision: "current", tags: [] });
+  pages.set("knowledge/work/Café", { content: "Legacy", revision: "prior", tags: [] });
+  for (const spelling of ["knowledge/work/Café", "knowledge/work/cafe\u0301", "knowledge/work/café "]) {
+    for (const body of ["@missing.md", "New"]) {
+      const args = { kind: "knowledge", origin: "tool_output", body, allowReplace: true } as const;
+      await expect(rememberMemory(wb, { ...args, slug: spelling }, { gbrain: deps }))
+        .rejects.toThrow(/--slug.*lowercase.*NFC.*knowledge\/work\/café/);
+      await expect(rememberMemory(wb, { ...args, slug: "knowledge/work/new", supersedes: spelling }, { gbrain: deps }))
+        .rejects.toThrow(/--supersedes.*lowercase.*NFC/);
+    }
+  }
+  expect(reads).toHaveLength(0);
+  expect(putCalls).toHaveLength(0);
+  expect(readEnvelopes(wb).records).toHaveLength(0);
+});
+
+test("generated and explicit canonical identities are stable across pre-read, write, CAS and readback", async () => {
+  const { deps, putCalls } = statefulGbrain();
+  const get = deps.getPage, reads: string[] = [];
+  deps.getPage = (slug) => { reads.push(slug); return get(slug); };
+  const slug = "knowledge/alpha/2026-12-14-中文-note";
+  const args = { kind: "knowledge", origin: "tool_output", body: "中文 Note", json: true } as const;
+  const created = await rememberMemory(wb, { ...args, project: "alpha" }, { gbrain: deps, nowDate: "2026-12-14" });
+  expect(created.data).toMatchObject({ status: "committed", slug, intent: "create" });
+  const updated = await rememberMemory(wb, {
+    ...args, slug, body: "中文 Update", allowReplace: true, expectedRevision: "rev-1",
+  }, { gbrain: deps });
+  expect(updated.data).toMatchObject({ status: "committed", slug, intent: "replace" });
+  expect(putCalls.map((p) => p.slug)).toEqual([slug, slug]);
+  expect(putCalls[1]!.expectedRevision).toBe("rev-1");
+  expect(reads).toEqual([slug, slug, slug, slug]);
+});
+
+test("a legacy alias or missing revision on either pre-read stops both writes, even with replacement allowed", async () => {
+  for (const target of ["knowledge/work/new", "knowledge/work/old"]) {
+    for (const invalid of ["alias", "blank-revision"]) {
+      const { deps, pages, putCalls } = statefulGbrain();
+      const get = deps.getPage;
+      const stored = invalid === "alias" ? target.toUpperCase() : target;
+      pages.set(stored, { revision: invalid === "alias" ? "prior" : " ", content: "---\ncontent_origin: inferred\n---\nKeep", tags: [] });
+      deps.getPage = (slug) => get(slug === target ? stored : slug);
+      const result = await rememberMemory(wb, {
+        kind: "knowledge", origin: "tool_output", body: "New", slug: "knowledge/work/new",
+        supersedes: "knowledge/work/old", allowReplace: true, json: true,
+      }, { gbrain: deps });
+      expect(result.exitCode).toBe(1);
+      expect(result.data).toMatchObject({ outcome: "failed", reason: expect.stringContaining("slug") });
+      expect(putCalls).toHaveLength(0);
+      expect(readEnvelopes(wb).records).toHaveLength(0);
+    }
+  }
+});
+
 test("each explicit origin reaches both the GBrain request and page independently of the harness", async () => {
   for (const origin of ["user_said", "tool_output", "inferred"] as const) {
     const { deps, putCalls } = statefulGbrain();
@@ -579,6 +637,27 @@ test("origin, source harness and cron mode are independent; readback must match 
   }
 });
 
+test("a case-only mismatch in the receipt or readback stays partial without retrying or retiring the old page", async () => {
+  for (const mismatch of ["receipt", "readback"]) {
+    const { deps, putCalls } = priorDecision("content_origin: inferred");
+    const get = deps.getPage, put = deps.putPage;
+    deps.putPage = async (input) => {
+      const result = await put(input);
+      return result.ok && mismatch === "receipt" ? { ...result, slug: input.slug.toUpperCase() } : result;
+    };
+    deps.getPage = async (slug) => {
+      const result = await get(slug);
+      if (result.ok && slug === correction.slug && mismatch === "readback") result.page.slug = slug.toUpperCase();
+      return result;
+    };
+    const result = await rememberMemory(wb, correction, { gbrain: deps });
+    expect(result.exitCode).toBe(1);
+    expect(result.data).toMatchObject({ outcome: "partial" });
+    expect(putCalls.map((p) => p.slug)).toEqual([correction.slug]);
+    expect(readEnvelopes(wb).records).toHaveLength(0);
+  }
+});
+
 test("a recovery receipt without a revision cannot adopt a previous page revision", async () => {
   const g = statefulGbrain({
     putErrors: [{ code: "write_pending", message: "busy" }],
@@ -592,4 +671,15 @@ test("a recovery receipt without a revision cannot adopt a previous page revisio
   expect(result.exitCode).toBe(1);
   expect(result.data).toMatchObject({ status: "partial" });
   expect(g.putCalls).toHaveLength(1);
+});
+
+test("explicit project spelling cannot redirect a generated memory destination", async () => {
+  const { deps, putCalls } = statefulGbrain();
+  deps.getPage = async () => { throw new Error("unexpected GBrain call"); };
+  for (const project of ["Alpha", "alpha ", "../alpha"]) {
+    await expect(rememberMemory(wb, {
+      kind: "decision", origin: "tool_output", body: "synthetic decision", project,
+    }, { gbrain: deps })).rejects.toThrow(/canonical project ID/);
+  }
+  expect(putCalls).toHaveLength(0);
 });
