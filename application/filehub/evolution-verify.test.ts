@@ -482,7 +482,7 @@ test("FH-06 (5/5) workspace export -> verify-backup -> clean restore preserves V
   });
 
   // Completed relocation before backup
-  await relocateAsset(
+  const moved = await relocateAsset(
     wb,
     fh,
     gb.deps,
@@ -493,6 +493,11 @@ test("FH-06 (5/5) workspace export -> verify-backup -> clean restore preserves V
     },
     { cleanupSource: true },
   );
+
+  expect(moved.outcome).toBe("committed");
+  expect(moved.journal).toMatchObject({ status: "committed", cleanupCompleted: true });
+  const operation = moved.journal!;
+  expect(existsSync(join(fh, operation.sourceRelPath))).toBe(false);
 
   // Export portable backup -> verify integrity -> restore into clean target dirs
   const exportDir = join(root, "backup-out");
@@ -512,8 +517,11 @@ test("FH-06 (5/5) workspace export -> verify-backup -> clean restore preserves V
   // Verify V8/V9 assets, policy.json confirmed rules, and migration records survived intact
   expect(readFileSync(join(restoredFh, "projects", "alpha", "specs", "v8-note.md"), "utf-8")).toBe(v8Bytes);
   expect(readFileSync(join(restoredFh, "resources", "handbooks", "guides", "guide.md"), "utf-8")).toBe(v9Bytes);
+  expect(readFileSync(join(restoredFh, "projects", "alpha", "index.md"), "utf-8")).toContain("specs/v8-note.md");
+  expect(readFileSync(join(restoredFh, "resources", "handbooks", "index.md"), "utf-8")).toContain("guides/guide.md");
 
   const restoredPolicy = readFilehubPolicy(restoredFh);
+  expect(restoredPolicy).toEqual(readFilehubPolicy(fh));
   expect(restoredPolicy.status).toBe("ok");
   if (restoredPolicy.status === "ok") {
     expect(restoredPolicy.value.revision).toBe(2);
@@ -522,12 +530,13 @@ test("FH-06 (5/5) workspace export -> verify-backup -> clean restore preserves V
 
   // filehubUpgrade must preserve restored policy.json untouched
   filehubUpgrade(restoredFh, { resolvePath, expandTilde, filehubReadme, wbRoot: restoredWb }, false);
-  expect(readFilehubPolicy(restoredFh)).toMatchObject({ status: "ok", value: { revision: 2 } });
+  expect(readFilehubPolicy(restoredFh)).toEqual(restoredPolicy);
 
   // Restored review ledger retains candidate resolved status without replaying destructive cleanup
   const restoredLedger = loadReviewLedger(restoredWb);
   expect(restoredLedger.candidates.find((c) => c.id === candId)?.status).toBe("resolved");
-  expect(readMigrationJournals(restoredWb).records.every((j) => j.status === "committed")).toBe(true);
+  // An empty journal list must not pass this check: the original receipt is required.
+  expect(readMigrationJournals(restoredWb)).toEqual({ issues: [], records: [operation] });
 
   // Running governance cycle on restored environment skips resolved item -> zero destructive replay & zero churn
   const planPostDr = await buildFilehubPlan(gb.deps, {
@@ -540,4 +549,14 @@ test("FH-06 (5/5) workspace export -> verify-backup -> clean restore preserves V
     nowDate: "2026-12-14",
   });
   expect((govPostDr.data as { newlySurfaced: unknown[] }).newlySurfaced).toHaveLength(0);
+
+  // Reusing an old path after restore must not let a repeated recovery clean it again.
+  const reused = join(restoredFh, operation.sourceRelPath);
+  expect(existsSync(reused)).toBe(false);
+  writeFileSafe(reused, "new unrelated file\n");
+  const replay = await resumeFilehubMigration(restoredWb, restoredFh, operation.id, gb.deps, { cleanupSource: true });
+  expect(replay.outcome).toBe("committed");
+  expect(readFileSync(reused, "utf-8")).toBe("new unrelated file\n");
+  expect(readFileSync(join(restoredFh, operation.targetRelPath), "utf-8")).toBe(v8Bytes);
+  expect(readMigrationJournals(restoredWb)).toEqual({ issues: [], records: [operation] });
 });

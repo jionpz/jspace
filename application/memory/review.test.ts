@@ -27,7 +27,7 @@ import {
   reopenMemoryReviewItem,
   updateMemoryReviewConfig,
 } from "./review.ts";
-import { loadReviewLedger } from "./review-ledger.ts";
+import { loadReviewLedger, saveReviewLedger } from "./review-ledger.ts";
 
 let wb: string;
 beforeEach(() => {
@@ -661,10 +661,83 @@ test("usage report summarizes metrics cleanly and marks < 14 days as inconclusiv
     { gbrain: gb, nowDate: "2026-12-14", nowIso: "2026-12-14T08:00:00Z" },
   );
 
-  const rep = buildMemoryReviewReport(wb);
+  const rep = buildMemoryReviewReport(wb, "2026-12-14");
   const data = rep.data as { verdict: string; sampleDays: number; answered: number; recallAccuracy: number };
   expect(data.verdict).toBe("inconclusive");
   expect(data.sampleDays).toBe(1);
   expect(data.answered).toBe(1);
   expect(data.recallAccuracy).toBe(1);
+  expect(rep.data).toMatchObject({
+    readbackVerified: 1, readbackTotal: 1, recallMetricScope: "immediate_readback",
+    trialAcceptance: "not_measured", nextSessionRecall: "not_measured",
+  });
+  expect(rep.lines.join("\n")).toContain("Morning Note baseline");
+});
+
+test("report separates memory activity from FileHub and empty or future days; a scan is not an answer", () => {
+  const ledger = loadReviewLedger(wb);
+  const addDay = (date: string, memory: number, filehub: number, answered = 0, deferred = 0) => {
+    ledger.dailyBudgets[date] = { date, memory, filehub, total: memory + filehub, candidateIds: [], runs: 1 };
+    ledger.metrics.push({
+      date, entrypoint: "cli", surfaced: memory + filehub, answered, deferred,
+      dismissed: answered - deferred, corrected: 0, supplemented: 0, archived: 0, disputed: 0,
+      duplicatesRemoved: 0, recallVerified: 0, recallTotal: 0, coverage: "complete",
+    });
+  };
+  const report = () => {
+    saveReviewLedger(wb, ledger);
+    return buildMemoryReviewReport(wb, "2026-11-30").data;
+  };
+
+  for (let day = 1; day <= 14; day++) addDay(`2026-10-${String(day).padStart(2, "0")}`, 0, day % 2);
+  ledger.metrics[0]!.coverage = "unknown";
+  expect(report()).toMatchObject({
+    verdict: "inconclusive", sampleDays: 0, surfaced: 0, answered: 0,
+    sessionMetadataScope: "shared_review_ledger", coverages: ["unknown", "complete"],
+  });
+
+  for (let day = 1; day <= 14; day++) addDay(`2026-11-${String(day).padStart(2, "0")}`, 1, 1);
+  expect(report()).toMatchObject({ verdict: "inconclusive", sampleDays: 0, memoryQuestionDays: 14, surfaced: 14 });
+  addDay("2026-02-30", 1, 0, 1);
+  addDay("2026-12-01", 1, 0, 1);
+  addDay("2026-11-15", 1, 0, 1, 1);
+  addDay("2026-11-16", 0, 0, 1); // A late answer still appears in the answer totals.
+  expect(report()).toMatchObject({ verdict: "inconclusive", responseDays: 1, sampleDays: 0, answered: 2 });
+
+  const reviewRows = ledger.metrics.slice(14, 28);
+  for (const m of reviewRows.slice(0, 13)) {
+    m.answered = m.dismissed = 1;
+  }
+  ledger.metrics.push({ ...reviewRows[0]!, entrypoint: "codex", surfaced: 0 });
+  expect(report()).toMatchObject({ verdict: "inconclusive", sampleDays: 13 });
+  const last = reviewRows[13]!;
+  // A second entrypoint may record the answer to a question admitted by the first.
+  ledger.metrics.push({ ...last, entrypoint: "claude", surfaced: 0, answered: 1, dismissed: 1 });
+  expect(report()).toMatchObject({
+    verdict: "evaluated", sampleDays: 14, memoryQuestionDays: 15, responseDays: 15,
+    trialAcceptance: "not_measured", nextSessionRecall: "not_measured",
+  });
+});
+
+test("memory answers cannot mutate FileHub candidates, write GBrain, or inflate memory activity", async () => {
+  const gb = new FakeGbrain();
+  const slug = "project/alpha/knowledge/manual", revision = "rev-1";
+  gb.seed({ slug, revision, tags: ["knowledge"], content: "A manual" });
+  const ledger = loadReviewLedger(wb);
+  ledger.candidates.push({
+    id: "fh-1", dedupeKey: "fh-1", channel: "filehub", kind: "filehub_classify", status: "pending",
+    title: "Classify", question: "Where?", reason: "Ambiguous", suggestedOptions: ["dismiss"],
+    evidence: [{ slug, revision }], evidenceHash: "fh-hash", source: "filehub_audit", project: "alpha",
+    score: 1, scoreReasons: [], createdAt: ledger.updatedAt, updatedAt: ledger.updatedAt,
+    surfacedCount: 1, trustPromoted: false,
+  });
+  saveReviewLedger(wb, ledger);
+  for (const action of ["archive", "dismiss"]) {
+    const res = await answerMemoryReviewItem(wb, { candidateId: "fh-1", action }, { gbrain: gb });
+    expect(gb.putCount).toBe(0);
+    expect(res.exitCode).toBe(1);
+    expect(res.data).toMatchObject({ code: "not_found" });
+  }
+  expect(gb.putCount).toBe(0);
+  expect(loadReviewLedger(wb)).toEqual(ledger);
 });

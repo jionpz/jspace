@@ -27,3 +27,12 @@ JSpace 支持 **macOS / Linux / Windows** 三平台编译产物，以及 **6 个
 - **纯文件系统可读与零锁死退出**：FileHub 始终保持纯目录 + Markdown 索引，卸载 JSpace 后仍可由文件管理器或 Obsidian 直接打开。
 - **备份与恢复范围**：`jspace workspace export` / `verify-backup` / `restore` 携带 V8/V9 资产、`.jspace/policy.json`、迁移/审查记录与相对索引，但 GBrain 默认属外部记忆库（`memory_status: external_not_included`），需单独备份或显式包含 GBrain 目录。
 - **并发与外链边界**：FileHub `.jspace/policy.json` 与迁移日志仅在本机写锁下安全；网盘跨机同期双写会导致冲突。非 Markdown 外链（CAD/Office/OS 路径）标为未验证边界，迁移前不会静默删除源副本。
+
+### 开发者如何复现 FileHub 验收
+
+在仓库根目录运行以下命令。两项都使用临时目录、合成数据和模拟 GBrain，无需接入个人工作台、迁移历史文件或开启调度。
+
+- `bun test application/filehub/evolution-verify.test.ts`：覆盖千份资产、万份资产的模拟年度演化、扫描截断、迁移故障与备份恢复。恢复到空目录后，核对 V8/V9 原件及索引、升级前后的完整政策、审查状态和原迁移凭据。旧路径放入新文件后重试已完成的清理，新文件和迁移目标都必须原样保留。
+- `bun run scripts/bench-filehub-scale.ts`：检查 10 万个普通文件在两档扫描预算下的 `scannedObjects`、`coverageState` 和 `truncated`，区分截断与完整扫描。`rssMb` 是扫描结束时的进程内存，不是峰值。结果不代表真实 GBrain 吞吐、多机同步或用户归类准确率。
+
+反馈问题时，只需提供系统、版本、最小合成复现步骤、预期和实际结果。不要上传真实文件、目录清单、备份或原始日志。

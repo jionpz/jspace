@@ -37,7 +37,9 @@ jspace doctor --dir ~/jworkspace
 | `jspace workspace <diff\|upgrade\|bind\|export\|verify-backup\|restore\|pending\|update\|harness\|skills>` | 模板安全升级/回滚、local binding 维护、可移植备份校验恢复、pending 治理、自更新、harness 状态/接线与 global skill 安装 |
 | `jspace context` / `jspace update` | 协议层：各 harness 会话 hook 上下文注入（`session-start`/`turn`/`pre-compact`/`session-end`）与自更新别名 |
 
-`jspace memory-review --source default` 使用本机 GBrain 的 Morning Note 进行非变更预览（最多读取 5 条原生记录，保留原生 ID、证据和覆盖度）；`jspace memory-review queue / answer / reopen / config / report` 在此基础上提供显式 opt-in 的每日 0–5 题主动记忆审查闭环（默认关闭定时推送，不伪造未验证 BOT 推送；无高价值候选不提问；写回强制 CAS、禁止未授权删除与伪造 `user_confirmed`，写后必做 `get_page` 读回核验并用 `jspace` pending 信封兜底；`report` 在不足 14 天真实样本时诚实标注 `inconclusive`）。
+`jspace memory-review --source default` 使用本机 GBrain 的 Morning Note 进行非变更预览（最多读取 5 条原生记录，保留原生 ID、证据和覆盖度）；`jspace memory-review queue / answer / reopen / config / report` 在此基础上提供显式 opt-in 的每日 0–5 题主动记忆审查闭环（默认关闭定时推送，不伪造未验证 BOT 推送；无高价值候选不提问；写回强制 CAS、禁止未授权删除与伪造 `user_confirmed`，写后必做 `get_page` 读回核验并用 `jspace` pending 信封兜底）。
+
+`memory-review report` 只描述本地活动。按本地日期去重，同日有记忆提问和非暂缓答复才计入 `sampleDays`，不足 14 个样本日为 `inconclusive`；`evaluated` 只是描述性统计。样本量不是交付门槛，不要求开启试用或采集使用数据；零题日无需凑数。旧 JSON 的 `recall*` 仅代表即时写后读回；Morning Note 对照、人工用时与问题价值、跨会话召回需另行验证。
 
 > **FileHub V9 与灾备边界**：`project filehub upgrade` 不自动迁移存量；所有资产保留普通文件管理器可读性；`workspace export` 默认不含外部 GBrain 数据（`memory_status: external_not_included`），单机锁不防跨机并发写入，非 Markdown 外链不纳入自动引用重写。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md) 与工作中心 `README.md` 契约块。
 
