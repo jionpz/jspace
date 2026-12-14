@@ -28,6 +28,14 @@ filehub/
 - 根 `README.md` 与 `projects/README.md` 中的 `JSPACE:FILEHUB:NAV:*` 为派生导航视图，由 `jspace doctor --fix` 维护；周报冲突裁决与跨库核对见 `jspace doctor --deep`。
 - 结项优先用 `jspace project set-status <id> --status archived` 原地关闭；恢复用 `--status active`。
 - 可选治理配置由本机绑定的 FileHub 持有：`.jspace/policy.json`；升级不会生成或覆盖它，备份可携带。详见 `asset-ingest` 的 filing 参考。
+
+### 升级、边界与退出说明
+
+- **可直接用普通文件管理器 / Obsidian 读取**：所有资产均为标准目录与 Markdown `index.md` / 相对链接，不绑定 JSpace 运行时即可浏览或迁出。
+- **GBrain 备份边界**：`jspace workspace export` 默认导出工作台与 FileHub（`memory_status: external_not_included`），请另行备份 GBrain（或显式附带 GBrain 快照）；仅有 FileHub 与索引时可通过 `asset-ingest` 重新索引。
+- **单写端与跨设备同步边界**：`.jspace/policy.json` 与迁移/入库锁均为本机工作台互斥锁（非分布式多端实时锁），勿多台设备同时执行自动迁移。
+- **可见性与外链边界**：跨 `private`/`work`/`shared` 可见性移动须显式授权；CAD/Office/OS 快捷方式等非 Markdown 外链不在自动重写校验范围内，请人工复核。
+- **不默认迁移存量**：`jspace project filehub upgrade` 只补齐 V9 根结构与契约说明，不自动移动既有历史文件。
 <!-- JSPACE:FILEHUB:END -->
 
 ## 命名与常规用法

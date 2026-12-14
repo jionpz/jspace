@@ -21,3 +21,9 @@ JSpace 支持 **macOS / Linux / Windows** 三平台编译产物，以及 **6 个
 
 - `bun run build`（或 CI `build.yml` `build:all` 矩阵）产出 `macos-arm64`、`macos-x64`、`linux-x64`、`linux-arm64`、`windows-x64`（需 AVX2 baseline 支持）。
 - `jspace update` 仅下载 GitHub Releases 正式 tag (`vX.Y.Z`)，校验 `checksums.txt` SHA-256 并先跑 `--version` 探针验证后才原子替换当前二进制（支持 `JSPACE_BASE_URL` 覆盖与 `--check` / `--version` 回滚）。
+
+## 4. FileHub V9 升级、单写端与灾备边界
+
+- **纯文件系统可读与零锁死退出**：FileHub 始终保持纯目录 + Markdown 索引，卸载 JSpace 后仍可由文件管理器或 Obsidian 直接打开。
+- **备份与恢复范围**：`jspace workspace export` / `verify-backup` / `restore` 携带 V8/V9 资产、`.jspace/policy.json`、迁移/审查记录与相对索引，但 GBrain 默认属外部记忆库（`memory_status: external_not_included`），需单独备份或显式包含 GBrain 目录。
+- **并发与外链边界**：FileHub `.jspace/policy.json` 与迁移日志仅在本机写锁下安全；网盘跨机同期双写会导致冲突。非 Markdown 外链（CAD/Office/OS 路径）标为未验证边界，迁移前不会静默删除源副本。
