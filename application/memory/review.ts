@@ -524,7 +524,7 @@ export async function answerMemoryReviewItem(
 
   return withReviewMutationLockAsync(root, async () => {
     const ledger = loadReviewLedger(root, nowIso);
-    const cand = ledger.candidates.find((c) => c.id === input.candidateId);
+    const cand = ledger.candidates.find((c) => c.id === input.candidateId && c.channel === "memory");
     if (!cand) {
       return {
         exitCode: 1,
@@ -1030,10 +1030,23 @@ export async function recallCurrentMemory(
   };
 }
 
-export function buildMemoryReviewReport(root: string): CmdResult {
+export function buildMemoryReviewReport(root: string, today = localDate()): CmdResult {
   const ledger = loadReviewLedger(root);
-  const sampleDays = new Set(ledger.metrics.map((m) => m.date)).size;
+  const observed = (date: string): boolean => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > today) return false;
+    const d = new Date(date + "T00:00:00Z");
+    return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === date;
+  };
+  // FileHub and memory share per-entrypoint metrics, even on the same day.
+  // Only the channel-specific daily budget distinguishes memory admissions.
+  const questionDates = new Set<string>();
+  const responseDates = new Set<string>();
   let surfaced = 0;
+  for (const [date, budget] of Object.entries(ledger.dailyBudgets)) {
+    if (budget.date !== date || !observed(date) || budget.memory === 0) continue;
+    questionDates.add(date);
+    surfaced += budget.memory;
+  }
   let answered = 0;
   let corrected = 0;
   let supplemented = 0;
@@ -1050,9 +1063,13 @@ export function buildMemoryReviewReport(root: string): CmdResult {
   const coverages = new Set<ReviewCoverage>();
 
   for (const m of ledger.metrics) {
+    if (!observed(m.date)) continue;
+    // A later reply still counts as a reply. Repeated calls, deferrals and
+    // empty scans do not by themselves establish a day of review activity.
+    if (m.answered > m.deferred) responseDates.add(m.date);
+    // Preserve shared coverage (including degraded zero-question runs).
     entrypoints.add(m.entrypoint);
     coverages.add(m.coverage);
-    surfaced += m.surfaced;
     answered += m.answered;
     corrected += m.corrected;
     supplemented += m.supplemented;
@@ -1070,18 +1087,24 @@ export function buildMemoryReviewReport(root: string): CmdResult {
   durations.sort((a, b) => a - b);
   const medianDurationMs = durations.length ? durations[Math.floor(durations.length / 2)]! : undefined;
   const avgCostUsd = costs.length ? Number((costs.reduce((s, c) => s + c, 0) / costs.length).toFixed(4)) : undefined;
-  const answerableRate = surfaced > 0 ? Number((answered / surfaced).toFixed(3)) : 0;
+  const answerEventsPerAdmission = surfaced > 0 ? Number((answered / surfaced).toFixed(3)) : 0;
   const recallAccuracy = recallTotal > 0 ? Number((recallVerified / recallTotal).toFixed(3)) : 0;
   const effectiveUpdates = corrected + supplemented + archived;
+  const sampleDays = [...questionDates].filter((date) => responseDates.has(date)).length;
   const verdict = sampleDays >= 14 ? "evaluated" : "inconclusive";
 
   const data = {
     verdict,
     targetTrialDays: 14,
     sampleDays,
+    memoryQuestionDays: questionDates.size,
+    responseDays: responseDates.size,
+    trialAcceptance: "not_measured",
+    nextSessionRecall: "not_measured",
     surfaced,
     answered,
-    answerableRate,
+    answerEventsPerAdmission,
+    answerableRate: answerEventsPerAdmission, // Legacy key: event ratio, not a distinct-question rate.
     effectiveUpdates,
     corrected,
     supplemented,
@@ -1090,20 +1113,28 @@ export function buildMemoryReviewReport(root: string): CmdResult {
     dismissed,
     disputed,
     duplicatesRemoved,
+    // The v1 ledger records immediate write readback, not later retrieval.
+    // Preserve the original JSON keys as aliases for existing consumers.
+    readbackVerified: recallVerified,
+    readbackTotal: recallTotal,
+    recallMetricScope: "immediate_readback",
     recallVerified,
     recallTotal,
     recallAccuracy,
     ...(medianDurationMs !== undefined ? { medianDurationMs } : {}),
     ...(avgCostUsd !== undefined ? { avgCostUsd } : {}),
+    sessionMetadataScope: "shared_review_ledger",
     coverages: [...coverages],
     entrypoints: [...entrypoints],
   };
 
   const lines = [
     `Active Memory Review Report (verdict: ${verdict}, sampleDays: ${sampleDays}/14)`,
-    `  Surfaced: ${surfaced}, Answered: ${answered} (rate=${answerableRate}), Effective updates: ${effectiveUpdates} (correct=${corrected}, supplement=${supplemented}, archive=${archived})`,
-    `  Noise/Dupes suppressed: ${duplicatesRemoved}, Deferred: ${deferred}, Dismissed: ${dismissed}, Disputed: ${disputed}`,
-    `  Recall verified: ${recallVerified}/${recallTotal} (accuracy=${recallAccuracy}), Coverages: ${[...coverages].join(", ") || "none"}, Entrypoints: ${[...entrypoints].join(", ") || "none"}`,
+    `  Local activity only: ${questionDates.size} memory question days, ${responseDates.size} non-deferred response days; sampleDays counts dates with both.`,
+    "  This is not a release gate. Morning Note baseline, human usefulness and next-session recall are not measured.",
+    `  Surfaced: ${surfaced}, Answer events: ${answered} (per admission=${answerEventsPerAdmission}), Effective updates: ${effectiveUpdates} (correct=${corrected}, supplement=${supplemented}, archive=${archived})`,
+    `  Shared ledger duplicates suppressed: ${duplicatesRemoved}, Deferred: ${deferred}, Dismissed: ${dismissed}, Disputed: ${disputed}`,
+    `  Immediate write readback: ${recallVerified}/${recallTotal}, Shared coverages: ${[...coverages].join(", ") || "none"}, Shared entrypoints: ${[...entrypoints].join(", ") || "none"}`,
   ];
 
   return { lines, data };

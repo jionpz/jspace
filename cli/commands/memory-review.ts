@@ -216,7 +216,7 @@ const configSpec: CommandSpec = {
 
 const reportSpec: CommandSpec = {
   name: "report",
-  summary: "summarize Active Memory Review metrics, coverage, and recall accuracy",
+  summary: "summarize local review activity and immediate write readback, not live trial acceptance",
   features: { dir: true, json: true },
   examples: ["jspace memory-review report --json"],
   handler: (ctx) => runMemoryReviewReport(ctx),
