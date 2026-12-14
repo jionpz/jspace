@@ -6,7 +6,7 @@ const FENCE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 const BOM = "\uFEFF";
 const FRONTMATTER_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/;
 
-function fenceOpens(line: string): { char: string; len: number } | null {
+export function fenceOpens(line: string): { char: string; len: number } | null {
   const m = FENCE_RE.exec(line);
   if (!m) return null;
   const [, , run, info] = m;
@@ -14,7 +14,7 @@ function fenceOpens(line: string): { char: string; len: number } | null {
   return { char: run[0], len: run.length };
 }
 
-function fenceCloses(line: string, open: { char: string; len: number }): boolean {
+export function fenceCloses(line: string, open: { char: string; len: number }): boolean {
   const m = FENCE_RE.exec(line);
   if (!m) return false;
   const [, , run, rest] = m;
@@ -61,7 +61,7 @@ export function inspectManagedBlock(content: string, start: string, end: string)
   return { kind: "ok", block: content.slice(startIdx, endIdx + end.length) };
 }
 
-function afterFrontmatterOffset(content: string): number {
+export function afterFrontmatterOffset(content: string): number {
   const bom = content.startsWith(BOM) ? BOM.length : 0;
   const fm = FRONTMATTER_RE.exec(content.slice(bom));
   return bom + (fm ? fm[0].length : 0);

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
+import { ATTENTION_RESOURCE_TYPE, attentionSourceBindings } from "../../core/contracts/hub.ts";
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 import { sanitizeTaskLeaf } from "../../core/contracts/memory.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
@@ -72,9 +73,10 @@ function resolveBoundPaths(root: string, projectId: string, domain?: string): st
   const reads = readWorkbenchState(root);
   if (reads.hub.status !== "ok" || reads.local.status !== "ok") return [];
   const { value: hub } = reads.hub, { value: local } = reads.local, paths = new Set<string>();
+  const sourceBindings = attentionSourceBindings(hub);
   const domainActiveProjects = domain ? hub.projects.filter((p) => p.domain === domain && p.status === "active") : [];
   for (const r of hub.resources) {
-    if (r.type === "filehub") continue;
+    if (r.type === "filehub" || r.type === ATTENTION_RESOURCE_TYPE) continue;
     const matched = r.id === projectId || (domain !== undefined && r.domain === domain && domainActiveProjects.length === 1);
     if (!matched) continue;
     for (const ep of r.entrypoints) {
@@ -83,6 +85,7 @@ function resolveBoundPaths(root: string, projectId: string, domain?: string): st
     }
   }
   for (const k of [`project:${projectId}`, projectId, `${projectId}-path`]) {
+    if (sourceBindings.has(k)) continue;
     const v = local.bindings[k];
     if (typeof v === "string" && isAbsolute(v)) paths.add(v);
   }

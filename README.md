@@ -27,6 +27,7 @@ jspace doctor --dir ~/jworkspace
 |---|---|
 | `jspace init` | 一步初始化工作台（可选 `--filehub` / `--no-wire` / `--force` / `--dry-run`） |
 | `jspace status` | 一屏工作台看板：健康摘要、inbox 积压、pending 与 cron 状态 |
+| `jspace status --attention [--json]` | [哪些事在等我决定？](./docs/attention.md) 只读汇总活跃项目已登记的任务文档，分开列出待决事项、到点复查、冲突和未核实项目 |
 | `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--json`） |
 | `jspace add <src> --to <owner>` | 资料入库：归档文件或包、验证索引与 GBrain 指针；也可复用已存在的原件 |
 | `jspace remember <kind> --body "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 GBrain（需要恢复时看实际 pending 回执） |

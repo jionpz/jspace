@@ -13,6 +13,14 @@ export interface Resource { id: string; type: string; domain: string; entrypoint
 export interface Project { id: string; domain: string; asset_rel_path: string; status: "active" | "archived"; }
 export interface HubV1 { schema_version: 1; domains: Domain[]; resources: Resource[]; projects: Project[]; }
 
+export const ATTENTION_RESOURCE_TYPE = "attention";
+
+/** A decision-note pointer is not a repository root, even if a legacy alias collides. */
+export function attentionSourceBindings(hub: HubV1): ReadonlySet<string> {
+  return new Set(hub.resources.filter((r) => r.type === ATTENTION_RESOURCE_TYPE)
+    .flatMap((r) => r.entrypoints.flatMap((ep) => ep.kind === "path" ? [ep.binding] : [])));
+}
+
 export const HUB_SCHEMA_VERSION = 1;
 
 function checkUniqueId(id: string | undefined, seen: Set<string>, code: string, dupCode: string, prefix: string, dupLabel: string, issues: IssueCollector): void {
