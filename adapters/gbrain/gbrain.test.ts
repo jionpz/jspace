@@ -238,6 +238,35 @@ test("writeback preserves a conflicting put slug for readback rather than retryi
   expect(await put({ state: "pending", slug: input.slug })).toMatchObject({ ok: false, code: "write_pending" });
 });
 
+test("writeback requires agreement across GBrain outcome and write_request slug copies", async () => {
+  const input = { slug: "knowledge/foo", content: "body", requestId: "req", sourceId: "test", contentOrigin: "tool_output" } as const;
+  const { slug } = input;
+  const outcome = { slug, revision: "r2" };
+  const request = { slug, state: "committed", request_id: "req", revision: "r2", outcome };
+  const receipt = { ...request, write_request: request, metadata: { slug: "unrelated" } };
+  const check = async (payload: unknown, expectedSlug: string) => {
+    const { run, calls } = fakeRun(() => okRes(payload));
+    const g = realGbrain(run, 1000, "fake", { requirePageIdentity: true });
+    const expected = { ok: true, requestId: "req", state: "committed", revision: "r2", slug: expectedSlug } as const;
+    expect(await g.putPage(input)).toEqual(expected);
+    expect(calls).toHaveLength(1);
+  };
+  await check(receipt, slug);
+  await check({ result: receipt }, slug);
+  const other = "knowledge/Foo";
+  for (const result of [
+    { ...receipt, outcome: { ...outcome, slug: other } },
+    { ...receipt, write_request: { ...request, slug: other } },
+    { ...receipt, write_request: { ...request, outcome: { ...outcome, slug: other } } },
+    { ...receipt, write_request: { ...request, outcome: { slug: null } } },
+  ]) {
+    await check(result, "");
+    await check({ result }, "");
+  }
+  await check({ result: receipt, outcome: { slug: other } }, "");
+  await check({ state: "committed", revision: "r2", request_id: "req", outcome: { slug: other } }, other);
+});
+
 test("invalid receipt identity stays a mismatch, including recovered commits", async () => {
   const input = { slug: "knowledge/foo", content: "body", requestId: "req", sourceId: "test", contentOrigin: "tool_output" } as const;
   const receipt = { state: "committed", request_id: input.requestId, revision: "r2", slug: input.slug };

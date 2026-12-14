@@ -113,10 +113,17 @@ function parseListRows(raw: unknown): GbrainListRow[] | null {
 // reach readback as a mismatch, not disappear or trigger another put. No valid slug is empty.
 function receiptSlug(raw: unknown, receipt: Record<string, unknown>, ambiguous = false): string | undefined {
   if (ambiguous) return "";
-  const outer = isRecord(raw) ? raw.slug : undefined;
-  if (outer !== undefined && receipt.slug !== undefined && outer !== receipt.slug) return "";
-  const slug = receipt.slug !== undefined ? receipt.slug : outer;
-  return slug === undefined || typeof slug === "string" ? slug : "";
+  let slug: string | undefined;
+  const sources = isRecord(raw) && raw !== receipt ? [raw, receipt] : [receipt];
+  for (const source of sources) {
+    const request = source.write_request;
+    for (const part of [source, source.outcome, request, isRecord(request) ? request.outcome : undefined]) {
+      if (!isRecord(part) || part.slug === undefined) continue;
+      if (typeof part.slug !== "string" || (slug !== undefined && part.slug !== slug)) return "";
+      slug = part.slug;
+    }
+  }
+  return slug;
 }
 
 function parsePut(raw: unknown, requestId: string, options: GbrainOptions, ambiguous?: boolean): GbrainPutResult {
