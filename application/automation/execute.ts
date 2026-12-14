@@ -39,6 +39,7 @@ export interface ExecuteDeps {
   diffBundle: (root: string, manifest: DistributionManifestV1, deps: { readFile: (p: string) => string | null; recorded: Record<string, { sha256: string }> }) => { rel: string; action: string }[];
   readMaterializedJournal: (root: string) => { files: Record<string, { sha256: string }> } | null;
   harnessBin?: string;
+  spawn?: typeof spawnProcess;
   weeklyBrain?: Pick<GbrainDeps, "getPage" | "listPages">;
 }
 export interface CronRunOptions { cronId: string; dryRun: boolean; timeoutSec?: number; force: boolean; harnessOverride?: string; }
@@ -119,7 +120,7 @@ export async function cronRun(root: string, opts: CronRunOptions, deps: ExecuteD
   try {
     const { isInboxTask, batchLog, batchBefore } = validateInboxGuard(cron, root, deps.filehubRoot(root));
     const startedAt = localStamp(), startedAtMs = Date.now();
-    const spawned = await spawnProcess(argv, {
+    const spawned = await (deps.spawn ?? spawnProcess)(argv, {
       cwd: root, platform: deps.platform, timeoutMs: timeoutSec * 1000, stallMs: stallSec > 0 ? stallSec * 1000 : undefined,
       env: cronSpawnEnv(deps.platform, harness), preventSleep: cron.preventSleep !== false,
     });

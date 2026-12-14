@@ -332,14 +332,16 @@ test.skipIf(process.platform === "win32")("real session-start CLI counts unresol
     "  *) exit 1 ;;",
     "esac",
   ].join("\n"), { mode: 0o755 });
+  // Match the staged body, not "private" in a macOS /private/var workbench path.
+  const privateBody = "Private checkpoint payload";
   for (const [i, status] of (["staged", "terminal_failed", "acked", "applied"] as const).entries()) {
     const env = stageEnvelope(wb, {
-      producer: "test", slug: "records/project/orbit/checkpoint-" + i, content: "private", intent: "create", contentOrigin: "inferred",
+      producer: "test", slug: "records/project/orbit/checkpoint-" + i, content: privateBody, intent: "create", contentOrigin: "inferred",
     });
     writeEnvelope(wb, { ...env, status });
   }
   stageEnvelope(wb, {
-    producer: "test", slug: "records/project/orbit-plus/checkpoint-other", content: "private", intent: "create", contentOrigin: "inferred",
+    producer: "test", slug: "records/project/orbit-plus/checkpoint-other", content: privateBody, intent: "create", contentOrigin: "inferred",
   });
   const run = Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "../../cli/main.ts"), "context", "session-start", "--plain", "--dir", wb], {
     cwd: repoDir, env: { HOME: wb, PATH: process.env.PATH, GBRAIN_BIN: bin },
@@ -349,7 +351,7 @@ test.skipIf(process.platform === "win32")("real session-start CLI counts unresol
   expect(out).toContain('<focused-project id="orbit">');
   expect(out).toContain("资产索引: 1 项 | pending: 2");
   expect(out).not.toContain("Stale direct read");
-  expect(out).not.toContain("private");
+  expect(out).not.toContain(privateBody);
   expect(out).not.toContain("记忆读取失败");
 });
 

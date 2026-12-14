@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnProcess } from "../../adapters/process/spawn.ts";
 import { cronRun, type ExecuteDeps } from "./execute.ts";
 import { localDate } from "../time.ts";
 import { lastRun, writeRun } from "./runs.ts";
@@ -375,11 +376,22 @@ function weeklyDeps(mode: "report" | "retro" | "consolidate", useLegacyAlias = f
   const old = mode === "report" ? "weekly-report" : mode === "consolidate" ? "memory-consolidate" : "workbench-retro";
   const target = { kind: "skill", skill: useLegacyAlias ? old : "weekly-review", entrypoint: useLegacyAlias ? "weekly" : mode, input: "Review this week" };
   writeFileSync(join(root, ".jspace", "cron.json"), JSON.stringify({
-    schema_version: 1, crons: [{ id, schedule: "0 9 * * 1", harness: "claude", enabled: true, target }],
+    schema_version: 1, crons: [{ id, schedule: "0 9 * * 1", harness: "claude", enabled: true, preventSleep: false, target }],
   }));
+  // Run a real child on every OS; keep the multiline prompt after -- so Bun
+  // receives Claude's -p as data rather than evaluating it as JavaScript.
+  const spawn: typeof spawnProcess = (argv, opts) => spawnProcess([
+    process.execPath, "-e", String.raw`
+      const prompt = process.argv[process.argv.indexOf("-p") + 1];
+      const week = prompt.match(/week_start=(\d{4}-\d{2}-\d{2})/)?.[1];
+      if (!week) process.exit(1);
+      console.log("weekly-harness-ran:" + week);
+    `, "--", ...argv.slice(1),
+  ], opts);
   return {
     cronId: id, period, filehub,
     base: {
+      platform: process.platform, spawn,
       now: () => now, filehubRoot: () => filehub, readFile: () => "# weekly-review",
       skillsManifest: { schema_version: 1, global: [], workbench: [{ name: "weekly-review", scope: "workbench", version: "1", entrypoints: ["report", "retro", "consolidate"] }] } as SkillsManifestV1,
     },
@@ -397,7 +409,10 @@ test("official weekly prose-without-artifact is a failed run, not a same-day suc
   const first = await run({ cronId }, dep);
   expect(first.exitCode).toBe(1);
   expect(first.lines.join("\n")).toContain("weekly evidence unverified");
-  expect(lastRun(root, cronId)?.status).toBe("failed");
+  const record = lastRun(root, cronId)!;
+  expect(record.status).toBe("failed");
+  expect(record.exit).toBe(0);
+  expect(readFileSync(record.outputLog, "utf-8")).toContain(`weekly-harness-ran:${period.week_start}`);
   const second = await run({ cronId }, dep);
   expect(second.exitCode).toBe(1);
   expect(second.lines.join("\n")).not.toContain("already succeeded");
