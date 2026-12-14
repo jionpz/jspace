@@ -31,7 +31,7 @@ jspace doctor --dir ~/jworkspace
 | `jspace add <src> --to <owner>` | 资料入库：原子归档文件或包到 filehub + 更新 owner index + 写 gbrain |
 | `jspace remember "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 gbrain（失败自动落 pending） |
 | `jspace memory-review --source <id> \| <queue\|answer\|reopen\|config\|report>` | 预览 Morning Note，或运行低注意力 Active Memory Review（发现/预算、回答写回与读回校验、指标报告） |
-| `jspace project <list\|add\|set-status\|domain\|resource\|filehub\|inbox>` | 项目、域、资源、filehub 与 `_inbox` 阻塞/重试治理 |
+| `jspace project <list\|add\|set-status\|domain\|resource\|filehub\|inbox>` | 项目、域、资源、filehub（`plan`/`apply`/`govern`/`feedback`）与 `_inbox` 阻塞/重试治理 |
 | `jspace cron <add\|list\|remove\|enable\|disable\|install\|uninstall\|run\|status\|failures\|ack>` | 跨平台系统定时（macOS launchd / Linux crontab / Windows schtasks）与 incident 追踪 |
 | `jspace doctor [--deep] [--fix]` | 静态与跨库（filehub/gbrain/mileage）健康审计，及安全机械漂移一键修复 |
 | `jspace workspace <diff\|upgrade\|bind\|export\|verify-backup\|restore\|pending\|update\|harness\|skills>` | 模板安全升级/回滚、local binding 维护、可移植备份校验恢复、pending 治理、自更新、harness 状态/接线与 global skill 安装 |

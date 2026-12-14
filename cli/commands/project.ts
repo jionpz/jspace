@@ -1,10 +1,18 @@
-import type { CommandSpec } from "../../application/commands/command.ts";
+import type { CmdContext, CmdResult, CommandSpec } from "../../application/commands/command.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { readWorkbenchState, type WorkbenchStateReads } from "../../adapters/fs/workbench-state.ts";
 import { PROJECT_COLLECT_TIMEOUT_MS } from "../../application/context/project-states.ts";
 import { filehubCheck, renderFilehubCheck, type FilehubRegistryProject } from "../../application/filehub/check.ts";
+import {
+  answerFilehubGovernanceItem,
+  FILEHUB_GOVERNANCE_CADENCES,
+  runFilehubGovernanceCycle,
+  type FilehubGovernanceCadence,
+} from "../../application/filehub/governance.ts";
 import { buildFilehubPlan, renderFilehubPlan, saveFilehubPlan } from "../../application/filehub/plan.ts";
 import { runFilehubApplyCommand } from "../../application/filehub/migrate.ts";
+import type { FilehubOwner, FilehubRuleMatch } from "../../core/contracts/filehub-policy.ts";
+import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 import { readJournals } from "../../application/ingest/journal.ts";
 import { domainAdd, domainList, domainRemove } from "../../application/registry/domain.ts";
 import { filehubInit, filehubUpgrade } from "../../application/registry/filehub.ts";
@@ -67,6 +75,72 @@ function registrySnapshot(state: WorkbenchStateReads): { projects: readonly File
   if (state.hub.status === "ok") return { projects: state.hub.value.projects };
   if (state.hub.status === "missing") return { projects: null, issue: ".jspace/hub.json is missing; project ownership and asset roots are unverified" };
   return { projects: null, issue: state.hub.issues.map((e) => `${e.path}: ${e.message} (${e.code})`).join("; ") };
+}
+
+function csvList(raw: string | undefined): string[] | undefined {
+  if (!raw) return undefined;
+  const items = raw.split(",").map((x) => x.trim()).filter(Boolean);
+  return items.length ? items : undefined;
+}
+
+export function runProjectFilehubGovern(
+  ctx: CmdContext,
+  args: Record<string, unknown>,
+  deps?: { gbrain?: GbrainDeps },
+): Promise<CmdResult> {
+  const maxRows = optS(args.maxRows);
+  const maxPages = optS(args.maxPages);
+  return runFilehubGovernanceCycle(ctx.root, deps?.gbrain ?? realGbrain(), {
+    cadence: (optS(args.cadence) ?? "daily") as FilehubGovernanceCadence,
+    scope: optS(args.scope),
+    scheduled: b(args.scheduled),
+    allowAutoRegister: b(args.allowAutoRegister),
+    dryRun: b(args.dryRun) || ctx.dryRun,
+    ...(maxRows !== undefined ? { maxListRows: Number(maxRows) } : {}),
+    ...(maxPages !== undefined ? { maxListPages: Number(maxPages) } : {}),
+    entrypoint: optS(args.entrypoint),
+    json: b(args.json) || ctx.json,
+  });
+}
+
+export function runProjectFilehubFeedback(
+  ctx: CmdContext,
+  args: Record<string, unknown>,
+  deps?: { gbrain?: GbrainDeps },
+): Promise<CmdResult> {
+  const match: FilehubRuleMatch = {};
+  const fc = csvList(optS(args.filename_contains));
+  if (fc) match.filename_contains = fc;
+  const fp = optS(args.filename_prefix);
+  if (fp) match.filename_prefix = fp;
+  const sd = optS(args.source_dir_contains);
+  if (sd) match.source_dir_contains = sd;
+  const topics = csvList(optS(args.topics));
+  if (topics) match.topics = topics;
+  const exts = csvList(optS(args.extensions));
+  if (exts) match.extensions = exts;
+
+  const prio = optS(args.priority);
+  const expRev = optS(args.expected_policy_rev);
+  const deferDays = optS(args.defer_days);
+  return answerFilehubGovernanceItem(ctx.root, deps?.gbrain ?? realGbrain(), {
+    candidateId: s(args.id),
+    decision: s(args.decision),
+    writer: optS(args.writer),
+    ruleId: optS(args.rule_id),
+    owner: optS(args.owner) as FilehubOwner | undefined,
+    conceptId: optS(args.concept),
+    ...(Object.keys(match).length ? { match } : {}),
+    ...(prio !== undefined ? { priority: Number(prio) } : {}),
+    note: optS(args.note),
+    ...(expRev !== undefined ? { expectedPolicyRevision: Number(expRev) } : {}),
+    ...(deferDays !== undefined ? { deferDays: Number(deferDays) } : {}),
+    entrypoint: optS(args.entrypoint),
+    actor: optS(args.actor),
+    contentOrigin: optS(args.origin),
+    trustTier: optS(args.trust_tier),
+    json: b(args.json) || ctx.json,
+  });
 }
 
 const filehubSpec: CommandSpec = {
@@ -141,6 +215,65 @@ const filehubSpec: CommandSpec = {
           dryRun: b(args.dryRun),
           json: b(args.json),
         }),
+    },
+    {
+      name: "govern",
+      summary: "run opt-in daily/weekly/monthly FileHub governance cycle sharing #83 attention budget (<=3/day)",
+      features: { dir: true, dryRun: true, json: true },
+      options: [
+        {
+          name: "--cadence",
+          takesValue: true,
+          metavar: "CADENCE",
+          validate: (v) =>
+            (FILEHUB_GOVERNANCE_CADENCES as readonly string[]).includes(v)
+              ? null
+              : `expected one of ${FILEHUB_GOVERNANCE_CADENCES.join(", ")}`,
+          help: "governance cadence: daily (default), weekly, or monthly",
+        },
+        { name: "--scope", takesValue: true, metavar: "OWNER", help: "optional owner scope (e.g. project:alpha, area:research)" },
+        { name: "--scheduled", takesValue: false, help: "honor opt-in enabled/paused config (skip cleanly when disabled)" },
+        { name: "--allow-auto-register", dest: "allowAutoRegister", takesValue: false, help: "opt-in low-risk deterministic unindexed asset registration" },
+        { name: "--max-rows", dest: "maxRows", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-rows: invalid integer"), help: "bounded GBrain page row limit" },
+        { name: "--max-pages", dest: "maxPages", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-pages: invalid integer"), help: "bounded GBrain page pagination limit" },
+        { name: "--entrypoint", takesValue: true, metavar: "NAME", help: "calling entrypoint label (cli, cron, claude, codex)" },
+      ],
+      examples: [
+        "jspace project filehub govern --cadence daily --dry-run",
+        "jspace project filehub govern --cadence weekly --json",
+      ],
+      handler: (ctx, args) => runProjectFilehubGovern(ctx, args),
+    },
+    {
+      name: "feedback",
+      summary: "record one-off FileHub decision or persist confirmed rule to .jspace/policy.json with CAS + GBrain rationale",
+      features: { dir: true, json: true },
+      options: [
+        { name: "--id", takesValue: true, required: true, singleUse: true, metavar: "CANDIDATE_ID", help: "FileHub review candidate ID" },
+        { name: "--decision", takesValue: true, required: true, singleUse: true, metavar: "DECISION", help: "approve_once | persist_rule | defer | dismiss | keep_disputed" },
+        { name: "--writer", takesValue: true, singleUse: true, metavar: "WRITER", help: "authorized governance_writer name for policy.json CAS" },
+        { name: "--rule-id", takesValue: true, singleUse: true, metavar: "ID", help: "new confirmed rule id for persist_rule" },
+        { name: "--owner", takesValue: true, singleUse: true, metavar: "OWNER", help: "target owner (project:<id> | area:<id> | resource:<id>)" },
+        { name: "--concept", takesValue: true, singleUse: true, metavar: "CONCEPT_ID", help: "target active concept id for persist_rule" },
+        { name: "--filename-contains", takesValue: true, singleUse: true, metavar: "CSV", help: "comma-separated filename substrings for rule match" },
+        { name: "--filename-prefix", takesValue: true, singleUse: true, metavar: "STR", help: "filename prefix for rule match" },
+        { name: "--source-dir-contains", takesValue: true, singleUse: true, metavar: "STR", help: "source dir substring for rule match" },
+        { name: "--topics", takesValue: true, singleUse: true, metavar: "CSV", help: "comma-separated topic keywords for rule match" },
+        { name: "--extensions", takesValue: true, singleUse: true, metavar: "CSV", help: "comma-separated extensions (e.g. .pdf,.md) for rule match" },
+        { name: "--priority", takesValue: true, singleUse: true, metavar: "N", validate: (v) => (/^[1-9]\d*$/.test(v) ? null : "expected positive integer"), help: "rule priority (default 100)" },
+        { name: "--expected-policy-rev", takesValue: true, singleUse: true, metavar: "REV", validate: (v) => (/^[1-9]\d*$/.test(v) ? null : "expected positive integer"), help: "expected .jspace/policy.json revision for CAS" },
+        { name: "--defer-days", takesValue: true, singleUse: true, metavar: "N", validate: (v) => (/^[1-9]\d*$/.test(v) && Number(v) <= 90 ? null : "expected integer 1..90"), help: "defer duration in days" },
+        { name: "--note", takesValue: true, singleUse: true, metavar: "TEXT", help: "human rationale recorded in GBrain (user_said)" },
+        { name: "--entrypoint", takesValue: true, singleUse: true, metavar: "NAME", help: "entrypoint label" },
+        { name: "--actor", takesValue: true, singleUse: true, metavar: "WHO", help: "operator label" },
+        { name: "--origin", takesValue: true, singleUse: true, metavar: "ORIGIN", help: "trust guard check" },
+        { name: "--trust-tier", takesValue: true, singleUse: true, metavar: "TIER", help: "trust guard check" },
+      ],
+      examples: [
+        "jspace project filehub feedback --id fh-1234 --decision approve_once --note \"Keep in archive\"",
+        "jspace project filehub feedback --id fh-1234 --decision persist_rule --writer jionpz --rule-id r-spec --owner project:acme --concept specs --filename-contains spec --extensions .md",
+      ],
+      handler: (ctx, args) => runProjectFilehubFeedback(ctx, args),
     },
   ],
 };

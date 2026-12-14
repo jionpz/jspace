@@ -30,7 +30,7 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "skills/asset-ingest/SKILL.md", sha256: "a2f21b5e9d7b1d7188aa6a856f54bb3ac30a30a68a839dcb2cb73f55e7cc3675", ownership: "seed" },
   { path: "skills/asset-ingest/references/batch.md", sha256: "f38e7a28b4db5e6b704c652885eebe9ae49d00363e19cd66347c487adeee3185", ownership: "seed" },
   { path: "skills/asset-ingest/references/deep-extract.md", sha256: "e52a826f6eb4f612964df5984c8ab2d3cbcb63a3372bf9f4b4f394b9188b4906", ownership: "seed" },
-  { path: "skills/asset-ingest/references/filing.md", sha256: "9f550b616f1cd025b2032ac1da96e251b8595758bf41e6ef04fa88545be0db0a", ownership: "seed" },
+  { path: "skills/asset-ingest/references/filing.md", sha256: "85cc10eca6c9186cda02ca47c706e98d0d4ec4b6c7686b1ee24f0c9087e239fd", ownership: "seed" },
   { path: "skills/asset-ingest/references/gbrain-write.md", sha256: "b801e3128697a3f46c55ca858414665ab6f1997df4e3995c9de8c3908ac317e0", ownership: "seed" },
   { path: "skills/asset-ingest/references/migration.md", sha256: "b434eb5ae756fa7fc4771cc4456a200033d80420ea8e1311714cae2b2971c1f8", ownership: "seed" },
   { path: "skills/asset-ingest/scripts/extract.py", sha256: "058ddee53fd9b0227e03aaa1443cca31e443aa652e51b53f3ffe3b4328dfa9e0", ownership: "seed" },

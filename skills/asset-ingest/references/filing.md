@@ -60,3 +60,14 @@ FileHub 可选在 `<filehub>/.jspace/policy.json` 声明治理约定。该文件
 ```
 
 `owner` 使用 `project:<id>`、`area:<id>` 或 `resource:<id>`；子概念必须与父概念同 owner，并以 `parent_id` 引用父概念。`exceptions` 可记录 owner 或相对路径范围内的明确例外。配置只表达逻辑治理约定，不提供操作系统 ACL，也不解决多设备同时写入互斥；请由文件中心的实际管理者维护策略，并通过备份携带该文件。
+
+## 周期自治治理与人工反馈（FH-05）
+
+- `jspace project filehub govern --cadence <daily|weekly|monthly>` 复用工作台既有治理/cron 周期与 `#83` 每日审查预算（默认 FileHub 最多 3 题/日，且总问题数共享 `#83` 上限 `<= 5/日`）：
+  - `daily`：刷新过时导航（零变动时零写入），有界巡检 `_inbox`/未入库文件；仅当显式开启 `--allow-auto-register` 时低风险补录未建索引资产，默认**不自动迁移存量**、不执行未授权删除或跨可见性移动。
+  - `weekly`：有界结构与生命周期巡检（明确披露 `complete` / `partial` / `unknown` 覆盖度），单项歧义或异常隔离处理，不阻塞整批。
+  - `monthly`：仅在已有多次人工决定或废弃概念引用等真实证据时生成政策复审候选；无证据不打扰。
+- `jspace project filehub feedback --id <id> --decision <approve_once|persist_rule|defer|dismiss|keep_disputed>` 严格区分单次决定与长期规则：
+  - `approve_once` / `defer` / `dismiss` / `keep_disputed` **不改动** `.jspace/policy.json`。
+  - `persist_rule` 携带 `--expected-policy-rev` 与 `--writer` 用 CAS 校验权限（`authorization.governance_writer`）、`defaults.governance !== "paused"` 及规则冲突检查后写入 `.jspace/policy.json` 并递增 `revision`；理由与历史记录到 GBrain（仅作 `user_said` 说明页，不另建规则权威，不伪造 `user_confirmed`）。
+  - 入口为 CLI 与已验证的工作台会话队列，不宣称未接线的 BOT 推送。
