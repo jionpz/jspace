@@ -36,6 +36,8 @@ export const RUN_FAILURE_REASONS = [
    *  harness output). Distinct from `timeout` so the fix goes to the machine
    *  (idle-sleep guard / closed lid) instead of to the provider. */
   "system_sleep",
+  /** The provider rejected a request due to a rate or usage limit. */
+  "quota",
 ] as const;
 export type RunFailureReason = (typeof RUN_FAILURE_REASONS)[number];
 
