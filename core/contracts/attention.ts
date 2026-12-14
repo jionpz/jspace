@@ -2,6 +2,7 @@
 // evidence or read a clock here; source coverage belongs to the caller.
 import { failure, isRecord, IssueCollector, readEnum, success, type DecodeResult } from "./diagnostics.ts";
 import { isId } from "./ids.ts";
+import { parseJsonWithoutDuplicateKeys } from "../shared/strict-json.ts";
 import { afterFrontmatterOffset, fenceCloses, fenceOpens } from "../markdown/managed-block.ts";
 
 export const MAX_ATTENTION_DOCUMENT_BYTES = 256 * 1024;
@@ -74,23 +75,6 @@ function extractBlock(markdown: string): DecodeResult<string> {
   return success(block);
 }
 
-// JSON.parse accepts repeated keys (last wins), e.g. a second "items": []
-// silently erasing decisions. Scan *valid* JSON only, decoding escaped keys.
-function hasRepeatedKey(json: string): boolean {
-  const objects: Set<string>[] = [];
-  for (const [token, quoted, colon] of json.matchAll(/("(?:\\.|[^"\\])*")\s*(:?)|[{}]/g)) {
-    if (token === "{") objects.push(new Set());
-    else if (token === "}") objects.pop();
-    else if (colon) {
-      const keys = objects[objects.length - 1];
-      const key = JSON.parse(quoted);
-      if (keys.has(key)) return true;
-      keys.add(key);
-    }
-  }
-  return false;
-}
-
 function timestamp(value: unknown): boolean {
   if (typeof value !== "string" || value.length > 29) return false;
   const date = TIMESTAMP.exec(value)?.[1];
@@ -103,8 +87,7 @@ export function parseAttentionDocument(markdown: string): DecodeResult<Attention
   if (!block.ok) return block;
   let value: unknown;
   try {
-    value = JSON.parse(block.value);
-    if (hasRepeatedKey(block.value)) return invalid("json.invalid", "duplicate JSON object key");
+    value = parseJsonWithoutDuplicateKeys(block.value);
   } catch {
     return invalid("json.invalid", "expected strict JSON inside jspace-attention");
   }

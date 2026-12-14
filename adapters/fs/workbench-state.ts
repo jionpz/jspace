@@ -1,21 +1,31 @@
-import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { ContractIssue, DecodeResult, FileRead } from "../../core/contracts/diagnostics.ts";
 import { HUB_FILE, LOCAL_FILE, MARKER_FILE } from "../../core/contracts/files.ts";
 import { decodeHub, type HubV1 } from "../../core/contracts/hub.ts";
 import { decodeLocal, type LocalStateV1 } from "../../core/contracts/local.ts";
 import { decodeMarker, type WorkbenchMarkerV1 } from "../../core/contracts/workbench.ts";
+import { parseJsonWithoutDuplicateKeys } from "../../core/shared/strict-json.ts";
 import { isFile } from "../../core/shared/fs.ts";
 
-function parseJsonFile(file: string, code: string, pathLabel: string): { data: unknown } | { issue: ContractIssue } {
-  try { return { data: JSON.parse(readFileSync(file, "utf-8")) }; }
-  catch (e) { return { issue: { code, path: pathLabel, message: `${basename(file)} is not valid JSON: ${(e as Error).message}` } }; }
+const MAX_STRICT_REGISTRY_BYTES = 2 * 1024 * 1024;
+
+function parseJsonFile(file: string, code: string, pathLabel: string, strict = false): { data: unknown } | { issue: ContractIssue } {
+  try {
+    if (strict && statSync(file).size > MAX_STRICT_REGISTRY_BYTES) throw new Error("registry exceeds size limit");
+    const content = readFileSync(file, "utf-8");
+    if (strict && Buffer.byteLength(content) > MAX_STRICT_REGISTRY_BYTES) throw new Error("registry exceeds size limit");
+    return { data: strict ? parseJsonWithoutDuplicateKeys(content) : JSON.parse(content) };
+  } catch (e) {
+    const detail = strict ? "unreadable, oversized, malformed or repeated JSON keys" : (e as Error).message;
+    return { issue: { code, path: pathLabel, message: `${basename(file)} is not valid JSON: ${detail}` } };
+  }
 }
 
-function readContract<T>(root: string, file: string, code: string, pathLabel: string, decode: (v: unknown) => DecodeResult<T>): FileRead<T> {
+function readContract<T>(root: string, file: string, code: string, pathLabel: string, decode: (v: unknown) => DecodeResult<T>, strict = false): FileRead<T> {
   const p = join(root, file);
   if (!isFile(p)) return { status: "missing" };
-  const parsed = parseJsonFile(p, code, pathLabel);
+  const parsed = parseJsonFile(p, code, pathLabel, strict);
   if ("issue" in parsed) return { status: "invalid", issues: [parsed.issue] };
   const decoded = decode(parsed.data);
   return decoded.ok ? { status: "ok", value: decoded.value } : { status: "invalid", issues: decoded.issues };
@@ -31,6 +41,14 @@ export function readWorkbenchState(root: string): WorkbenchStateReads {
     hub: readContract(root, HUB_FILE, "hub.json.parse", "hub", decodeHub),
     marker: readMarker(root),
     local: readContract(root, LOCAL_FILE, "local.json.parse", "local", decodeLocal),
+  };
+}
+
+/** Attention must never interpret ambiguous registry keys as an empty set of obligations. */
+export function readAttentionRegistry(root: string): Pick<WorkbenchStateReads, "hub" | "local"> {
+  return {
+    hub: readContract(root, HUB_FILE, "hub.json.parse", "hub", decodeHub, true),
+    local: readContract(root, LOCAL_FILE, "local.json.parse", "local", decodeLocal, true),
   };
 }
 

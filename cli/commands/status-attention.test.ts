@@ -60,6 +60,23 @@ test("real status --attention scopes existing notes, dedupes decisions and doesn
     expect(data.conflicts).toEqual([]);
     expect(body).not.toContain("secret context");
     expect(capture(sandbox)).toEqual(before);
+
+    // Parsing the last value for a repeated key can silently hide a real ask.
+    const localPath = join(wb, ".jspace", "local.json");
+    const localOriginal = readFileSync(localPath, "utf8");
+    writeFileSync(localPath, localOriginal.replace('"attention-alpha-path":', `"attention-alpha-p\\u0061th": ${JSON.stringify(b)}, "attention-alpha-path":`));
+    let uncertain = subprocess(wb, home, "status", "--attention", "--json");
+    expect(uncertain.exit).toBe(1);
+    expect(JSON.parse(uncertain.stdout).coverage.status).toBe("unknown");
+    writeFileSync(localPath, localOriginal);
+    const hubPath = join(wb, ".jspace", "hub.json");
+    const hubOriginal = readFileSync(hubPath, "utf8");
+    writeFileSync(hubPath, hubOriginal.trimEnd().slice(0, -1) + ', "projects": []}');
+    uncertain = subprocess(wb, home, "status", "--attention", "--json");
+    expect(uncertain.exit).toBe(1);
+    expect(JSON.parse(uncertain.stdout).coverage.status).toBe("unknown");
+    writeFileSync(hubPath, hubOriginal);
+
     // A newer-looking but contradictory note is not silently chosen.
     writeFileSync(b, noteText([{ ...shared, recommendation: "不保留旧版" }]));
     const conflicting = JSON.parse(cmd("status", "--attention", "--json"));

@@ -2,7 +2,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, type Stats } from "node:fs";
 import { ATTENTION_RESOURCE_TYPE } from "../../core/contracts/hub.ts";
 import { MAX_ATTENTION_DOCUMENT_BYTES } from "../../core/contracts/attention.ts";
-import { readWorkbenchState } from "./workbench-state.ts";
+import { readAttentionRegistry } from "./workbench-state.ts";
 
 export interface AttentionSourceRow {
   projectId: string;
@@ -67,7 +67,7 @@ function readSource(projectId: string, sourcePath: string): AttentionSourceRow {
 }
 
 export function readAttentionSources(root: string): AttentionSourceRead {
-  const { hub, local } = readWorkbenchState(root);
+  const { hub, local } = readAttentionRegistry(root);
   if (hub.status !== "ok") return { rows: [], registryIssue: `.jspace/hub.json is ${hub.status}` };
   const registryIssue = local.status === "invalid" ? ".jspace/local.json is invalid" : undefined;
   const resources = new Map(hub.value.resources.map((r) => [r.id, r]));
