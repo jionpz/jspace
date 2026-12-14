@@ -148,6 +148,23 @@ test("tampered envelope content is terminal and never written", async () => {
   expect(readEnvelopes(root).records[0]!.error).toContain("contentHash");
 });
 
+test("pending remember leaves legacy non-canonical identities untouched and makes no GBrain calls", async () => {
+  const s = stub({ getWriteRequest: async () => { throw new Error("must not check the receipt"); } });
+  for (const slug of ["knowledge/synthetic/Case", "knowledge/synthetic/cafe\u0301"]) {
+    const env = stageEnvelope(root, {
+      producer: "remember", slug, content: "synthetic body", intent: "create", contentOrigin: "inferred",
+    });
+    const res = await applyPending(root, s.deps, env.id);
+    expect(res.terminal).toEqual([env.id]);
+    expect(readEnvelope(root, env.id)).toMatchObject({
+      slug, requestId: env.requestId, content: env.content, retryCount: 0, status: "terminal_failed",
+      error: "non-canonical remember slug; check the original receipt and stored page before any retry",
+    });
+  }
+  expect(s.pageReads).toHaveLength(0);
+  expect(s.puts).toHaveLength(0);
+});
+
 test("create applies only when the target is absent and forwards write provenance", async () => {
   const env = stageEnvelope(root, {
     producer: "asset-ingest",

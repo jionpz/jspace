@@ -127,6 +127,27 @@ test("getPage calls get_page with include_content and parses the typed page", as
   expect(calls[0]!.opts.input).toBeUndefined();
 });
 
+test("writeback reads require an exact page identity without imposing startup metadata", async () => {
+  const page = { ...PAGE, slug: "knowledge/foo", type: "knowledge", tags: undefined };
+  const read = (payload: unknown, requirePageIdentity = true) =>
+    realGbrain(fakeRun(() => okRes(payload)).run, 1000, "fake", { requirePageIdentity }).getPage(page.slug);
+  for (const payload of [page, { page }]) {
+    expect(await read(payload)).toMatchObject({ ok: true, page: { slug: page.slug } });
+  }
+  for (const slug of [undefined, null, 1, "", "knowledge/Foo"]) {
+    const invalid = { ...page, slug };
+    for (const payload of [invalid, { page: invalid }]) {
+      expect(await read(payload)).toMatchObject({ ok: false, code: "schema_error" });
+    }
+  }
+  for (const payload of [
+    { slug: "knowledge/Foo", page }, { slug: page.slug, page: { ...page, slug: undefined } },
+    { ...page, page: null }, JSON.stringify(page).replace('"slug":', '"sl\\u0075g":"knowledge/Foo","slug":'),
+  ]) expect(await read(payload)).toMatchObject({ ok: false, code: "schema_error" });
+  expect(await read({ ...page, slug: null }, false)).toMatchObject({ ok: true, page: { slug: page.slug } });
+  expect(await read({ ...page, slug: "knowledge/Foo" }, false)).toMatchObject({ ok: true, page: { slug: "knowledge/Foo" } });
+});
+
 test("getPage normalizes page_not_found from JSON stderr", async () => {
   const { run } = fakeRun(() => failRes("page_not_found", "page not found"));
   const r = await realGbrain(run).getPage("missing");
@@ -198,6 +219,81 @@ test("putPage sends the full write intent and parses its receipt", async () => {
     content_origin: "tool_output",
     expected_revision: "revision-7",
   });
+});
+
+test("writeback preserves a conflicting put slug for readback rather than retrying a committed write", async () => {
+  const input = { slug: "knowledge/foo", content: "body", requestId: "req", sourceId: "test", contentOrigin: "tool_output" } as const;
+  const put = (payload: unknown, requirePageIdentity = true) =>
+    realGbrain(fakeRun(() => okRes(payload)).run, 1000, "fake", { requirePageIdentity }).putPage(input);
+  const receipt = { state: "committed", revision: "r2", request_id: "req" };
+  const expected = { ok: true, state: "committed", revision: "r2", requestId: "req" } as const;
+  for (const slug of [input.slug, "knowledge/Foo"]) {
+    const result = { ...receipt, slug }, received = { ...expected, slug };
+    expect(await put(result)).toEqual(received);
+    expect(await put({ result })).toEqual(received);
+    expect(await put({ result: receipt, slug })).toEqual(received);
+    expect(await put(result, false)).toEqual(expected);
+  }
+  expect(await put(receipt)).toEqual(expected);
+  expect(await put({ state: "pending", slug: input.slug })).toMatchObject({ ok: false, code: "write_pending" });
+});
+
+test("writeback requires agreement across GBrain outcome and write_request slug copies", async () => {
+  const input = { slug: "knowledge/foo", content: "body", requestId: "req", sourceId: "test", contentOrigin: "tool_output" } as const;
+  const { slug } = input;
+  const outcome = { slug, revision: "r2" };
+  const request = { slug, state: "committed", request_id: "req", revision: "r2", outcome };
+  const receipt = { ...request, write_request: request, metadata: { slug: "unrelated" } };
+  const check = async (payload: unknown, expectedSlug: string) => {
+    const { run, calls } = fakeRun(() => okRes(payload));
+    const g = realGbrain(run, 1000, "fake", { requirePageIdentity: true });
+    const expected = { ok: true, requestId: "req", state: "committed", revision: "r2", slug: expectedSlug } as const;
+    expect(await g.putPage(input)).toEqual(expected);
+    expect(calls).toHaveLength(1);
+  };
+  await check(receipt, slug);
+  await check({ result: receipt }, slug);
+  const other = "knowledge/Foo";
+  for (const result of [
+    { ...receipt, outcome: { ...outcome, slug: other } },
+    { ...receipt, write_request: { ...request, slug: other } },
+    { ...receipt, write_request: { ...request, outcome: { ...outcome, slug: other } } },
+    { ...receipt, write_request: { ...request, outcome: { slug: null } } },
+  ]) {
+    await check(result, "");
+    await check({ result }, "");
+  }
+  await check({ result: receipt, outcome: { slug: other } }, "");
+  await check({ state: "committed", revision: "r2", request_id: "req", outcome: { slug: other } }, other);
+});
+
+test("invalid receipt identity stays a mismatch, including recovered commits", async () => {
+  const input = { slug: "knowledge/foo", content: "body", requestId: "req", sourceId: "test", contentOrigin: "tool_output" } as const;
+  const receipt = { state: "committed", request_id: input.requestId, revision: "r2", slug: input.slug };
+  const invalid = { state: receipt.state, requestId: input.requestId, revision: receipt.revision, slug: "" };
+  for (const method of ["put_page", "get_write_request"]) {
+    const envelope = method === "put_page" ? "result" : "request";
+    for (const payload of [
+      { ...receipt, slug: null }, { [envelope]: { ...receipt, slug: 5 } }, { [envelope]: receipt, slug: "other" },
+      JSON.stringify(receipt).replace('"slug":', '"sl\\u0075g":"other","slug":'),
+    ]) {
+      const { run, calls } = fakeRun(() => okRes(payload));
+      const g = realGbrain(run, 1000, "fake", { requirePageIdentity: true });
+      if (method === "put_page") expect(await g.putPage(input)).toEqual({ ok: true, ...invalid });
+      else expect(await g.getWriteRequest(input.requestId)).toEqual({ ok: true, receipt: invalid });
+      expect(calls).toHaveLength(1);
+    }
+  }
+});
+
+test("ambiguous receipt state cannot turn a possible commit into retryable pending", async () => {
+  const payload = '{"state":"committed","state":"pending","request_id":"req","revision":"r2"}';
+  const { run } = fakeRun(() => okRes(payload));
+  const g = realGbrain(run, 1000, "fake", { requirePageIdentity: true });
+  expect(await g.putPage({
+    slug: "knowledge/foo", content: "body", requestId: "req", sourceId: "test", contentOrigin: "tool_output",
+  })).toMatchObject({ ok: false, code: "schema_error" });
+  expect(await g.getWriteRequest("req")).toMatchObject({ ok: false, code: "schema_error" });
 });
 
 test("putPage never forwards JSpace's local sourceId as gbrain source_id", async () => {

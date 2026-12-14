@@ -244,6 +244,13 @@ test("brief and remember specs parse positionals, options, and validation errors
   expect(() => parse(args, ROOT)).toThrow(/required: --origin/);
   expect(() => parse([...args, "--origin", "user_confirmed"], ROOT)).toThrow(/--origin/);
   expect(() => parse([...args, "--origin", "tool_output", "--origin", "user_said"], ROOT)).toThrow(/--origin: provide only once/);
+  for (const flag of ["--slug", "--supersedes"]) {
+    const command = [...args, "--origin", "tool_output", flag];
+    expect(() => parse([...command, ""], ROOT)).toThrow(flag + " requires a non-empty slug");
+    expect(() => parse([...command, "project/acme/decisions/Old"], ROOT)).toThrow(flag + " must use lowercase");
+    expect(() => parse([...command, "project/acme/decisions/one", flag, "project/acme/decisions/two"], ROOT))
+      .toThrow(flag + ": provide only once");
+  }
 
   const remParsed = parse([...args, "--origin", "tool_output"], ROOT);
   if (remParsed.kind !== "run") throw new Error("expected run");

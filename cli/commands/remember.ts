@@ -4,10 +4,12 @@ import {
   EPISTEMIC_STATUSES,
   REMEMBER_KINDS,
   rememberMemory,
+  writeSlugError,
   type EpistemicStatus,
   type RememberKind,
 } from "../../application/memory/remember.ts";
 import type { GbrainContentOrigin } from "../../core/contracts/gbrain.ts";
+import { isId } from "../../core/contracts/ids.ts";
 import { CONTENT_ORIGINS } from "../../core/contracts/pending.ts";
 import { b, optS, s } from "./helpers.ts";
 
@@ -31,11 +33,11 @@ export const rememberSpec: CommandSpec = {
     },
   ],
   options: [
-    { name: "--project", takesValue: true, metavar: "ID", help: "project id (defaults to bound project at cwd)" },
-    { name: "--slug", takesValue: true, metavar: "SLUG", help: "explicit canonical gbrain slug" },
+    { name: "--project", takesValue: true, singleUse: true, metavar: "ID", validate: (v) => isId(v) ? null : "--project must be a canonical project ID", help: "project id (defaults to bound project at cwd)" },
+    { name: "--slug", takesValue: true, singleUse: true, metavar: "SLUG", validate: (v) => writeSlugError("--slug", v), help: "explicit canonical gbrain slug (lowercase, Unicode NFC)" },
     { name: "--task", takesValue: true, metavar: "TASK", help: "task/workstream id for isolated checkpoint (avoids concurrent state overwrite)" },
     { name: "--body", required: true, takesValue: true, metavar: "TEXT|@FILE", help: "markdown body text or @path/to/file.md" },
-    { name: "--supersedes", takesValue: true, metavar: "SLUG", help: "previous slug superseded by this write" },
+    { name: "--supersedes", takesValue: true, singleUse: true, metavar: "SLUG", validate: (v) => writeSlugError("--supersedes", v), help: "exact previous slug superseded by this write (lowercase, Unicode NFC)" },
     {
       name: "--epistemic",
       takesValue: true,

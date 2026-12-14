@@ -52,9 +52,19 @@ function normalizeError(stdout: string, stderr: string): GbrainFailure {
   return failure("process_error", message, rawCode);
 }
 
-function parsePage(raw: unknown, expectedSlug: string, strict = false): GbrainPageResult {
+interface GbrainOptions {
+  strictGetPage?: boolean;
+  /** Require exact read identity for writeback, without the startup lifecycle policy. */
+  requirePageIdentity?: boolean;
+}
+
+function parsePage(raw: unknown, expectedSlug: string, { strictGetPage: strict, requirePageIdentity }: GbrainOptions): GbrainPageResult {
   const c = isRecord(raw) && isRecord(raw.page) ? raw.page : raw;
   if (!isRecord(c)) return failure("schema_error", "get_page returned a non-object payload");
+  if (requirePageIdentity && (c.slug !== expectedSlug ||
+      (isRecord(raw) && "page" in raw && (!isRecord(raw.page) || Object.hasOwn(raw, "slug"))))) {
+    return failure("schema_error", "get_page lacks an unambiguous matching slug");
+  }
   const project = strict ? /^project\/([^/]+)\/state$/.exec(expectedSlug)?.[1] : undefined;
   if (strict && ((isRecord(raw) && "page" in raw && (!isRecord(raw.page) ||
       ["slug", "tags", "project", "status", "type"].some((key) => Object.hasOwn(raw, key)))) ||
@@ -99,14 +109,36 @@ function parseListRows(raw: unknown): GbrainListRow[] | null {
   return out;
 }
 
-function parsePut(raw: unknown, requestId: string): GbrainPutResult {
+// Absence is valid. An invalid or ambiguous identity on a committed write must
+// reach readback as a mismatch, not disappear or trigger another put. No valid slug is empty.
+function receiptSlug(raw: unknown, receipt: Record<string, unknown>, ambiguous = false): string | undefined {
+  if (ambiguous) return "";
+  let slug: string | undefined;
+  const sources = isRecord(raw) && raw !== receipt ? [raw, receipt] : [receipt];
+  for (const source of sources) {
+    const request = source.write_request;
+    for (const part of [source, source.outcome, request, isRecord(request) ? request.outcome : undefined]) {
+      if (!isRecord(part) || part.slug === undefined) continue;
+      if (typeof part.slug !== "string" || (slug !== undefined && part.slug !== slug)) return "";
+      slug = part.slug;
+    }
+  }
+  return slug;
+}
+
+function parsePut(raw: unknown, requestId: string, options: GbrainOptions, ambiguous?: boolean): GbrainPutResult {
   const c = isRecord(raw) && isRecord(raw.result) ? raw.result : raw;
   if (!isRecord(c)) return failure("schema_error", "put_page returned a non-object payload");
   const revision = str(c, "revision"), state = str(c, "state"), id = str(c, "request_id") ?? str(c, "requestId") ?? requestId;
+  if (ambiguous && state !== "committed") return failure("schema_error", "put_page returned an ambiguous write state");
   if (state === "pending") return failure("write_pending", `put_page is pending (request_id=${id}); poll get_write_request before retrying`);
   if (revision === undefined || state === undefined) return failure("schema_error", "put_page payload lacks revision or state");
   const operation = str(c, "operation"), outcome = str(c, "outcome");
-  return { ok: true, requestId: id, state, revision, ...(operation !== undefined ? { operation } : {}), ...(outcome !== undefined ? { outcome } : {}) };
+  const slug = options.requirePageIdentity ? receiptSlug(raw, c, ambiguous) : undefined;
+  return {
+    ok: true, requestId: id, state, revision, ...(slug !== undefined ? { slug } : {}),
+    ...(operation !== undefined ? { operation } : {}), ...(outcome !== undefined ? { outcome } : {}),
+  };
 }
 
 function parseBacklinks(raw: unknown): GbrainBacklinksResult {
@@ -185,18 +217,23 @@ function parseLearned(raw: unknown, sourceId: string, limit: number): GbrainLear
 }
 
 export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GBRAIN_TIMEOUT_MS, bin: string = resolveGbrainCliBin(),
-  options: { strictGetPage?: boolean } = {},
+  options: GbrainOptions = {},
 ): GbrainDeps & GbrainMorningNote {
   const base: SpawnOpts = { cwd: process.cwd(), platform: process.platform, timeoutMs };
-  async function call(method: string, args: Record<string, unknown>, callTimeoutMs?: number, sourceId?: string): Promise<{ ok: true; value: unknown } | GbrainFailure> {
+  async function call(method: string, args: Record<string, unknown>, callTimeoutMs?: number, sourceId?: string): Promise<{ ok: true; value: unknown; ambiguousReceipt?: true } | GbrainFailure> {
     const effectiveTimeoutMs = callTimeoutMs ?? timeoutMs;
     const sourceArgs = sourceId === undefined ? [] : ["--source", sourceId];
     const r = await run([bin, "call", ...sourceArgs, method, JSON.stringify(args)], { ...base, timeoutMs: effectiveTimeoutMs });
     if (r.timedOut) return failure("timeout", `gbrain ${method} timed out after ${effectiveTimeoutMs}ms`);
     if (r.exit !== 0) return normalizeError(r.stdout, r.stderr);
-    if (method === "get_page" && options.strictGetPage) {
+    const checkReceipt = options.requirePageIdentity && (method === "put_page" || method === "get_write_request");
+    if (checkReceipt || (method === "get_page" && (options.strictGetPage || options.requirePageIdentity))) {
       try { return { ok: true, value: parseJsonWithoutDuplicateKeys(r.stdout) }; }
-      catch { return failure("schema_error", "gbrain get_page returned invalid or ambiguous JSON"); }
+      catch {
+        const value = checkReceipt ? parseJson(r.stdout) : undefined;
+        if (value !== undefined) return { ok: true, value, ambiguousReceipt: true };
+        return failure("schema_error", `gbrain ${method} returned invalid or ambiguous JSON`);
+      }
     }
     const parsed = parseJson(r.stdout);
     return parsed === undefined ? failure("schema_error", `gbrain ${method} returned non-JSON stdout`) : { ok: true, value: parsed };
@@ -209,7 +246,7 @@ export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GB
     },
     async getPage(slug, opts = {}) {
       const r = await call("get_page", { slug, include_content: true }, opts.timeoutMs);
-      return r.ok ? parsePage(r.value, slug, options.strictGetPage === true) : r;
+      return r.ok ? parsePage(r.value, slug, options) : r;
     },
     async listPages(opts = {}) {
       const limit = opts.limit ?? 100, sort = opts.sort ?? "updated_asc";
@@ -244,7 +281,7 @@ export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GB
         slug: input.slug, content: input.content, request_id: input.requestId, content_origin: input.contentOrigin,
         ...(input.expectedRevision !== undefined ? { expected_revision: input.expectedRevision } : {}),
       });
-      return r.ok ? parsePut(r.value, input.requestId) : r;
+      return r.ok ? parsePut(r.value, input.requestId, options, r.ambiguousReceipt) : r;
     },
     async getWriteRequest(requestId) {
       const r = await call("get_write_request", { request_id: requestId });
@@ -252,8 +289,10 @@ export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GB
       const c = isRecord(r.value) && isRecord(r.value.request) ? r.value.request : r.value;
       if (!isRecord(c)) return failure("schema_error", "get_write_request returned an invalid receipt");
       const receiptRequestId = str(c, "request_id") ?? str(c, "requestId"), state = str(c, "state");
+      if (r.ambiguousReceipt && state !== "committed") return failure("schema_error", "get_write_request returned an ambiguous write state");
       if (receiptRequestId === undefined || state === undefined) return failure("schema_error", "get_write_request receipt lacks request_id or state");
-      const rev = str(c, "revision"), op = str(c, "operation"), out = str(c, "outcome"), slug = str(c, "slug");
+      const rev = str(c, "revision"), op = str(c, "operation"), out = str(c, "outcome");
+      const slug = options.requirePageIdentity ? receiptSlug(r.value, c, r.ambiguousReceipt) : str(c, "slug");
       return {
         ok: true,
         receipt: {

@@ -45,4 +45,5 @@
 | 跨项目方法 | `knowledge/<domain>/<leaf>` | 适用范围、例外和出处 |
 
 - 默认新增。按需用 `--rationale`、`--evidence`、`--constraints`、`--alternatives`、`--reevaluate`；`--epistemic` 可取 `verified`、`decision`、`recommendation`、`assumption`、`hypothesis`，不要把未实测的建议标为已验证。
+- 显式 `--slug` 和 `--supersedes` 只接受小写、Unicode NFC 的写入身份。旧页原拼写仍可用作查询线索；不要把它自动换成另一个小写页。报非规范 slug 时先核对实际身份，尤其是历史页，不要照着建议盲重写或补建同名页。 若已有非规范身份的待重放写入，`pending apply` 不会替换目标或重试；先找原请求回执和实际页面。
 - 已存在相同结论就跳过。正式纠错先读旧页，核对对象和时间适用范围，再用不同的新 slug 加 `--supersedes <old-slug>`；勿给历史追加页传 `--allow-replace`。 标记旧页退场时保留旧来源；旧来源缺失或矛盾先查证，不借用新页的来源。读回新页 `Supersedes: [[old]]` 和旧页 `status:superseded`，旧页缺失或标记失败仍属未闭环。

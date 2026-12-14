@@ -2,6 +2,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
+import { canonicalGbrainSlug } from "../../core/contracts/gbrain.ts";
+import { isId } from "../../core/contracts/ids.ts";
 import type { GbrainContentOrigin, GbrainDeps, GbrainErrorCode, GbrainPage, GbrainPageResult, GbrainPutInput, GbrainWriteReceipt } from "../../core/contracts/gbrain.ts";
 import { provenanceTags, sanitizeTaskLeaf, uniqueTags } from "../../core/contracts/memory.ts";
 import { CONTENT_ORIGINS } from "../../core/contracts/pending.ts";
@@ -67,6 +69,18 @@ export function taskCheckpointLeaf(taskId: string): string {
   return leaf;
 }
 
+// A legacy spelling and its canonical form can name two distinct pages.
+// Only generated destinations may be normalized without the caller's consent.
+export function writeSlugError(flag: "--slug" | "--supersedes", slug: string): string | null {
+  const canonical = canonicalGbrainSlug(slug.trim());
+  if (!canonical) return `${flag} requires a non-empty slug`;
+  if (slug === canonical) return null;
+  const guidance = flag === "--slug"
+    ? `verify that ${JSON.stringify(canonical)} is the intended page; it may be a different identity`
+    : "inspect the legacy page; changing its spelling may target a different page";
+  return `${flag} must use lowercase Unicode NFC without surrounding whitespace; ${guidance}`;
+}
+
 function resolveSlugAndTags(
   kind: RememberKind,
   projectId: string | undefined,
@@ -75,7 +89,7 @@ function resolveSlugAndTags(
   bodyText: string,
   dateStr: string,
 ) {
-  const leaf = sanitizeLeaf(bodyText), exp = explicitSlug?.trim();
+  const leaf = sanitizeLeaf(bodyText), exp = explicitSlug;
   const taskLeaf = taskId?.trim() ? taskCheckpointLeaf(taskId) : undefined;
   switch (kind) {
     case "state": {
@@ -211,29 +225,35 @@ async function markSuperseded(gbrain: GbrainDeps, input: GbrainPutInput): Promis
 export async function rememberMemory(root: string, args: RememberArgs, deps: RememberDeps = {}): Promise<CmdResult> {
   const origin = args.origin;
   if (!CONTENT_ORIGINS.includes(origin)) fail(`--origin must be explicitly set to one of ${CONTENT_ORIGINS.join(" | ")}`);
-  const gbrain = deps.gbrain ?? realGbrain(), cwd = deps.cwd ?? root, dateStr = deps.nowDate ?? localDate();
+  if (args.project !== undefined && !isId(args.project)) fail("--project must be a canonical project ID (lowercase letters, digits and hyphens)");
+  for (const [flag, value] of [["--slug", args.slug], ["--supersedes", args.supersedes]] as const) {
+    if (value === undefined) continue;
+    const error = writeSlugError(flag, value);
+    if (error) fail(error);
+  }
+  const gbrain = deps.gbrain ?? realGbrain(undefined, undefined, undefined, { requirePageIdentity: true });
+  const cwd = deps.cwd ?? root, dateStr = deps.nowDate ?? localDate();
   const sleepMs = deps.sleepMs ?? defaultSleep, json = args.json === true;
   const parsedInput = parseMarkdown(resolveBodyInput(args.body, cwd));
   let bodyText = parsedInput.body.trim();
   if (!bodyText) fail("--body content cannot be empty");
 
-  const resolved = resolveSlugAndTags(
+  const route = resolveSlugAndTags(
     args.kind,
-    args.project?.trim() || matchProjectFromCwd(root, cwd)?.projectId,
+    args.project ?? matchProjectFromCwd(root, cwd)?.projectId,
     args.slug,
     args.task,
     bodyText,
     dateStr,
   );
+  const resolved = { ...route, slug: args.slug ?? canonicalGbrainSlug(route.slug) };
   if (args.kind === "state") {
     const lines = bodyText.split("\n").map((l) => l.trim()), missing = REMEMBER_STATE_HEADINGS.filter((h) => !lines.includes(h));
     if (missing.length) fail(`remember state requires 4-section skeleton; missing: ${missing.join(", ")}`);
   }
 
-  let oldSlug: string | undefined;
-  if (args.supersedes !== undefined) {
-    oldSlug = args.supersedes.trim();
-    if (!oldSlug) fail("--supersedes requires a non-empty slug");
+  const oldSlug = args.supersedes;
+  if (oldSlug !== undefined) {
     if (oldSlug === resolved.slug) fail("--supersedes cannot target the same slug as the new page");
     const marker = `Supersedes: [[${oldSlug}]]`;
     if (!bodyText.includes(marker)) {
@@ -262,6 +282,13 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   const content = `${frontmatter}${bodyText.endsWith("\n") ? bodyText : `${bodyText}\n`}`;
 
   const existing = await preReadWithRetry(gbrain, resolved.slug, sleepMs);
+  if (existing.ok && (existing.page.slug !== resolved.slug || !existing.page.revision.trim())) {
+    const reason = "pre-read returned a different slug or missing revision; verify page identity before retrying";
+    return {
+      exitCode: 1, lines: [], errors: [`remember failed: ${resolved.slug}: ${reason}`],
+      ...(json ? { data: { outcome: "failed", status: "failed", kind: args.kind, slug: resolved.slug, reason } } : {}),
+    };
+  }
   const approvedRevision = args.expectedRevision?.trim();
   if (args.expectedRevision !== undefined && !approvedRevision) fail("--expected-revision must be non-empty");
   if (approvedRevision && ((existing.ok && existing.page.revision !== approvedRevision) || (!existing.ok && existing.code === "not_found"))) {
@@ -358,10 +385,21 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   let lastCode: GbrainErrorCode = "unknown", lastError = "";
   let receipt: GbrainWriteReceipt | undefined;
 
+  const unverifiableReceipt = (detail: string): CmdResult => {
+    const reason = `write may have committed; cannot verify receipt: ${detail}`;
+    return {
+      exitCode: 1,
+      errors: [`remember partial: ${resolved.slug} (${requestId}): ${reason}`],
+      lines: [],
+      ...(json ? { data: { outcome: "partial", status: "partial", kind: args.kind, slug: resolved.slug, reason, receipt: { requestId } } } : {}),
+    };
+  };
+
   for (let i = 0; i <= RETRY_DELAYS_MS.length; i++) {
     if (i > 0) {
       await sleepMs(RETRY_DELAYS_MS[i - 1]!);
       const rec = await gbrain.getWriteRequest(requestId);
+      if (!rec.ok && rec.code === "schema_error") return unverifiableReceipt(rec.message);
       if (rec.ok && rec.receipt.state === "committed") {
         receipt = rec.receipt;
         break;
@@ -375,6 +413,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
       receipt = res;
       break;
     }
+    if (res.code === "schema_error") return unverifiableReceipt(res.message);
     lastCode = res.code; lastError = res.message;
     if (res.code === "revision_conflict") {
       const data = { outcome: "conflict", status: "conflict", code: res.code, slug: resolved.slug, reason: res.message, receipt: { requestId, ...(expectedRevision ? { expectedRevision } : {}) } };
@@ -400,6 +439,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   if (!receipt && (TRANSIENT_CODES.has(lastCode) || lastError !== "")) {
     // Check receipt once more before staging pending in case the last attempt committed.
     const rec = await gbrain.getWriteRequest(requestId);
+    if (!rec.ok && rec.code === "schema_error") return unverifiableReceipt(rec.message);
     if (rec.ok && rec.receipt.state === "committed") {
       receipt = rec.receipt;
     } else if (TRANSIENT_CODES.has(lastCode) && (intent === "create" || expectedRevision !== undefined)) {
