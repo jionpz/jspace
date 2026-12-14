@@ -32,39 +32,58 @@ test("implicit roots and malformed allowlists never invoke the resolver; skipped
 });
 
 
-test.skipIf(process.platform === "win32")("real external CLI reads a single approved project, never another repo or CI", () => {
+test("real CLI reads only its approved repository across the four hosts, never a clone or CI", () => {
   const base = mkdtempSync(join(tmpdir(), "jspace-external-cli-"));
   try {
-    const wb = join(base, "bench"), meta = join(wb, ".jspace"), alpha = join(base, "real alpha"), unknown = join(base, "clone alpha"), trace = join(base, "gbrain.trace");
+    const wb = join(base, "bench"), meta = join(wb, ".jspace"), alpha = join(base, "real alpha"), beta = join(base, "real beta"), unknown = join(base, "clone alpha"), trace = join(base, "gbrain.trace");
     mkdirSync(meta, { recursive: true });
-    for (const p of [alpha, unknown]) expect(Bun.spawnSync(["git", "init", "--quiet", p]).exitCode).toBe(0);
+    for (const p of [alpha, beta, unknown]) expect(Bun.spawnSync(["git", "init", "--quiet", p]).exitCode).toBe(0);
     const nested = join(alpha, "src"); mkdirSync(nested);
     writeFileSync(join(meta, "marker.json"), JSON.stringify({ schema_version: 1, product: "JSpace", workbench_id: "external-test", template_version: "1.5.0", created_at: "2026-12-14" }));
     writeFileSync(join(meta, "hub.json"), JSON.stringify({ schema_version: 1, domains: [{ id: "dev", path: "workspace/dev" }], resources: [], projects: [
       { id: "alpha", domain: "dev", asset_rel_path: "projects/alpha", status: "active" },
       { id: "beta", domain: "dev", asset_rel_path: "projects/beta", status: "active" },
     ] }));
-    writeFileSync(join(meta, "local.json"), JSON.stringify({ schema_version: 1, installation_id: "external-test", bindings: { "alpha-path": alpha } }));
-    const fake = join(base, "fake-gbrain"), sh = (s: string) => "'" + s.replaceAll("'", "'\"'\"'") + "'";
-    const card = { slug: "project/alpha/state", revision: "rev-123", content_hash: "fixture", content: "## 这个项目是什么·解决什么\nAlpha portable context only\n## 现在到哪了\nHistorical snapshot\n## 下一步\nNever resume by guess\n", tags: ["project", "source:session"] };
-    writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${sh(trace)}\n[ "$1 $2" = 'call get_page' ] || exit 1\nprintf '%s\\n' ${sh(JSON.stringify(card))}\n`, { mode: 0o700 });
+    writeFileSync(join(meta, "local.json"), JSON.stringify({ schema_version: 1, installation_id: "external-test", bindings: { "alpha-path": alpha, "beta-path": beta } }));
+    const fakeSource = join(base, "fake-gbrain.ts");
+    const fakeBin = join(base, process.platform === "win32" ? "fake-gbrain.exe" : "fake-gbrain");
+    writeFileSync(fakeSource, String.raw`
+      import { appendFileSync } from "node:fs";
+      const [, , action, operation, input] = process.argv;
+      if (action !== "call" || operation !== "get_page") process.exit(1);
+      const { slug, include_content } = JSON.parse(input);
+      appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ slug, include_content }) + "\n");
+      const id = slug === "project/alpha/state" ? "alpha" : slug === "project/beta/state" ? "beta" : null;
+      if (!id || include_content !== true) process.exit(1);
+      const content = "## 这个项目是什么·解决什么\nFixture-" + id + "-context\n## 现在到哪了\nHistorical snapshot\n";
+      console.log(JSON.stringify({ slug, revision: "rev-" + id, content_hash: "fixture", content, tags: ["project", "source:session"] }));
+    `);
+    const compiled = Bun.spawnSync([process.execPath, "build", "--compile", fakeSource, "--outfile", fakeBin]);
+    if (compiled.exitCode !== 0) throw Error(compiled.stderr.toString());
     const cli = join(import.meta.dir, "../main.ts");
-    const args = [process.execPath, cli, "context", "project-start", "--dir", wb, "--harness", "claude", "--projects", "alpha,beta", "--interactive"];
-    const env = { ...process.env, GBRAIN_BIN: fake, CI: "", JSPACE_HOOKS: "1", JSPACE_DISABLE_HOOKS: "", CLAUDE_NON_INTERACTIVE: "" };
+    const args = [process.execPath, cli, "context", "project-start", "--dir", wb, "--projects", "alpha,beta", "--interactive"];
+    const env = { ...process.env, GBRAIN_BIN: fakeBin, CI: "", JSPACE_HOOKS: "1", JSPACE_DISABLE_HOOKS: "", CLAUDE_NON_INTERACTIVE: "" };
     for (const [cwd, ci] of [[unknown, ""], [nested, "true"]]) {
-      const r = Bun.spawnSync(args, { cwd, env: { ...env, CI: ci } });
+      const r = Bun.spawnSync([...args, "--harness", "claude"], { cwd, env: { ...env, CI: ci } });
       expect(r.exitCode).toBe(0);
       expect(r.stdout.toString()).toBe("");
       expect(existsSync(trace)).toBe(false);
     }
-    const got = Bun.spawnSync(args, { cwd: nested, env });
-    expect(got.exitCode).toBe(0);
-    const text = JSON.parse(got.stdout.toString()).hookSpecificOutput.additionalContext;
-    expect(text).toContain("Alpha portable context only");
-    expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(['call get_page {"slug":"project/alpha/state","include_content":true}']);
+    const expected: string[] = [];
+    for (const host of ["claude", "codex", "pi", "omp"]) {
+      for (const [cwd, id, other] of [[nested, "alpha", "beta"], [beta, "beta", "alpha"]]) {
+        const got = Bun.spawnSync([...args, "--harness", host], { cwd, env });
+        expect(got.exitCode).toBe(0);
+        const output = JSON.parse(got.stdout.toString()).hookSpecificOutput.additionalContext;
+        expect(output).toContain("Fixture-" + id + "-context");
+        expect(output).not.toContain("Fixture-" + other + "-context");
+        expected.push(JSON.stringify({ slug: "project/" + id + "/state", include_content: true }));
+      }
+    }
+    expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(expected);
     expect(existsSync(join(meta, "state", "briefing.json"))).toBe(false);
   } finally { rmSync(base, { recursive: true, force: true }); }
-});
+}, 15_000);
 
 test("real CLI in an unrelated repository or CI emits no private context on every platform", () => {
   const base = mkdtempSync(join(tmpdir(), "jspace-external-skip-"));
