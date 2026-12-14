@@ -4,6 +4,7 @@ import { readWorkbenchState, type WorkbenchStateReads } from "../../adapters/fs/
 import { PROJECT_COLLECT_TIMEOUT_MS } from "../../application/context/project-states.ts";
 import { filehubCheck, renderFilehubCheck, type FilehubRegistryProject } from "../../application/filehub/check.ts";
 import { buildFilehubPlan, renderFilehubPlan, saveFilehubPlan } from "../../application/filehub/plan.ts";
+import { runFilehubApplyCommand } from "../../application/filehub/migrate.ts";
 import { readJournals } from "../../application/ingest/journal.ts";
 import { domainAdd, domainList, domainRemove } from "../../application/registry/domain.ts";
 import { filehubInit, filehubUpgrade } from "../../application/registry/filehub.ts";
@@ -118,6 +119,28 @@ const filehubSpec: CommandSpec = {
         if (ctx.json) return { lines: [], data: payload };
         return { ...renderFilehubPlan(plan, savedPath), data: payload };
       },
+    },
+    {
+      name: "apply",
+      summary: "apply a saved FileHub governance plan or resume a staged migration journal",
+      features: { dir: true, dryRun: true, json: true },
+      positionals: [{ name: "plan_id", required: false, help: "saved plan id (or omit when passing --resume)" }],
+      options: [
+        { name: "--item", takesValue: true, metavar: "ITEM_ID", help: "apply only a single plan item id" },
+        { name: "--resume", takesValue: true, metavar: "OP_ID", help: "resume a staged/partial/cleanup-pending migration operation id" },
+        { name: "--cleanup-source", dest: "cleanupSource", takesValue: false, help: "remove verified old source copy after reference verification" },
+        { name: "--allow-cross-visibility", dest: "allowCrossVisibility", takesValue: false, help: "explicitly authorize cross-visibility relocation" },
+      ],
+      handler: (ctx, args) =>
+        runFilehubApplyCommand(ctx.root, realGbrain(), {
+          ...(optS(args.plan_id) !== undefined ? { planId: optS(args.plan_id) } : {}),
+          ...(optS(args.item) !== undefined ? { itemId: optS(args.item) } : {}),
+          ...(optS(args.resume) !== undefined ? { resumeOpId: optS(args.resume) } : {}),
+          cleanupSource: b(args.cleanupSource),
+          allowCrossVisibility: b(args.allowCrossVisibility),
+          dryRun: b(args.dryRun),
+          json: b(args.json),
+        }),
     },
   ],
 };

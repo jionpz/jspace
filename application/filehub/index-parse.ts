@@ -277,7 +277,7 @@ export interface ExpectedReferenceRow {
   digest: { algorithm: "sha256" | "bundle-sha256"; value: string };
 }
 
-function findReferenceBlockEndLine(lines: string[]): number | null {
+function findMarkerBlockEndLine(lines: string[], targetKind: "history" | "references"): number | null {
   let fence: { char: string; len: number } | null = null, inComment = false, region: Region = null;
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i] ?? "", lineNo = i + 1, t = raw.trim();
@@ -286,7 +286,7 @@ function findReferenceBlockEndLine(lines: string[]): number | null {
       if (m) {
         if (m.open) region = m.kind;
         else if (region === m.kind) {
-          if (m.kind === "references") return lineNo;
+          if (m.kind === targetKind) return lineNo;
           region = null;
         }
         continue;
@@ -300,6 +300,12 @@ function findReferenceBlockEndLine(lines: string[]): number | null {
     if (cAt >= 0 && !raw.slice(cAt).includes("-->")) inComment = true;
   }
   return null;
+}
+
+function splitContentLines(rawContent: string): { eol: string; lines: string[] } {
+  const eol = rawContent.includes("\r\n") ? "\r\n" : "\n";
+  const stripped = rawContent.endsWith("\r\n") ? rawContent.slice(0, -2) : rawContent.endsWith("\n") ? rawContent.slice(0, -1) : rawContent;
+  return { eol, lines: rawContent === "" ? [] : stripped.split(/\r?\n/) };
 }
 
 export function ensureReferenceIndexRow(
@@ -336,10 +342,8 @@ export function ensureReferenceIndexRow(
     );
   if (hasMatch(parsed.references)) return { content: rawContent, changed: false };
 
-  const eol = rawContent.includes("\r\n") ? "\r\n" : "\n";
-  const stripped = rawContent.endsWith("\r\n") ? rawContent.slice(0, -2) : rawContent.endsWith("\n") ? rawContent.slice(0, -1) : rawContent;
-  const lines = rawContent === "" ? [] : stripped.split(/\r?\n/);
-  const endLine = findReferenceBlockEndLine(lines);
+  const { eol, lines } = splitContentLines(rawContent);
+  const endLine = findMarkerBlockEndLine(lines, "references");
   if (endLine !== null) {
     lines.splice(endLine - 1, 0, refLine);
   } else {
@@ -352,4 +356,116 @@ export function ensureReferenceIndexRow(
     throw new Error("failed to splice a valid reference row into owner index");
   }
   return { content: next, changed: true };
+}
+
+export function replaceCurrentIndexRow(
+  rawContent: string,
+  oldSlug: string,
+  newIndexLine: string,
+  expected: ExpectedOwnershipRow,
+): { content: string; changed: boolean } {
+  if (/[\r\n]/.test(newIndexLine) || !newIndexLine.trim()) throw new Error("index line must be one non-empty physical line");
+  const cand = parseCurrentOwnershipLine(newIndexLine);
+  if (!cand) throw new Error("index line must be a valid 4-column current ownership table row");
+  const mIssue = ownershipRowMatchIssue(cand, expected);
+  if (mIssue) throw new Error(`index line ${mIssue}`);
+  if (isCurrentOwnershipLine(rawContent, newIndexLine, expected)) return { content: rawContent, changed: false };
+
+  const parsed = parseOwnerIndex(rawContent);
+  if (parsed.issues.length) {
+    throw new Error(`refusing to update index with structural issue(s): ${parsed.issues.map((i) => i.message).join("; ")}`);
+  }
+  const existing = parsed.current.find((r) => r.slug === oldSlug);
+  if (!existing) throw new Error(`cannot replace missing current ownership row for ${oldSlug}`);
+
+  const { eol, lines } = splitContentLines(rawContent);
+  lines[existing.line - 1] = newIndexLine;
+  const next = lines.join(eol) + eol;
+  if (!isCurrentOwnershipLine(next, newIndexLine, expected) || parseOwnerIndex(next).issues.length) {
+    throw new Error("failed to replace current ownership row in owner index");
+  }
+  return { content: next, changed: true };
+}
+
+export function moveCurrentRowToHistory(
+  rawContent: string,
+  oldSlug: string,
+  historyLine: string,
+): { content: string; changed: boolean } {
+  if (/[\r\n]/.test(historyLine) || !historyLine.trim()) throw new Error("history line must be one non-empty physical line");
+  const probe = parseOwnerIndex(`${ASSET_HISTORY_START}\n${historyLine}\n${ASSET_HISTORY_END}\n`);
+  if (probe.issues.length || probe.history.length !== 1 || probe.history[0]?.slug !== oldSlug) {
+    throw new Error(`history line invalid for ${oldSlug}: ${probe.issues.map((i) => i.message).join("; ") || "slug mismatch"}`);
+  }
+
+  const parsed = parseOwnerIndex(rawContent);
+  if (parsed.issues.length) {
+    throw new Error(`refusing to update index with structural issue(s): ${parsed.issues.map((i) => i.message).join("; ")}`);
+  }
+  const currentMatches = parsed.current.filter((r) => r.slug === oldSlug);
+  const alreadyHistory = parsed.history.some((h) => h.slug === oldSlug);
+  if (currentMatches.length === 0 && alreadyHistory) return { content: rawContent, changed: false };
+
+  const { eol, lines } = splitContentLines(rawContent);
+  for (const row of [...currentMatches].sort((a, b) => b.line - a.line)) {
+    lines.splice(row.line - 1, 1);
+  }
+  if (!alreadyHistory) {
+    const endLine = findMarkerBlockEndLine(lines, "history");
+    if (endLine !== null) {
+      lines.splice(endLine - 1, 0, historyLine);
+    } else {
+      if (lines.length && lines[lines.length - 1] !== "") lines.push("");
+      lines.push("## History", "", ASSET_HISTORY_START, historyLine, ASSET_HISTORY_END);
+    }
+  }
+  const next = lines.join(eol) + eol;
+  const reparsed = parseOwnerIndex(next);
+  if (reparsed.issues.length || reparsed.current.some((r) => r.slug === oldSlug) || !reparsed.history.some((h) => h.slug === oldSlug)) {
+    throw new Error("failed to move current row to history block");
+  }
+  return { content: next, changed: true };
+}
+
+export function rewriteReferenceTarget(
+  rawContent: string,
+  match: { oldTarget: string; oldSlug?: string },
+  next: { newTarget: string; newSlug?: string },
+): { content: string; changed: boolean } {
+  const parsed = parseOwnerIndex(rawContent);
+  if (parsed.issues.length) {
+    throw new Error(`refusing to update index with structural issue(s): ${parsed.issues.map((i) => i.message).join("; ")}`);
+  }
+  const oldNorm = normalizeIndexRelPath(match.oldTarget);
+  const targets = parsed.references.filter(
+    (r) =>
+      r.kind === "relative" &&
+      (normalizeIndexRelPath(r.target.split("#")[0] ?? "") === oldNorm || (match.oldSlug !== undefined && r.slug === match.oldSlug)),
+  );
+  if (targets.length === 0) return { content: rawContent, changed: false };
+
+  const { eol, lines } = splitContentLines(rawContent);
+  let changed = false;
+  for (const ref of targets) {
+    const lineIdx = ref.line - 1;
+    const orig = lines[lineIdx] ?? "";
+    const anchorIdx = ref.target.indexOf("#");
+    const suffix = anchorIdx >= 0 ? ref.target.slice(anchorIdx) : "";
+    let updatedLine = orig.replace(LINK_RE, (_full, label: string, angled?: string) => {
+      const dest = `${next.newTarget}${suffix}`;
+      return angled !== undefined ? `[${label}](<${dest}>)` : `[${label}](${dest})`;
+    });
+    if (match.oldSlug && next.newSlug && match.oldSlug !== next.newSlug) {
+      updatedLine = updatedLine.replace(`\`${match.oldSlug}\``, `\`${next.newSlug}\``);
+    }
+    if (updatedLine !== orig) {
+      lines[lineIdx] = updatedLine;
+      changed = true;
+    }
+  }
+  if (!changed) return { content: rawContent, changed: false };
+  const out = lines.join(eol) + eol;
+  const reparsed = parseOwnerIndex(out);
+  if (reparsed.issues.length) throw new Error("rewriting reference target produced invalid index structure");
+  return { content: out, changed: true };
 }
