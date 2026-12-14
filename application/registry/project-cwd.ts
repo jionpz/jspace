@@ -4,6 +4,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
+import { ATTENTION_RESOURCE_TYPE, attentionSourceBindings } from "../../core/contracts/hub.ts";
 import { primaryPathForResourceType, resolveEffectiveRegistry } from "../../core/registry/effective.ts";
 
 export interface MatchedProject {
@@ -31,13 +32,14 @@ export function matchProjectFromCwd(root: string, cwd: string): MatchedProject |
 
   const hub = reads.hub.value;
   const local = reads.local.value;
+  const sourceBindings = attentionSourceBindings(hub);
   const cwdReal = normalizeAbs(cwd);
   const effective = resolveEffectiveRegistry(hub, local, { pathExists: existsSync });
 
   const candidates: MatchedProject[] = [];
 
   for (const res of effective.resources) {
-    if (res.type === "filehub") continue;
+    if (res.type === "filehub" || res.type === ATTENTION_RESOURCE_TYPE) continue;
     const directProject = hub.projects.find((p) => p.id === res.id);
     const domainProjects = hub.projects.filter((p) => p.domain === res.domain && p.status === "active");
     const inferredProject = directProject?.id ?? (domainProjects.length === 1 ? domainProjects[0]!.id : null);
@@ -54,6 +56,7 @@ export function matchProjectFromCwd(root: string, cwd: string): MatchedProject |
 
   for (const p of hub.projects) {
     for (const key of [`project:${p.id}`, p.id, `${p.id}-path`]) {
+      if (sourceBindings.has(key)) continue;
       const bound = local.bindings[key];
       if (typeof bound === "string" && isAbsolute(bound)) {
         candidates.push({ projectId: p.id, matchedPath: normalizeAbs(bound), source: "binding" });
