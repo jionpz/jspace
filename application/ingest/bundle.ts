@@ -98,6 +98,10 @@ export function beginBundleIngest(root: string, plan: BundleIngestPlan, filehubR
     for (const j of journals) {
       if (j.status === "failed" && (j.failedStep === "staged" || j.failedStep === "copying") && j.failureReason === "rolled back" && !j.gbrainEvidence && !j.indexEvidence) continue;
       if (j.status === "failed" && j.failedStep === "copying" && !existsSync(j.target) && !j.gbrainEvidence && !j.indexEvidence) continue;
+      if (j.status === "committed") {
+        const liveScan = existsSync(j.target) ? scanBundleTree(j.target) : undefined;
+        if (!liveScan || liveScan.state !== "ok" || liveScan.aggregateSha256 !== j.aggregateSha256) continue;
+      }
       if (sameIdentity(j, plan.journal)) {
         if (j.status === "committed") return { kind: "duplicate", journal: j };
         if (j.status === "copying") return { kind: "busy", journal: j, message: "bundle copy is already in progress" };

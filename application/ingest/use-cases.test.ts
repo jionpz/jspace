@@ -462,3 +462,52 @@ test("ingestRun forwards --expected-revision to putPage and pending replace fall
   expect(env.intent).toBe("replace");
   expect(env.expectedRevision).toBe("rev-prev-7");
 });
+
+test("ingestRun enforces policy directory constraints so direct calls cannot bypass .jspace/policy.json", async () => {
+  mkdirSync(join(filehub, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(filehub, ".jspace", "policy.json"),
+    JSON.stringify({
+      schema_version: 1,
+      revision: 1,
+      scope: "filehub",
+      defaults: { governance: "manual" },
+      authorization: { governance_writer: "curator", allow_new_subcategories: false },
+      exceptions: [],
+      concepts: [
+        {
+          id: "specs",
+          owner: "project:foo",
+          label: "Specs",
+          aliases: [],
+          purpose: "Specs",
+          parent_id: null,
+          segment: "specs",
+          child_axis: null,
+          status: "active",
+          replacement_id: null,
+        },
+      ],
+    }),
+  );
+  const source = sourceFile("bypass.txt", "bypass-content\n");
+  const pagePath = join(workbench, "bypass-page.md");
+  writeFileSync(pagePath, assetPage("projects/foo/rogue/2026-10-18-bypass.txt"), "utf-8");
+  const { deps } = statefulGbrain({});
+  await expect(
+    ingestRun(
+      workbench,
+      {
+        file: source,
+        target: "projects/foo/rogue/2026-10-18-bypass.txt",
+        slug: "assets/foo/bypass",
+        ownerKind: "project",
+        ownerId: "foo",
+        indexLine: "| projects/foo/rogue/2026-10-18-bypass.txt | document | 2026-10-18 | assets/foo/bypass |",
+        pageFile: pagePath,
+      },
+      { gbrain: deps, sleepMs: noSleep },
+    ),
+  ).rejects.toThrow(/not an approved concept/);
+  expect(existsSync(join(filehub, "projects", "foo", "rogue"))).toBe(false);
+});

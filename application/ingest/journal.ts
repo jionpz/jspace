@@ -100,9 +100,11 @@ export function beginIngest(root: string, plan: IngestPlan, ops: IngestFileOps):
       throw new Error(`ingest: source not found: ${plan.source}`);
     }
     const sourceHash = sha256File(plan.source);
-    const committed = journals.find(
-      (j) => j.status === "committed" && j.sourceHash === sourceHash && j.ownerKind === plan.ownerKind && j.ownerId === plan.ownerId,
-    );
+    const committed = journals.find((j) => {
+      if (j.status !== "committed" || j.sourceHash !== sourceHash || j.ownerKind !== plan.ownerKind || j.ownerId !== plan.ownerId) return false;
+      if (!existsSync(j.target)) return false;
+      try { return sha256File(j.target) === sourceHash; } catch { return false; }
+    });
     if (committed) return { kind: "duplicate", journal: committed };
     const cleanup = journals.find((j) => isCleanupPending(j) && j.source === plan.source && j.sourceHash === sourceHash && j.ownerKind === plan.ownerKind && j.ownerId === plan.ownerId && j.slug === plan.slug && j.target === plan.target);
     if (cleanup) return { kind: "cleanup-pending", journal: cleanup };

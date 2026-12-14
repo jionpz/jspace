@@ -13,6 +13,8 @@ import { portabilityIssues } from "./paths.ts";
 export type FilehubOwner = `project:${string}` | `area:${string}` | `resource:${string}`;
 export type FilehubGovernance = "manual" | "paused";
 export type FilehubConceptStatus = "active" | "deprecated";
+export type FilehubDedupeMode = "owner_only" | "reference";
+export type FilehubVisibility = "private" | "work" | "shared";
 
 export interface FilehubException { owner: FilehubOwner; path?: string; reason: string; }
 export interface FilehubConcept {
@@ -27,18 +29,40 @@ export interface FilehubConcept {
   status: FilehubConceptStatus;
   replacement_id: string | null;
 }
+export interface FilehubRuleMatch {
+  filename_contains?: string[];
+  filename_prefix?: string;
+  source_dir_contains?: string;
+  topics?: string[];
+  extensions?: string[];
+}
+export interface FilehubClassificationRule {
+  id: string;
+  owner: FilehubOwner;
+  concept_id: string;
+  priority: number;
+  confirmed: boolean;
+  match: FilehubRuleMatch;
+}
 export interface FilehubPolicy {
   schema_version: 1;
   revision: number;
   scope: "filehub";
-  defaults: { governance: FilehubGovernance };
-  authorization: { governance_writer: string | null };
+  defaults: { governance: FilehubGovernance; dedupe?: FilehubDedupeMode };
+  authorization: {
+    governance_writer: string | null;
+    allow_new_subcategories?: boolean;
+    owner_visibility?: Partial<Record<FilehubOwner, FilehubVisibility>>;
+  };
   exceptions: FilehubException[];
   concepts: FilehubConcept[];
+  rules?: FilehubClassificationRule[];
 }
 
-const POLICY_FIELDS = ["schema_version", "revision", "scope", "defaults", "authorization", "exceptions", "concepts"] as const;
+const POLICY_FIELDS = ["schema_version", "revision", "scope", "defaults", "authorization", "exceptions", "concepts", "rules"] as const;
 const CONCEPT_FIELDS = ["id", "owner", "label", "aliases", "purpose", "parent_id", "segment", "child_axis", "status", "replacement_id"] as const;
+const RULE_FIELDS = ["id", "owner", "concept_id", "priority", "confirmed", "match"] as const;
+const RULE_MATCH_FIELDS = ["filename_contains", "filename_prefix", "source_dir_contains", "topics", "extensions"] as const;
 
 /** Fold human labels consistently for both collision checks and lookup. */
 export function foldFilehubName(value: string): string {
@@ -164,6 +188,97 @@ function checkConceptRelations(concepts: FilehubConcept[], issues: IssueCollecto
   for (const concept of concepts) visit(concept);
 }
 
+function readNonEmptyStringArray(value: unknown, path: string, code: string, issues: IssueCollector): string[] | undefined {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((v) => typeof v === "string" && v.trim().length > 0)) {
+    issues.add(code, path, "must be a non-empty array of non-empty strings");
+    return undefined;
+  }
+  return value.map((v) => v.trim());
+}
+
+function decodeRuleMatch(value: unknown, path: string, issues: IssueCollector): FilehubRuleMatch | undefined {
+  if (!isRecord(value)) { issues.add("filehub.policy.rule.match.type", path, "match must be an object"); return undefined; }
+  const before = issues.issues.length;
+  checkNoUnknownFields(value, RULE_MATCH_FIELDS, path, "filehub.policy.rule.match.unknown-field", issues);
+  const match: FilehubRuleMatch = {};
+  if (value.filename_contains !== undefined) {
+    const arr = readNonEmptyStringArray(value.filename_contains, `${path}.filename_contains`, "filehub.policy.rule.match.invalid", issues);
+    if (arr) match.filename_contains = arr;
+  }
+  if (value.filename_prefix !== undefined) {
+    if (typeof value.filename_prefix !== "string" || !value.filename_prefix.trim()) {
+      issues.add("filehub.policy.rule.match.invalid", `${path}.filename_prefix`, "filename_prefix must be a non-empty string");
+    } else match.filename_prefix = value.filename_prefix.trim();
+  }
+  if (value.source_dir_contains !== undefined) {
+    if (typeof value.source_dir_contains !== "string" || !value.source_dir_contains.trim()) {
+      issues.add("filehub.policy.rule.match.invalid", `${path}.source_dir_contains`, "source_dir_contains must be a non-empty string");
+    } else match.source_dir_contains = value.source_dir_contains.trim();
+  }
+  if (value.topics !== undefined) {
+    const arr = readNonEmptyStringArray(value.topics, `${path}.topics`, "filehub.policy.rule.match.invalid", issues);
+    if (arr) match.topics = arr;
+  }
+  if (value.extensions !== undefined) {
+    const arr = readNonEmptyStringArray(value.extensions, `${path}.extensions`, "filehub.policy.rule.match.invalid", issues);
+    if (arr) {
+      if (arr.some((ext) => !ext.startsWith(".") || ext.length < 2)) {
+        issues.add("filehub.policy.rule.match.invalid", `${path}.extensions`, "each extension must start with '.'");
+      } else match.extensions = arr;
+    }
+  }
+  if (Object.keys(match).length === 0 && issues.issues.length === before) {
+    issues.add("filehub.policy.rule.match.empty", path, "match must specify at least one predicate");
+  }
+  return issues.issues.length === before ? match : undefined;
+}
+
+function decodeRules(value: unknown, concepts: FilehubConcept[], issues: IssueCollector): FilehubClassificationRule[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) { issues.add("filehub.policy.rules.type", "filehub.policy.rules", "rules must be an array"); return undefined; }
+  const byConceptId = new Map(concepts.map((c) => [c.id, c]));
+  const seenIds = new Set<string>();
+  const rules: FilehubClassificationRule[] = [];
+  value.forEach((raw, index) => {
+    const path = `filehub.policy.rules[${index}]`;
+    if (!isRecord(raw)) { issues.add("filehub.policy.rule.type", path, "rule must be an object"); return; }
+    const before = issues.issues.length;
+    checkNoUnknownFields(raw, RULE_FIELDS, path, "filehub.policy.rule.unknown-field", issues);
+    const id = readRequiredString(raw, "id", path, "filehub.policy.rule.id.invalid", issues);
+    if (id !== undefined) {
+      if (!isId(id)) issues.add("filehub.policy.rule.id.invalid", `${path}.id`, "id must be a portable identifier");
+      else if (seenIds.has(id)) issues.add("filehub.policy.rule.id.duplicate", `${path}.id`, `duplicate rule id: ${id}`);
+      else seenIds.add(id);
+    }
+    const owner = decodeOwner(raw.owner, `${path}.owner`, issues);
+    const conceptId = readRequiredString(raw, "concept_id", path, "filehub.policy.rule.concept.invalid", issues);
+    if (conceptId !== undefined && owner !== undefined) {
+      const target = byConceptId.get(conceptId);
+      if (!target) issues.add("filehub.policy.rule.concept.ref", `${path}.concept_id`, `unknown concept_id: ${conceptId}`);
+      else {
+        if (target.owner !== owner) issues.add("filehub.policy.rule.concept.owner", `${path}.concept_id`, "rule concept_id must belong to the same owner");
+        if (target.status !== "active") issues.add("filehub.policy.rule.concept.deprecated", `${path}.concept_id`, "rule concept_id must reference an active concept");
+      }
+    }
+    const priority = raw.priority;
+    if (typeof priority !== "number" || !Number.isSafeInteger(priority) || priority <= 0) {
+      issues.add("filehub.policy.rule.priority.invalid", `${path}.priority`, "priority must be a positive safe integer");
+    }
+    const confirmed = raw.confirmed;
+    if (typeof confirmed !== "boolean") {
+      issues.add("filehub.policy.rule.confirmed.invalid", `${path}.confirmed`, "confirmed must be a boolean");
+    }
+    const match = decodeRuleMatch(raw.match, `${path}.match`, issues);
+    if (
+      issues.issues.length === before && id !== undefined && owner !== undefined && conceptId !== undefined &&
+      typeof priority === "number" && typeof confirmed === "boolean" && match !== undefined
+    ) {
+      rules.push({ id, owner, concept_id: conceptId, priority, confirmed, match });
+    }
+  });
+  return rules;
+}
+
 export function decodeFilehubPolicy(input: unknown): DecodeResult<FilehubPolicy> {
   const issues = new IssueCollector();
   if (!isRecord(input)) { issues.add("filehub.policy.root.type", "filehub.policy", "policy must be an object"); return failure(issues.issues); }
@@ -173,15 +288,40 @@ export function decodeFilehubPolicy(input: unknown): DecodeResult<FilehubPolicy>
   const revision = input.revision;
   if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision <= 0) issues.add("filehub.policy.revision.invalid", "filehub.policy.revision", "revision must be a positive safe integer");
   if (input.scope !== "filehub") issues.add("filehub.policy.scope.invalid", "filehub.policy.scope", 'scope must be "filehub"');
+  let dedupe: FilehubDedupeMode | undefined;
   if (!isRecord(input.defaults)) issues.add("filehub.policy.defaults.type", "filehub.policy.defaults", "defaults must be an object");
   else {
-    checkNoUnknownFields(input.defaults, ["governance"], "filehub.policy.defaults", "filehub.policy.defaults.unknown-field", issues);
+    checkNoUnknownFields(input.defaults, ["governance", "dedupe"], "filehub.policy.defaults", "filehub.policy.defaults.unknown-field", issues);
     if (input.defaults.governance !== "manual" && input.defaults.governance !== "paused") issues.add("filehub.policy.defaults.governance.invalid", "filehub.policy.defaults.governance", 'governance must be "manual" or "paused"');
+    if (input.defaults.dedupe !== undefined) {
+      if (input.defaults.dedupe !== "owner_only" && input.defaults.dedupe !== "reference") {
+        issues.add("filehub.policy.defaults.dedupe.invalid", "filehub.policy.defaults.dedupe", 'dedupe must be "owner_only" or "reference"');
+      } else dedupe = input.defaults.dedupe;
+    }
   }
+  let allowNewSubcategories: boolean | undefined;
+  let ownerVis: Partial<Record<FilehubOwner, FilehubVisibility>> | undefined;
   if (!isRecord(input.authorization)) issues.add("filehub.policy.authorization.type", "filehub.policy.authorization", "authorization must be an object");
   else {
-    checkNoUnknownFields(input.authorization, ["governance_writer"], "filehub.policy.authorization", "filehub.policy.authorization.unknown-field", issues);
+    checkNoUnknownFields(input.authorization, ["governance_writer", "allow_new_subcategories", "owner_visibility"], "filehub.policy.authorization", "filehub.policy.authorization.unknown-field", issues);
     if (input.authorization.governance_writer !== null && (typeof input.authorization.governance_writer !== "string" || input.authorization.governance_writer.trim().length === 0)) issues.add("filehub.policy.authorization.writer.invalid", "filehub.policy.authorization.governance_writer", "governance_writer must be a logical writer id or null");
+    if (input.authorization.allow_new_subcategories !== undefined) {
+      if (typeof input.authorization.allow_new_subcategories !== "boolean") issues.add("filehub.policy.authorization.allow-new.invalid", "filehub.policy.authorization.allow_new_subcategories", "allow_new_subcategories must be a boolean");
+      else allowNewSubcategories = input.authorization.allow_new_subcategories;
+    }
+    if (input.authorization.owner_visibility !== undefined) {
+      if (!isRecord(input.authorization.owner_visibility)) {
+        issues.add("filehub.policy.authorization.visibility.type", "filehub.policy.authorization.owner_visibility", "owner_visibility must be an object");
+      } else {
+        ownerVis = {};
+        for (const [rawOwner, rawVis] of Object.entries(input.authorization.owner_visibility)) {
+          const owner = decodeOwner(rawOwner, `filehub.policy.authorization.owner_visibility.${rawOwner}`, issues);
+          if (rawVis !== "private" && rawVis !== "work" && rawVis !== "shared") {
+            issues.add("filehub.policy.authorization.visibility.invalid", `filehub.policy.authorization.owner_visibility.${rawOwner}`, 'visibility must be "private", "work", or "shared"');
+          } else if (owner !== undefined) ownerVis[owner] = rawVis;
+        }
+      }
+    }
   }
   const exceptions: FilehubException[] = [];
   if (!Array.isArray(input.exceptions)) issues.add("filehub.policy.exceptions.type", "filehub.policy.exceptions", "exceptions must be an array");
@@ -202,14 +342,131 @@ export function decodeFilehubPolicy(input: unknown): DecodeResult<FilehubPolicy>
   });
   const concepts = decodeConcepts(input.concepts, issues);
   checkConceptRelations(concepts, issues);
+  const rules = decodeRules(input.rules, concepts, issues);
   if (!issues.ok || typeof revision !== "number" || !Number.isSafeInteger(revision) || !isRecord(input.defaults) || !isRecord(input.authorization)) return failure(issues.issues);
   const governance = input.defaults.governance;
   const governanceWriter = input.authorization.governance_writer;
   if ((governance !== "manual" && governance !== "paused") || (governanceWriter !== null && typeof governanceWriter !== "string")) return failure(issues.issues);
-  return success({ schema_version: 1, revision, scope: "filehub", defaults: { governance }, authorization: { governance_writer: governanceWriter }, exceptions, concepts });
+  return success({
+    schema_version: 1,
+    revision,
+    scope: "filehub",
+    defaults: { governance, ...(dedupe !== undefined ? { dedupe } : {}) },
+    authorization: {
+      governance_writer: governanceWriter,
+      ...(allowNewSubcategories !== undefined ? { allow_new_subcategories: allowNewSubcategories } : {}),
+      ...(ownerVis !== undefined ? { owner_visibility: ownerVis } : {}),
+    },
+    exceptions,
+    concepts,
+    ...(rules !== undefined ? { rules } : {}),
+  });
 }
 
 export function resolveFilehubConcept(policy: FilehubPolicy, owner: FilehubOwner, parentId: string | null, name: string): FilehubConcept | undefined {
   const foldedName = foldFilehubName(name);
   return policy.concepts.find((concept) => concept.owner === owner && concept.parent_id === parentId && [concept.label, ...concept.aliases].some((candidate) => foldFilehubName(candidate) === foldedName));
+}
+
+export function conceptPathSegments(policy: FilehubPolicy, conceptId: string): string[] {
+  const byId = new Map(policy.concepts.map((c) => [c.id, c]));
+  const segments: string[] = [];
+  const seen = new Set<string>();
+  let cur = byId.get(conceptId);
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    segments.unshift(cur.segment);
+    cur = cur.parent_id === null ? undefined : byId.get(cur.parent_id);
+  }
+  return segments;
+}
+
+export type ConceptChainResolution =
+  | { kind: "resolved"; concept: FilehubConcept; pathSegments: string[]; replacedFrom?: string }
+  | { kind: "deprecated_no_replacement"; concept: FilehubConcept }
+  | { kind: "ambiguous"; concepts: FilehubConcept[] }
+  | { kind: "not_found" };
+
+function matchConceptToken(concept: FilehubConcept, foldedToken: string): boolean {
+  return foldFilehubName(concept.id) === foldedToken
+    || foldFilehubName(concept.segment) === foldedToken
+    || [concept.label, ...concept.aliases].some((candidate) => foldFilehubName(candidate) === foldedToken);
+}
+
+function finalizeConceptResolution(policy: FilehubPolicy, matched: FilehubConcept): ConceptChainResolution {
+  if (matched.status === "deprecated") {
+    if (!matched.replacement_id) return { kind: "deprecated_no_replacement", concept: matched };
+    const byId = new Map(policy.concepts.map((c) => [c.id, c]));
+    const replacement = byId.get(matched.replacement_id);
+    if (!replacement || replacement.owner !== matched.owner || replacement.status !== "active") {
+      return { kind: "deprecated_no_replacement", concept: matched };
+    }
+    return {
+      kind: "resolved",
+      concept: replacement,
+      pathSegments: conceptPathSegments(policy, replacement.id),
+      replacedFrom: matched.id,
+    };
+  }
+  return { kind: "resolved", concept: matched, pathSegments: conceptPathSegments(policy, matched.id) };
+}
+
+export function resolveConceptChain(policy: FilehubPolicy, owner: FilehubOwner, query: string): ConceptChainResolution {
+  const parts = query.replace(/\\/g, "/").split("/").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return { kind: "not_found" };
+  const ownerConcepts = policy.concepts.filter((c) => c.owner === owner);
+  if (parts.length === 1) {
+    const folded = foldFilehubName(parts[0]!);
+    const exactId = ownerConcepts.find((c) => foldFilehubName(c.id) === folded);
+    if (exactId) return finalizeConceptResolution(policy, exactId);
+    const matches = ownerConcepts.filter((c) => matchConceptToken(c, folded));
+    if (matches.length === 0) return { kind: "not_found" };
+    if (matches.length === 1) return finalizeConceptResolution(policy, matches[0]!);
+    const active = matches.filter((c) => c.status === "active");
+    if (active.length === 1) return finalizeConceptResolution(policy, active[0]!);
+    return { kind: "ambiguous", concepts: matches };
+  }
+  let parentId: string | null = null;
+  let current: FilehubConcept | undefined;
+  for (const part of parts) {
+    const folded = foldFilehubName(part);
+    current = ownerConcepts.find((c) => c.parent_id === parentId && matchConceptToken(c, folded));
+    if (!current) return { kind: "not_found" };
+    parentId = current.id;
+  }
+  return current ? finalizeConceptResolution(policy, current) : { kind: "not_found" };
+}
+
+export function resolveConceptByDirPath(policy: FilehubPolicy, owner: FilehubOwner, dirRel: string): FilehubConcept | undefined {
+  const parts = dirRel.replace(/\\/g, "/").split("/").map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 0) return undefined;
+  let parentId: string | null = null;
+  let current: FilehubConcept | undefined;
+  for (const part of parts) {
+    const folded = foldFilehubName(part);
+    current = policy.concepts.find((c) => c.owner === owner && c.parent_id === parentId && foldFilehubName(c.segment) === folded);
+    if (!current) return undefined;
+    parentId = current.id;
+  }
+  return current;
+}
+
+export function ownerVisibility(policy: FilehubPolicy | null, owner: FilehubOwner): FilehubVisibility {
+  return policy?.authorization.owner_visibility?.[owner] ?? "shared";
+}
+
+export function canShareAcrossOwners(policy: FilehubPolicy | null, fromOwner: FilehubOwner, toOwner: FilehubOwner): boolean {
+  const fromVis = ownerVisibility(policy, fromOwner);
+  const toVis = ownerVisibility(policy, toOwner);
+  return fromVis !== "private" && toVis !== "private" && fromVis === toVis;
+}
+
+export function isExceptionPath(policy: FilehubPolicy, owner: FilehubOwner, relPath: string): boolean {
+  const norm = relPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  return policy.exceptions.some((ex) => {
+    if (ex.owner !== owner) return false;
+    if (ex.path === undefined) return true;
+    const exNorm = ex.path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    return norm === exNorm || norm.startsWith(`${exNorm}/`);
+  });
 }

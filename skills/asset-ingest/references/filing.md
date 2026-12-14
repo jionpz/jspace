@@ -26,6 +26,11 @@
 
 FileHub 可选在 `<filehub>/.jspace/policy.json` 声明治理约定。该文件归**本机绑定的 FileHub**所有；`jspace project filehub upgrade` 不会生成或覆盖它，文件缺失时继续走原有入库流程。损坏或不支持的配置会由 `jspace doctor` 报错，并拒绝新的 `jspace add`；使用不认识此策略的旧 CLI 前，应先升级 CLI，再向配置策略的根目录写入。
 
+政策驱动分类与单资产多引用（`jspace add`）：
+- 优先级：硬约束/授权 > 用户 `--target` / `--category` > `rules` 中已确认（`confirmed: true`）且同范围的最高优先级规则 > 已有概念/别名（`--candidate`）> owner 根目录。同级冲突、歧义、未批准子目录或 `defaults.governance: "paused"` 自动分类均会显式阻塞（退出码 1），不建空目录。
+- `defaults.dedupe` 为 `"reference"` 时，同内容、同授权可见性（`authorization.owner_visibility`：`private` / `work` / `shared`）的跨 owner 复用会在目标 `index.md` 的 `ASSET-REFERENCES` 块登记引用，不复制原件；传 `--slug` 或 `--no-reuse` 可显式保留独立副本。
+- 可用选项：`--category <NAME>`、`--topic <TOPIC>`（可重复）、`--candidate <NAME>`（可重复）、`--no-reuse`。
+
 下面是可复制的 JSON 样例。`scope` 固定为 `filehub`；概念命名在同一 `owner` 与 `parent_id` 下唯一，`label`/`aliases` 是人读标签，`segment` 是单独指定的一个物理目录名，标签不会自动变成目录段；`child_axis` 描述允许子概念按何种维度组织。`defaults.governance: manual` 表示由人工管理治理决策。`governance_writer` 只是逻辑 writer 声明，不代表 CLI 会鉴权该身份。
 
 ```json
@@ -33,8 +38,8 @@ FileHub 可选在 `<filehub>/.jspace/policy.json` 声明治理约定。该文件
   "schema_version": 1,
   "revision": 1,
   "scope": "filehub",
-  "defaults": { "governance": "manual" },
-  "authorization": { "governance_writer": "curator" },
+  "defaults": { "governance": "manual", "dedupe": "reference" },
+  "authorization": { "governance_writer": "curator", "allow_new_subcategories": false },
   "exceptions": [],
   "concepts": [
     {
@@ -49,7 +54,8 @@ FileHub 可选在 `<filehub>/.jspace/policy.json` 声明治理约定。该文件
       "status": "active",
       "replacement_id": null
     }
-  ]
+  ],
+  "rules": []
 }
 ```
 
