@@ -30,14 +30,14 @@ jspace doctor --dir ~/jworkspace
 | `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--plain` / `--json`） |
 | `jspace add <src> --to <owner>` | 资料入库：原子归档文件或包到 filehub + 更新 owner index + 写 gbrain |
 | `jspace remember "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 gbrain（失败自动落 pending） |
-| `jspace memory-review --source <id>` | 手动预览单个 GBrain 来源的 Morning Note 待答问题，可加 `--limit 1` 至 `--limit 5` 或 `--json` |
+| `jspace memory-review --source <id> \| <queue\|answer\|reopen\|config\|report>` | 预览 Morning Note，或运行低注意力 Active Memory Review（发现/预算、回答写回与读回校验、指标报告） |
 | `jspace project <list\|add\|set-status\|domain\|resource\|filehub\|inbox>` | 项目、域、资源、filehub 与 `_inbox` 阻塞/重试治理 |
 | `jspace cron <add\|list\|remove\|enable\|disable\|install\|uninstall\|run\|status\|failures\|ack>` | 跨平台系统定时（macOS launchd / Linux crontab / Windows schtasks）与 incident 追踪 |
 | `jspace doctor [--deep] [--fix]` | 静态与跨库（filehub/gbrain/mileage）健康审计，及安全机械漂移一键修复 |
 | `jspace workspace <diff\|upgrade\|bind\|export\|verify-backup\|restore\|pending\|update\|harness\|skills>` | 模板安全升级/回滚、local binding 维护、可移植备份校验恢复、pending 治理、自更新、harness 状态/接线与 global skill 安装 |
 | `jspace context` / `jspace update` | 协议层：各 harness 会话 hook 上下文注入（`session-start`/`turn`/`pre-compact`/`session-end`）与自更新别名 |
 
-`jspace memory-review --source default` 使用本机 GBrain 的 Morning Note，最多读取 5 条原生记录，只展示仍待答的事实冲突和疑似重复实体。用 `gbrain sources list` 查来源 ID。预览保留原生条目 ID 和证据线索，也保留 GBrain 的未展示状态。覆盖度仅指本次原生窗口，空列表不证明 dream 正常运行。入口为手动 CLI，无定时推送或答案写回。安装缺少 `learned` 或读取失败时，命令返回非零退出码和原因。
+`jspace memory-review --source default` 使用本机 GBrain 的 Morning Note 进行非变更预览（最多读取 5 条原生记录，保留原生 ID、证据和覆盖度）；`jspace memory-review queue / answer / reopen / config / report` 在此基础上提供显式 opt-in 的每日 0–5 题主动记忆审查闭环（默认关闭定时推送，不伪造未验证 BOT 推送；无高价值候选不提问；写回强制 CAS、禁止未授权删除与伪造 `user_confirmed`，写后必做 `get_page` 读回核验并用 `jspace` pending 信封兜底；`report` 在不足 14 天真实样本时诚实标注 `inconclusive`）。
 
 ## Harness 与 Skills 布局
 

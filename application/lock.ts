@@ -27,6 +27,7 @@ export interface MutationLockDeps {
 export const MUTATION_LOCK_STALE_MS = 30_000;
 export const PENDING_MUTATION_LOCK_STALE_MS = 120_000;
 export const INGEST_MUTATION_LOCK_STALE_MS = 120_000;
+export const REVIEW_MUTATION_LOCK_STALE_MS = 60_000;
 
 const realFs: LockFs = { openSync, writeSync, closeSync, readFileSync: (p) => readFileSync(p, "utf-8"), statSync, unlinkSync, renameSync, existsSync, now: Date.now };
 const isEexist = (e: unknown): boolean => (e as { code?: string; message?: string })?.code === "EEXIST" || String((e as { message?: string })?.message ?? "").includes("EEXIST");
@@ -88,6 +89,7 @@ export const acquireLockWithClock = (path: string, token: string, staleMs: numbe
 export const mutationLockPath = (root: string): string => join(root, ".jspace", "state", "locks", "mutation.lock");
 export const pendingMutationLockPath = (root: string): string => join(root, ".jspace", "state", "locks", "pending.lock");
 export const ingestMutationLockPath = (root: string): string => join(root, ".jspace", "state", "locks", "ingest.lock");
+export const reviewMutationLockPath = (root: string): string => join(root, ".jspace", "state", "locks", "review.lock");
 
 const held = new Set<string>();
 function tryAcquireMut(lockPath: string, key: string, noun: string, staleMs: number, deps: MutationLockDeps): ExclusiveLock | null {
@@ -135,3 +137,7 @@ export const withIngestMutationLock = <T>(root: string, fn: () => T, deps: Mutat
   withLockSync(ingestMutationLockPath(root), root, "workbench ingest state", INGEST_MUTATION_LOCK_STALE_MS, fn, deps);
 export const withIngestMutationLockAsync = <T>(root: string, fn: () => Promise<T>, deps: MutationLockDeps = {}): Promise<T> =>
   withLockAsync(ingestMutationLockPath(root), root, "workbench ingest state", INGEST_MUTATION_LOCK_STALE_MS, fn, deps);
+export const withReviewMutationLock = <T>(root: string, fn: () => T, deps: MutationLockDeps = {}): T =>
+  withLockSync(reviewMutationLockPath(root), root, "workbench review state", REVIEW_MUTATION_LOCK_STALE_MS, fn, deps);
+export const withReviewMutationLockAsync = <T>(root: string, fn: () => Promise<T>, deps: MutationLockDeps = {}): Promise<T> =>
+  withLockAsync(reviewMutationLockPath(root), root, "workbench review state", REVIEW_MUTATION_LOCK_STALE_MS, fn, deps);

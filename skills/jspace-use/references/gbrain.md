@@ -51,8 +51,12 @@ embed_skip: true                # 仅 embedding 不可达时加
 - 升级前运行 `gbrain doctor --json` / `gbrain models doctor --json`；升级后确认无 `migrations_pending` / `schema_behind` 并重启 `gbrain serve`。
 - embedding 不可达时写入加 `embed_skip: true`，检索降级为关键词并显式提示。
 
-## 6. Morning Note 手动预览
+## 6. Morning Note 与 Active Memory Review
 
-- 用户显式请求时运行 `jspace memory-review --source <id> [--limit 1..5] [--json]`，来源 ID 用 `gbrain sources list` 核对。只在已授权的本机终端查看该来源的候选。
-- 预览通过 `learned` 的 `dry_run` 读取原生窗口，默认最多 5 条原生记录，展示待答冲突和疑似重复实体。保留 GBrain 原生 ID、时间和证据，不将条目标为已展示、已回答或已确认。跨来源的重复实体不展示。
-- `partial` 表示本次达到原生条数上限、存在积压或跳过跨来源条目。读取失败返回非零和 `unknown`，空预览只说明本次未看到待答问题。GBrain 的 dream、trust 确认和原生答复由 GBrain 管理。预览不会启用任何计划任务。
+- **原生预览**：用户显式请求时运行 `jspace memory-review --source <id> [--limit 1..5] [--json]`，来源 ID 用 `gbrain sources list` 核对；只读展示待答冲突和重复实体，不自动标为已确认。
+- **每日 0–5 题主动审查闭环**：
+  - `jspace memory-review config --enable --max-daily 0..5 --schedule-time 07:30`（默认 `enabled: false`，可随时 `--pause`、限定 `--allow-sources` / `--allow-projects` / `--exclude-topics`）。
+  - `jspace memory-review queue [--source <id>] [--limit 1..5] [--scheduled] [--json]` 合并原生 Morning Note 与有界历史 canonical 扫描（排除孤立 `atoms/*`/`extracts/*`、`status:archived|superseded|deprecated` 与不同有效日期的合法历史快照），每日跨入口严格不超过 `maxDaily`（默认 5），零高价值候选不凑题。
+  - `jspace memory-review answer --id <id> --action <correct|supplement|archive|defer|keep_disputed|dismiss> [--body "..."]` 执行结构化答复与写回：`correct` 对 append-only 页发新页 `Supersedes: [[old]]` 并 CAS 标旧页 `status:superseded`；`archive` 加 `status:archived` 标签。**严禁未授权 `delete`，严禁伪造 `user_confirmed`（审查写回只记 `user_said` 与人工回执）**；源页 revision 漂移则返回 `conflict` 不盲覆盖；写后必须经过 `get_page` 读回一致才标 `resolved`，瞬态失败转 pending 信封。
+  - `jspace memory-review reopen --id <id>` 重开已暂缓/关闭条目；`jspace memory-review report [--json]` 统计可回答率、纠错率、召回核验与覆盖度，样本不足 14 天时标注 `inconclusive`。
+- `partial` / `unknown` 如实暴露扫描或原生工具降级状态；仅通过真实终端/已验证 CLI 入口领取，不伪造未验证 BOT 推送。
