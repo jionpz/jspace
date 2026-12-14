@@ -1,5 +1,5 @@
 // application/pending/apply.ts — pending envelope applier with receipt recovery & readback verification.
-import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
+import { canonicalGbrainSlug, type GbrainDeps } from "../../core/contracts/gbrain.ts";
 import type { PendingWriteEnvelopeV2 } from "../../core/contracts/pending.ts";
 import { withPendingMutationLockAsync } from "../lock.ts";
 import { localStamp } from "../time.ts";
@@ -49,6 +49,12 @@ async function applyOne(root: string, gbrain: GbrainDeps, id: string, res: Apply
   if (sha256Of(env.content) !== env.contentHash) {
     writeEnvelope(root, { ...env, status: "terminal_failed", error: "envelope content no longer matches contentHash" });
     res.terminal.push(env.id);
+    return;
+  }
+  // Old remember envelopes may predate canonical identity validation. Never
+  // replay or retarget one: a previous attempt could already have committed.
+  if (env.producer === "remember" && (env.slug !== env.slug.trim() || env.slug !== canonicalGbrainSlug(env.slug))) {
+    failOrRetry(root, env, false, "non-canonical remember slug; check the original receipt and stored page before any retry", res);
     return;
   }
   const receipt = await gbrain.getWriteRequest(env.requestId);

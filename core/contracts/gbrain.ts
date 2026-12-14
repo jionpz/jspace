@@ -2,6 +2,11 @@
 // layer. The production adapter uses gbrain's structured `call` surface; the
 // old bare-text/TSV CLI shapes are not part of this contract.
 
+/** GBrain canonicalizes newly written page identities; this is not a read alias. */
+export function canonicalGbrainSlug(slug: string): string {
+  return slug.toLowerCase().normalize("NFC");
+}
+
 export const GBRAIN_ERROR_CODES = [
   "not_found",
   "revision_required",
