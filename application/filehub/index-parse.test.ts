@@ -7,11 +7,14 @@ import {
   ensureCurrentIndexRow,
   ensureReferenceIndexRow,
   isCurrentOwnershipLine,
+  moveCurrentRowToHistory,
   ownerRootFromIndexPath,
   ownershipRowMatchIssue,
   parseCurrentOwnershipLine,
   parseOwnerIndex,
+  replaceCurrentIndexRow,
   resolveOwnerIndexPath,
+  rewriteReferenceTarget,
 } from "./index-parse.ts";
 
 const CURRENT = "| [[report.md]] | document | 2026-10-18 | assets/acme/report |";
@@ -381,5 +384,48 @@ describe("ensureReferenceIndexRow", () => {
       ensureReferenceIndexRow(crlf, `- [guide.pdf](${expected.target}) \`${expected.slug}\` \`sha256:${"c".repeat(64)}\``, expected),
     ).toThrow(/does not match/);
     expect(() => ensureReferenceIndexRow(`# Beta\n${ASSET_REFERENCES_START}\n`, refLine, expected)).toThrow(/structural issue/);
+  });
+});
+
+describe("relocation index helpers", () => {
+  test("replaceCurrentIndexRow updates path while preserving slug and idempotency", () => {
+    const initial = "# Research\n| 调研/notes.md | document | 2026-12-14 | `assets/research/notes` |\n";
+    const newRow = "| 研究/notes.md | document | 2026-12-14 | `assets/research/notes` |";
+    const expected = { ownerRoot: "areas/research", relPath: "areas/research/研究/notes.md", slug: "assets/research/notes" };
+    const updated = replaceCurrentIndexRow(initial, "assets/research/notes", newRow, expected);
+    expect(updated.changed).toBe(true);
+    expect(isCurrentOwnershipLine(updated.content, newRow, expected)).toBe(true);
+    expect(replaceCurrentIndexRow(updated.content, "assets/research/notes", newRow, expected).changed).toBe(false);
+  });
+
+  test("moveCurrentRowToHistory and rewriteReferenceTarget keep index valid and idempotent", () => {
+    const initial = [
+      "# Alpha",
+      "| old.pdf | document | 2026-12-14 | `assets/alpha/old` |",
+      ASSET_REFERENCES_START,
+      `- [guide.pdf](../../areas/research/调研/guide.pdf) \`assets/research/guide\` \`sha256:${"a".repeat(64)}\``,
+      ASSET_REFERENCES_END,
+      "",
+    ].join("\n");
+    const moved = moveCurrentRowToHistory(initial, "assets/alpha/old", "- [old.pdf](old.pdf) — `assets/alpha/old`");
+    expect(moved.changed).toBe(true);
+    expect(parseOwnerIndex(moved.content).current).toHaveLength(0);
+    expect(parseOwnerIndex(moved.content).history).toHaveLength(1);
+    expect(moveCurrentRowToHistory(moved.content, "assets/alpha/old", "- [old.pdf](old.pdf) — `assets/alpha/old`").changed).toBe(false);
+
+    const rewritten = rewriteReferenceTarget(
+      moved.content,
+      { oldTarget: "../../areas/research/调研/guide.pdf", oldSlug: "assets/research/guide" },
+      { newTarget: "../../areas/research/研究/guide.pdf", newSlug: "assets/research/guide" },
+    );
+    expect(rewritten.changed).toBe(true);
+    expect(parseOwnerIndex(rewritten.content).references[0]?.target).toBe("../../areas/research/研究/guide.pdf");
+    expect(
+      rewriteReferenceTarget(
+        rewritten.content,
+        { oldTarget: "../../areas/research/调研/guide.pdf", oldSlug: "assets/research/guide" },
+        { newTarget: "../../areas/research/研究/guide.pdf", newSlug: "assets/research/guide" },
+      ).changed,
+    ).toBe(false);
   });
 });

@@ -122,6 +122,18 @@ test("retired top-level commands fail with migration hints", () => {
   expect(planArgs.save).toBe(true);
   expect(planArgs.maxRows).toBe("100");
   expect(planArgs.json).toBe(true);
+
+  const parsedApply = parse(
+    ["project", "filehub", "apply", "plan-abc", "--item", "item-1", "--cleanup-source", "--allow-cross-visibility", "--dry-run", "--json"],
+    ROOT,
+  );
+  if (parsedApply.kind !== "run") throw new Error("expected run");
+  const applyArgs = (parsedApply as { args: Record<string, unknown> }).args;
+  expect(applyArgs.plan_id).toBe("plan-abc");
+  expect(applyArgs.item).toBe("item-1");
+  expect(applyArgs.cleanupSource).toBe(true);
+  expect(applyArgs.allowCrossVisibility).toBe(true);
+  expect(applyArgs.dryRun).toBe(true);
 });
 
 test("cron failures via the parser: needs attention -> exitCode 1 + data", () => {
