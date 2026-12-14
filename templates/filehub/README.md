@@ -27,6 +27,7 @@ filehub/
 - 成套工程/资料集合可走资料包 (`asset_kind: bundle`) 入库，manifest 存于 `<owner>/.jspace/bundles/<sha>.json`，禁止手改。
 - 根 `README.md` 与 `projects/README.md` 中的 `JSPACE:FILEHUB:NAV:*` 为派生导航视图，由 `jspace doctor --fix` 维护；周报冲突裁决与跨库核对见 `jspace doctor --deep`。
 - 结项优先用 `jspace project set-status <id> --status archived` 原地关闭；恢复用 `--status active`。
+- 可选治理配置由本机绑定的 FileHub 持有：`.jspace/policy.json`；升级不会生成或覆盖它，备份可携带。详见 `asset-ingest` 的 filing 参考。
 <!-- JSPACE:FILEHUB:END -->
 
 ## 命名与常规用法

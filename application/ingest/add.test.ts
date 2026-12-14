@@ -33,12 +33,14 @@ function fakeGbrain(overrides: Partial<GbrainDeps> = {}): {
     async putPage(args) {
       rev += 1;
       const revision = `rev-${rev}`;
-      const tags = parseMarkdown(args.content).tags;
+      // PGLite/GBrain can fold long manifest paths on readback as YAML `>-`.
+      const content = args.content.replace(/^bundle_manifest: (.{40,})$/m, "bundle_manifest: >-\n  $1");
+      const tags = parseMarkdown(content).tags;
       const page: GbrainPage = {
         slug: args.slug,
         title: args.slug,
-        content: args.content,
-        contentHash: sha256Of(args.content),
+        content,
+        contentHash: sha256Of(content),
         tags,
         revision,
         updatedAt: "2026-12-07",
@@ -108,6 +110,32 @@ test("jspace add archives an inbox file, auto-bootstraps index.md, stamps sha256
   expect(parsed.fields.source_sha256).toMatch(/^[0-9a-f]{64}$/);
   expect(parsed.tags).toEqual(["asset", "source:session"]);
   expect(parsed.body).toContain("Vendor quote");
+});
+
+test("invalid filehub policy blocks dry-run and ingest before index, source, or gbrain mutation", async () => {
+  const src = join(fh, "_inbox", "blocked.txt");
+  writeFileSync(src, "keep");
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(join(fh, ".jspace", "policy.json"), "{broken");
+  const { deps, pages } = fakeGbrain();
+  await expect(addAsset(wb, { source: src, to: "alpha", dryRun: true }, { gbrain: deps })).rejects.toThrow("filehub policy invalid");
+  await expect(addAsset(wb, { source: src, to: "alpha" }, { gbrain: deps, sleepMs: async () => {} })).rejects.toThrow("filehub policy invalid");
+  expect(existsSync(src)).toBe(true);
+  expect(existsSync(join(fh, "projects", "alpha", "index.md"))).toBe(false);
+  expect(pages.size).toBe(0);
+});
+
+test("valid policy revision is shown in dry-run and policy symlinks are rejected", async () => {
+  const src = join(fh, "_inbox", "policy.txt");
+  writeFileSync(src, "content");
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  const policyPath = join(fh, ".jspace", "policy.json");
+  writeFileSync(policyPath, JSON.stringify({ schema_version: 1, revision: 12, scope: "filehub", defaults: { governance: "manual" }, authorization: { governance_writer: null }, exceptions: [], concepts: [] }));
+  const result = await addAsset(wb, { source: src, to: "alpha", dryRun: true, json: true });
+  expect(result.data).toMatchObject({ policy: { status: "valid", revision: 12 } });
+  rmSync(policyPath);
+  symlinkSync(src, policyPath);
+  await expect(addAsset(wb, { source: src, to: "alpha", dryRun: true })).rejects.toThrow("filehub policy invalid");
 });
 
 test("jspace add archives an external file while keeping the original source intact", async () => {
@@ -214,6 +242,7 @@ test("resource owner accepts single file and bundle with index and GBrain readba
   const second = await addAsset(wb, { source: bundle, to: "manuals", json: true }, { gbrain: deps, sleepMs: async () => {} });
   expect((second.data as { outcome: string }).outcome).toBe("committed");
   expect(pages.get("assets/manuals/robot-kit")?.content).toContain("asset_kind: bundle");
+  expect(pages.get("assets/manuals/robot-kit")?.content).toContain("bundle_manifest: >-\n  resources/manuals/.jspace/bundles/");
   const audit = await filehubCheck(deps, { root: fh, projects: [{ id: "alpha", asset_rel_path: "projects/alpha", status: "active" }] });
   expect(audit.status).toBe("ok");
   expect(audit.coverage.files.verified_bundles).toBe(1);

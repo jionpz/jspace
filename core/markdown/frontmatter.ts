@@ -70,6 +70,33 @@ export function parseMarkdown(raw: string): ParsedMarkdown {
     if (!match) continue;
     const key = match[1];
     const value = match[2];
+    if (value.trim() === ">-") {
+      const blockLines: string[] = [];
+      let next = i + 1;
+      while (next < end) {
+        const blockLine = lines[next];
+        if (blockLine.trim() === "") { blockLines.push(""); next++; continue; }
+        if (!/^[ \t]/.test(blockLine)) break;
+        blockLines.push(blockLine);
+        next++;
+      }
+      while (blockLines.at(-1) === "") blockLines.pop();
+      const nonEmpty = blockLines.filter((line) => line !== "");
+      const indent = nonEmpty.length ? Math.min(...nonEmpty.map((line) => line.match(/^[ \t]*/)?.[0].length ?? 0)) : 0;
+      const contentLines = blockLines.map((line) => line === "" ? "" : line.slice(indent));
+      let folded = "";
+      for (let lineIndex = 0; lineIndex < contentLines.length; lineIndex++) {
+        const current = contentLines[lineIndex]!;
+        if (lineIndex === 0) folded = current;
+        else if (current === "") folded += "\n";
+        else if (contentLines[lineIndex - 1] === "") folded += current;
+        else if (/^[ \t]/.test(current) || /^[ \t]/.test(contentLines[lineIndex - 1]!)) folded += `\n${current}`;
+        else folded += ` ${current}`;
+      }
+      fields[key] = folded;
+      i = next - 1;
+      continue;
+    }
     const inline = value.match(/^\[(.*)\]$/);
     if (inline) {
       const items = inline[1].split(",").map((item) => unquote(item)).filter(Boolean);

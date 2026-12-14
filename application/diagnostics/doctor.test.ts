@@ -804,6 +804,16 @@ test("filehub without a README -> filehub.contract_stale warning (non-blocking)"
   expect(r.exitCode ?? 0).toBe(0);
 });
 
+test("doctor reports malformed FileHub policy as an error", () => {
+  const fh = withFilehub([]);
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(join(fh, ".jspace", "policy.json"), "{broken");
+  const result = doctorWorkbench(root, stubDeps());
+  const finding = (result.data as { diagnostics: { code: string; severity: string }[] }).diagnostics.find((d) => d.code === "filehub.policy.invalid");
+  expect(finding?.severity).toBe("error");
+  expect(result.exitCode).toBe(1);
+});
+
 test("filehub README with no managed block -> filehub.contract_stale", () => {
   const fh = withFilehub([]);
   writeFileSync(join(fh, "README.md"), "# 用户自己的 README\n");

@@ -75,12 +75,34 @@ function fakeGbrain(): GbrainDeps {
 test("exportWorkspace creates portable manifest without absolute paths or local.json, verifyBackup passes, and restore recovers cleanly", async () => {
   const { wb, fh } = setupSourceWorkbench();
   projectAdd(wb, "alpha", undefined, undefined, false);
+  const resourceRoot = join(fh, "resources", "manuals");
+  mkdirSync(resourceRoot, { recursive: true });
+  writeFileSync(join(resourceRoot, "index.md"), "---\ntype: resource-index\nowner: manuals\n---\n# Manuals\n");
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  const policyBytes = Buffer.from('{\n  "schema_version": 1,\n  "revision": 1,\n  "scope": "filehub",\n  "defaults": { "governance": "manual" },\n  "authorization": { "governance_writer": null },\n  "exceptions": [],\n  "concepts": []\n}\n');
+  writeFileSync(join(fh, ".jspace", "policy.json"), policyBytes);
   const inboxFile = join(fh, "_inbox", "spec.bin");
   const binBytes = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0x10]);
   writeFileSync(inboxFile, binBytes);
   const addRes = await addAsset(wb, { source: inboxFile, to: "alpha", json: true }, { gbrain: fakeGbrain(), sleepMs: async () => {} });
   const ingestedTarget = (addRes.data as { target: string }).target;
   const relInFh = relative(realpathSync(fh), realpathSync(ingestedTarget));
+
+  const resourceSingle = join(fh, "_inbox", "reference.txt");
+  const resourceSingleBytes = Buffer.from("resource reference\0\xff");
+  writeFileSync(resourceSingle, resourceSingleBytes);
+  const resourceSingleRes = await addAsset(wb, { source: resourceSingle, to: "resource:manuals", json: true }, { gbrain: fakeGbrain(), sleepMs: async () => {} });
+  const relResourceSingle = relative(realpathSync(fh), realpathSync((resourceSingleRes.data as { target: string }).target));
+  const bundleSource = join(fh, "_inbox", "manual-kit");
+  mkdirSync(bundleSource);
+  const bundleEntryBytes = Buffer.from("# Manual kit\n");
+  const bundleMemberBytes = Buffer.from([0x00, 0x01, 0xfe, 0xff]);
+  writeFileSync(join(bundleSource, "README.md"), bundleEntryBytes);
+  writeFileSync(join(bundleSource, "diagram.bin"), bundleMemberBytes);
+  const bundleRes = await addAsset(wb, { source: bundleSource, to: "resource:manuals", json: true }, { gbrain: fakeGbrain(), sleepMs: async () => {} });
+  const bundleTarget = (bundleRes.data as { target: string }).target;
+  const relBundleRoot = relative(realpathSync(fh), realpathSync(bundleTarget)).replace(/\\/g, "/");
+  const indexBytes = readFileSync(join(resourceRoot, "index.md"));
 
   const outDir = join(mkTmp("jspace-bk-out-"), "backup");
   const exp = exportWorkspace(wb, { outDir, bundleVersion: BUNDLE_MANIFEST.bundle_version, json: true });
@@ -93,6 +115,10 @@ test("exportWorkspace creates portable manifest without absolute paths or local.
   expect(mf.files.every((f) => !isAbsolutePath(f.rel) && !f.rel.includes("\\"))).toBe(true);
   expect(mf.files.some((f) => f.rel === "workbench/.jspace/local.json")).toBe(false);
   expect(mf.files.some((f) => f.rel.startsWith("filehub/projects/alpha/"))).toBe(true);
+  expect(mf.files.some((f) => f.rel === "filehub/.jspace/policy.json")).toBe(true);
+  expect(mf.files.some((f) => f.rel === "filehub/resources/manuals/index.md")).toBe(true);
+  expect(mf.files.some((f) => f.rel.startsWith("filehub/resources/manuals/.jspace/bundles/"))).toBe(true);
+  expect(mf.files.some((f) => f.rel === `filehub/${relBundleRoot}/README.md`)).toBe(true);
 
   const ver = verifyBackup(outDir, true);
   expect(ver.exitCode).toBeUndefined();
@@ -111,6 +137,13 @@ test("exportWorkspace creates portable manifest without absolute paths or local.
   expect(local.installation_id).toBe(restData.installation_id);
   expect(local.bindings["filehub-path"]).toBe(realpathSync(targetFh));
   expect(readFileSync(join(targetFh, relInFh))).toEqual(binBytes);
+  expect(readFileSync(join(targetFh, ".jspace", "policy.json")).equals(policyBytes)).toBe(true);
+  expect(readFileSync(join(targetFh, "resources", "manuals", "index.md")).equals(indexBytes)).toBe(true);
+  expect(readFileSync(join(targetFh, relResourceSingle))).toEqual(resourceSingleBytes);
+  expect(readFileSync(join(targetFh, relBundleRoot, "README.md"))).toEqual(bundleEntryBytes);
+  expect(readFileSync(join(targetFh, relBundleRoot, "diagram.bin"))).toEqual(bundleMemberBytes);
+  const bundleManifestRel = mf.files.find((f) => f.rel.startsWith("filehub/resources/manuals/.jspace/bundles/"))!.rel.slice("filehub/".length);
+  expect(readFileSync(join(targetFh, bundleManifestRel))).toEqual(readFileSync(join(fh, bundleManifestRel)));
   // Thin-link skill projections rebuilt on restore
   expect(existsSync(join(targetWb, ".claude", "skills", "jspace-use", "SKILL.md"))).toBe(true);
 });

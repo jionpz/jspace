@@ -21,3 +21,36 @@
 - 当前资产登记于 `index.md` 主表（`| 文件 | 类型 | 日期 | gbrain slug |`）；支持型脚手架（不单独建 gbrain 页）可列在 `support_paths:`。
 - 退场资产移入 `<!-- JSPACE:ASSET-HISTORY:START -->` 块并配 `status:superseded|deprecated|archived`；跨项目外部借鉴放入 `<!-- JSPACE:ASSET-REFERENCES:START -->`，不混入当前拥有表。
 - 阻塞或 `sourcePolicy: retain` 的源件仍留 `_inbox/`，已提交项由 `jspace project inbox status` 标记 `archived/source_retained`（不可重入 `begin/block/retry`，待用户常规清理）。
+
+## 4. 可选 FileHub policy
+
+FileHub 可选在 `<filehub>/.jspace/policy.json` 声明治理约定。该文件归**本机绑定的 FileHub**所有；`jspace project filehub upgrade` 不会生成或覆盖它，文件缺失时继续走原有入库流程。损坏或不支持的配置会由 `jspace doctor` 报错，并拒绝新的 `jspace add`；使用不认识此策略的旧 CLI 前，应先升级 CLI，再向配置策略的根目录写入。
+
+下面是可复制的 JSON 样例。`scope` 固定为 `filehub`；概念命名在同一 `owner` 与 `parent_id` 下唯一，`label`/`aliases` 是人读标签，`segment` 是单独指定的一个物理目录名，标签不会自动变成目录段；`child_axis` 描述允许子概念按何种维度组织。`defaults.governance: manual` 表示由人工管理治理决策。`governance_writer` 只是逻辑 writer 声明，不代表 CLI 会鉴权该身份。
+
+```json
+{
+  "schema_version": 1,
+  "revision": 1,
+  "scope": "filehub",
+  "defaults": { "governance": "manual" },
+  "authorization": { "governance_writer": "curator" },
+  "exceptions": [],
+  "concepts": [
+    {
+      "id": "research",
+      "owner": "area:research",
+      "label": "研究",
+      "aliases": ["调研"],
+      "purpose": "研究资料",
+      "parent_id": null,
+      "segment": "研究",
+      "child_axis": "topic",
+      "status": "active",
+      "replacement_id": null
+    }
+  ]
+}
+```
+
+`owner` 使用 `project:<id>`、`area:<id>` 或 `resource:<id>`；子概念必须与父概念同 owner，并以 `parent_id` 引用父概念。`exceptions` 可记录 owner 或相对路径范围内的明确例外。配置只表达逻辑治理约定，不提供操作系统 ACL，也不解决多设备同时写入互斥；请由文件中心的实际管理者维护策略，并通过备份携带该文件。

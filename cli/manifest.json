@@ -59,7 +59,7 @@
     },
     {
       "path": "templates/filehub/README.md",
-      "sha256": "eeb064d3038463bcb08011c53f7369de0c97bb1c15e67c6ad887fb061a1cf4f0",
+      "sha256": "cf91eb210b4df8f0fac8c9ec36c2a73b19ef28574759a8ce9bf8d2f6314d1434",
       "ownership": "managed"
     },
     {
@@ -129,7 +129,7 @@
     },
     {
       "path": "skills/asset-ingest/references/filing.md",
-      "sha256": "117f0a8ee6a84ef5ca2c7c782afebd5bbd977ec99b1686516e7ea25605fdeab1",
+      "sha256": "1d121ac1d5357ab477274a49b56a952c5d81f65066e5bb0e2aacf56035f1ae66",
       "ownership": "seed"
     },
     {

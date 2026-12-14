@@ -152,12 +152,18 @@ test("V8 to V9 dry-run plans resources and README changes without writing", () =
   const oldBlock = "<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n\n旧契约\n<!-- JSPACE:FILEHUB:END -->";
   const original = `# 用户说明\n\n${oldBlock}\n\n块外文字保留\n`;
   writeFileSync(join(fh, "README.md"), original);
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  const policyBytes = Buffer.from('{"scope":"filehub","user_note":"keep exact bytes"}\n');
+  writeFileSync(join(fh, ".jspace", "policy.json"), policyBytes);
+  writeFileSync(join(fh, "existing.bin"), Buffer.from([0, 255, 42]));
 
   const r = filehubUpgrade(fh, fhDeps(wb), true);
   expect(r.lines.join("\n")).toContain("would update-block");
   expect(r.lines.join("\n")).toContain("would create directory");
   expect(existsSync(join(fh, "resources"))).toBe(false);
   expect(readFileSync(join(fh, "README.md"), "utf-8")).toBe(original);
+  expect(readFileSync(join(fh, ".jspace", "policy.json")).equals(policyBytes)).toBe(true);
+  expect(readFileSync(join(fh, "existing.bin"))).toEqual(Buffer.from([0, 255, 42]));
 });
 
 test("V8 upgrade creates resources and updates only the managed block", () => {
@@ -165,6 +171,9 @@ test("V8 upgrade creates resources and updates only the managed block", () => {
   mkdirSync(fh, { recursive: true });
   mkdirSync(join(fh, "projects"));
   writeFileSync(join(fh, "projects", "keep.md"), "keep");
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  const policyBytes = Buffer.from('{\n  "scope": "filehub",\n  "note": "user-owned"\n}\n');
+  writeFileSync(join(fh, ".jspace", "policy.json"), policyBytes);
   const before = "# 用户标题\n\n";
   const after = "\n\n# 用户自有说明\n";
   const oldBlock = "<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n\n旧契约\n<!-- JSPACE:FILEHUB:END -->";
@@ -174,11 +183,14 @@ test("V8 upgrade creates resources and updates only the managed block", () => {
   expect(r.lines.join("\n")).toContain("created directory");
   expect(existsSync(join(fh, "resources"))).toBe(true);
   expect(readFileSync(join(fh, "projects", "keep.md"), "utf-8")).toBe("keep");
+  expect(readFileSync(join(fh, ".jspace", "policy.json")).equals(policyBytes)).toBe(true);
   const updated = readFileSync(join(fh, "README.md"), "utf-8");
   expect(updated.startsWith(before)).toBe(true);
   expect(updated.endsWith(after)).toBe(true);
   expect(parseFilehubContractVersion(extractFilehubContractBlock(updated)!)).toBe(9);
   expect(filehubUpgrade(fh, fhDeps(wb), false).lines.join("\n")).toContain("no-op");
+  expect(readFileSync(join(fh, ".jspace", "policy.json")).equals(policyBytes)).toBe(true);
+  expect(readFileSync(join(fh, "projects", "keep.md"), "utf-8")).toBe("keep");
 });
 
 test("upgrade refuses resources symlinks, including dangling links, without changing README", () => {

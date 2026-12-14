@@ -23,6 +23,7 @@ import { sha256Of } from "../workspace/manifest.ts";
 import { beginBundleIngest, completeBundleIngest, prepareBundlePlan, recordBundleGbrainCheckpoint, recordBundleIndexCheckpoint, runCreatedBundleCopy } from "./bundle.ts";
 import { advanceIngest, beginIngest, completeIngest, completeRetryCommand, isCleanupPending, readJournal, readJournals, writeJournal, type IngestFileOps } from "./journal.ts";
 import { resolveAssetOwner } from "./owner.ts";
+import { requireReadableFilehubPolicy } from "../filehub/policy.ts";
 
 export interface IngestBeginArgs {
   file: string; target: string; slug: string; ownerKind: IngestOwnerKind; ownerId: string;
@@ -319,6 +320,7 @@ async function ensureGbrainStep(
 
 export async function ingestRun(root: string, args: IngestRunArgs, deps: IngestRunDeps = {}): Promise<CmdResult> {
   const gbrain = deps.gbrain ?? realGbrain(), sleepMs = deps.sleepMs ?? defaultSleep, fh = filehubRoot(root);
+  requireReadableFilehubPolicy(fh);
   const allowExternal = args.allowExternalSource === true, json = args.json === true;
   const plan = prepareValidatedPlan(root, fh, args, allowExternal);
   const inbox = confinedWithin(join(fh, "_inbox"), fh);

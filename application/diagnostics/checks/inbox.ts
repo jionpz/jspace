@@ -10,6 +10,7 @@ import { readEnvelopes } from "../../pending/envelope.ts";
 import { FILEHUB_CONTRACT_VERSION, inspectFilehubContractBlock, parseFilehubContractVersion } from "../../registry/filehub-block.ts";
 import { countInbox, inboxBlockersPath, locateInbox, readInboxBlockers } from "../../registry/inbox.ts";
 import { ACTIVITY_SCAN_BUDGET, DOMAIN_DORMANT_DAYS, lastActivityMs, newActivityScanBudget, PROJECT_STALE_DAYS, pushCapped } from "./shared.ts";
+import { readFilehubPolicy } from "../../filehub/policy.ts";
 
 export type WorkbenchReads = ReturnType<typeof readWorkbenchState>;
 
@@ -123,6 +124,8 @@ export function checkFilehubContract(reads: WorkbenchReads): RegistryDiagnostic[
   try { isLink = lstatSync(readme).isSymbolicLink(); } catch { isLink = false; }
 
   const warn = (msg: string) => diags.push({ severity: "warning", code: "filehub.contract_stale", path: `filehub.${fhRoot}`, message: msg });
+  const policy = readFilehubPolicy(fhRoot);
+  if (policy.status === "invalid") diags.push({ severity: "error", code: "filehub.policy.invalid", path: `filehub.${fhRoot}/.jspace/policy.json`, message: `filehub policy invalid (${policy.issues.map((i) => `${i.path}: ${i.message}`).join("; ")}); repair policy.json before adding assets` });
   if (missing) warn(`filehub README missing: ${readme}; run "${UPGRADE_HINT} ${fhRoot} --dry-run"`);
   else if (unreadable || text === null) warn(`filehub README unreadable: ${readme}`);
   else if (isLink) warn(`filehub README is a symlink: ${readme}; replace with regular file before "${UPGRADE_HINT}"`);
