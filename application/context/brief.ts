@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
-import { classifyMemoryPage, sanitizeTaskLeaf } from "../../core/contracts/memory.ts";
+import { sanitizeTaskLeaf } from "../../core/contracts/memory.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
 import { fail } from "../../core/shared/errors.ts";
 import { sha256Of } from "../../core/shared/hash.ts";
@@ -16,6 +16,8 @@ import { readEnvelopes } from "../pending/envelope.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { readInboxBlockers } from "../registry/inbox.ts";
 import { matchProjectFromCwd } from "../registry/project-cwd.ts";
+import { belongsToProject, isActionablePending } from "./collect.ts";
+import { contextPageClass } from "./project-states.ts";
 
 export interface BriefArgs { project?: string; task?: string; handoff?: boolean; verifyHandoff?: string; json?: boolean; }
 export interface BriefDeps { gbrain?: GbrainDeps; cwd?: string; nowIso?: string; }
@@ -141,26 +143,43 @@ export async function collectProjectBrief(
 ): Promise<ProjectBriefData> {
   const reads = readWorkbenchState(root), hubProj = reads.hub.status === "ok" ? reads.hub.value.projects.find((p) => p.id === projectId) : undefined;
   const boundPaths = resolveBoundPaths(root, projectId, hubProj?.domain);
-  let stateCard: ProjectBriefData["stateCard"] = { status: "absent" };
-  const got = await gbrain.getPage(`project/${projectId}/state`);
-  if (got.ok) {
-    stateCard = {
-      status: "present",
-      revision: got.page.revision,
-      contentSha256: sha256Of(got.page.content),
-      ...parseStateCard(got.page.content),
-    };
-  } else if (got.code !== "not_found") {
-    stateCard = { status: "unavailable", detail: `${got.code}: ${got.message}` };
+  const blockers: string[] = [], pending = new Set<string>();
+  try {
+    const envRead = readEnvelopes(root);
+    for (const e of envRead.records) {
+      if (!isActionablePending(e) || !belongsToProject(e.slug, projectId)) continue;
+      pending.add(e.slug);
+      blockers.push(`pending(${e.status}): ${e.slug} [${e.id}]`);
+    }
+    if (envRead.issues.length > 0) blockers.push(`pending(damaged): ${envRead.issues.length} damaged envelope(s)`);
+  } catch (err) {
+    blockers.push(`pending(unreadable): ${err instanceof Error ? err.message : String(err)}`);
   }
+
+  // A pending replacement is not a verified result, and the previous revision is not current.
+  const readCurrent = async (slug: string) => {
+    if (pending.has(slug)) return { status: "unavailable", detail: "pending write; current revision unverified" } as const;
+    if (hubProj?.status === "archived") return { status: "unavailable", detail: "project archived" } as const;
+    const got = await gbrain.getPage(slug);
+    if (!got.ok) return got.code === "not_found"
+      ? { status: "absent" } as const
+      : { status: "unavailable", detail: `${got.code}: ${got.message}` } as const;
+    const kind = contextPageClass(got.page);
+    if (kind !== "canonical") return { status: "unavailable", detail: `${kind} page` } as const;
+    return { status: "present", page: got.page } as const;
+  };
+  const got = await readCurrent(`project/${projectId}/state`);
+  const stateCard: ProjectBriefData["stateCard"] = got.status === "present"
+    ? { status: "present", revision: got.page.revision, contentSha256: sha256Of(got.page.content), ...parseStateCard(got.page.content) }
+    : got;
 
   let taskCheckpoint: ProjectBriefData["taskCheckpoint"] | undefined;
   if (opts.task?.trim()) {
     const leaf = sanitizeTaskLeaf(opts.task);
     if (!leaf) fail(`invalid --task id: ${opts.task}`);
     const cpSlug = `records/project/${projectId}/${leaf}`;
-    const cpRes = await gbrain.getPage(cpSlug);
-    if (cpRes.ok) {
+    const cpRes = await readCurrent(cpSlug);
+    if (cpRes.status === "present") {
       const parsed = parseMarkdown(cpRes.page.content);
       const summary = parsed.body.trim().split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).slice(0, 3).join(" ");
       taskCheckpoint = {
@@ -170,10 +189,8 @@ export async function collectProjectBrief(
         revision: cpRes.page.revision,
         summary: summary.length > 260 ? `${summary.slice(0, 260)}…` : summary,
       };
-    } else if (cpRes.code === "not_found") {
-      taskCheckpoint = { taskId: opts.task.trim(), slug: cpSlug, status: "absent" };
     } else {
-      taskCheckpoint = { taskId: opts.task.trim(), slug: cpSlug, status: "unavailable", detail: `${cpRes.code}: ${cpRes.message}` };
+      taskCheckpoint = { taskId: opts.task.trim(), slug: cpSlug, ...cpRes };
     }
   }
 
@@ -189,7 +206,7 @@ export async function collectProjectBrief(
 
   let noteReadErrors = 0;
   for (const r of inv.rows
-    .filter((x) => x.slug.startsWith(pDec) || x.slug.startsWith(pLes) || x.slug.startsWith(pRec))
+    .filter((x) => !pending.has(x.slug) && (x.slug.startsWith(pDec) || x.slug.startsWith(pLes) || x.slug.startsWith(pRec)))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, 10)) {
     const p = await gbrain.getPage(r.slug);
@@ -197,7 +214,7 @@ export async function collectProjectBrief(
       if (p.code !== "not_found") noteReadErrors++;
       continue;
     }
-    if (classifyMemoryPage(r.slug, [...p.page.tags, ...parseMarkdown(p.page.content).tags]) !== "canonical") continue;
+    if (contextPageClass(p.page) !== "canonical") continue;
     const kind: BriefNote["kind"] = r.slug.startsWith(pDec) ? "decision" : r.slug.startsWith(pLes) ? "lesson" : "record";
     recentNotes.push({
       slug: r.slug,
@@ -211,7 +228,6 @@ export async function collectProjectBrief(
   }
 
   let assets: CurrentRow[] = [];
-  const blockers: string[] = [];
   if (noteReadErrors > 0) blockers.push(`unverified: ${noteReadErrors} decision/lesson page(s) failed to load`);
   if (inventoryCoverage.status !== "complete") blockers.push(`inventory(${inventoryCoverage.status}): ${inventoryCoverage.detail ?? "incomplete"}`);
 
@@ -219,17 +235,6 @@ export async function collectProjectBrief(
   if (fh) {
     const idx = join(fh, hubProj?.asset_rel_path ?? `projects/${projectId}`, "index.md");
     if (existsSync(idx)) assets = parseOwnerIndex(readFileSync(idx, "utf-8")).current;
-  }
-  try {
-    const envRead = readEnvelopes(root);
-    for (const e of envRead.records) {
-      if ((e.status === "staged" || e.status === "terminal_failed") && (e.slug.startsWith(`project/${projectId}/`) || e.slug.startsWith(`assets/${projectId}/`))) {
-        blockers.push(`pending(${e.status}): ${e.slug} [${e.id}]`);
-      }
-    }
-    if (envRead.issues.length > 0) blockers.push(`pending(damaged): ${envRead.issues.length} damaged envelope(s)`);
-  } catch (err) {
-    blockers.push(`pending(unreadable): ${err instanceof Error ? err.message : String(err)}`);
   }
   try {
     const br = readInboxBlockers(root);

@@ -1,3 +1,4 @@
+import { utimesSync } from "node:fs";
 // application/automation/state.test.ts — structured runs + incidents state.
 // Run: bun test application/automation/state.test.ts
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -145,4 +146,15 @@ test("cronFailures tolerates dangling evidence run ids after prune", () => {
   expect(res.exitCode).toBe(1);
   expect(res.lines.join("\n")).toContain(RUN_A);
   expect(() => cronFailures(root)).not.toThrow();
+});
+
+test("same-second run records sort by persistence, not random UUID or directory order", () => {
+  const first = "ffffffff-ffff-4fff-8fff-ffffffffffff", retry = "00000000-0000-4000-8000-000000000000";
+  const instant = "2026-08-04T120000";
+  writeRun(root, "nightly", run(first, "failed", instant));
+  writeRun(root, "nightly", run(retry, "ok", instant));
+  const dir = join(root, ".jspace", "state", "runs", "nightly");
+  utimesSync(join(dir, `${first}.json`), 100, 100);
+  utimesSync(join(dir, `${retry}.json`), 101, 101);
+  expect(lastRun(root, "nightly")?.id).toBe(retry);
 });

@@ -85,9 +85,13 @@ const LEGACY_SKILL_ALIASES: Record<string, Record<string, { skill: string; entry
   "workbench-retro": { weekly: { skill: "weekly-review", entrypoint: "retro" } },
 };
 
-export function compileSkillTarget(target: CronSkillTarget, wbRoot: string, ctx: SkillTargetContext): SkillTargetResult {
+export function canonicalSkillTarget(target: CronSkillTarget): CronSkillTarget {
   const alias = LEGACY_SKILL_ALIASES[target.skill]?.[target.entrypoint];
-  const resolved = alias ? { ...target, ...alias } : target;
+  return alias ? { ...target, ...alias } : target;
+}
+
+export function compileSkillTarget(target: CronSkillTarget, wbRoot: string, ctx: SkillTargetContext): SkillTargetResult {
+  const resolved = canonicalSkillTarget(target);
   const entry = ctx.skillsManifest.workbench.find((s) => s.name === resolved.skill);
   if (!entry) {
     return { ok: false, fix: `run jspace update (unknown skill ${resolved.skill} in cron target)` };

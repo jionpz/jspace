@@ -204,8 +204,15 @@ export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GB
         ...(opts.offset !== undefined ? { offset: opts.offset } : {}),
       }, opts.timeoutMs);
       if (!r.ok) return r;
+      const coverage = isRecord(r.value) && isRecord(r.value.coverage) ? r.value.coverage : null;
+      if (coverage && (coverage.degraded === true || (typeof coverage.state === "string" && coverage.state !== "complete"))) {
+        return failure("schema_error", "list_pages returned incomplete coverage");
+      }
       const rows = parseListRows(r.value);
       if (rows === null) return failure("schema_error", "list_pages returned an invalid row set");
+      if (isRecord(r.value) && r.value.truncated === true && rows.length < limit) {
+        return failure("schema_error", "list_pages was truncated without a usable continuation");
+      }
       const filled = rows.length >= limit;
       if (sort === "updated_desc") {
         const nextOffset = filled ? (opts.offset ?? 0) + rows.length : undefined;

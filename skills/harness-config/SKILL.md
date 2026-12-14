@@ -1,60 +1,50 @@
 ---
 name: harness-config
-description: "机器级多-harness 全局治理:检测已装 harness,维护单一事实源 ~/.agents/AGENTS.md,把各 harness 全局入口接到它,并只读核对会话级配置。Use when 配置 harness/统一多-harness 入口/全局治理缺失。Do NOT use for 单个工作台首配(→jspace-use)或旧项目收编(→jspace-adopt)。"
+description: "检查或统一这台机器上多个 AI 客户端的全局行为规则入口（~/.agents/AGENTS.md）。用于跨项目规则漂移，不是工作台 MCP、hooks、模型、凭据或项目级规则配置。"
 triggers:
-  - "configure harness"
-  - "harness config"
-  - "global governance"
-  - "multi-harness"
-  - "wire harness"
-  - "agent memory setup"
+  - "统一多客户端全局规则"
+  - "检查机器级 AGENTS 入口"
+  - "全局治理规则漂移"
+  - "link global harness instructions"
+  - "audit machine-wide agent rules"
 ---
 
-# harness-config — 机器级多 Harness 全局治理
-
-为本机所有已安装 AI harness 建立统一的静态全局治理入口（`~/.agents/AGENTS.md`）。本 skill 为 **`scope: global`** 机器级技能，由 `jspace workspace skills install` 同步到 `~/.agents/skills/`，不随单个工作台物化。
+# harness-config：机器级静态规则（scope: global）
 
 ## 触发 / 非目标
 
-- 用：新机器首次统一多个 harness 入口、`~/.agents/AGENTS.md` 缺失或漂移、或只读核对各 harness 全局入口。
-- 不用：单个工作台的 gbrain/filehub/cron 首配 → `jspace-use`；旧目录收编 → `jspace-adopt`。
+“每个项目都要沿用同一条规则”才涉及用户级入口。“只有这个工作台没有上下文”先查工作台接线，不动全局文件。
 
 ## 输入与前置
 
-- 运行检测脚本 `bash "$SKILL_DIR/scripts/detect.sh"` 识别本机已装与仅残余配置的 harness。
-- 修改全局入口或合并已有用户全局规则前，必须展示操作清单并获得用户确认。
+明确目标宿主与检查或修改范围。先展示拟变更文件、现有差异及可能影响的其他客户端，再按确认的清单写入。全局源的一行修改可能影响所有引用者。
 
 ## 权威引用
 
-- 本 skill 内：`references/governance.md`（`~/.agents/AGENTS.md` 骨架模板与三大必填治理主题）与 `references/harnesses.md`（各 harness 全局入口路径与接线方案）。
-- 工作台内按需只读核对当前工作台 `.jspace/skills/jspace-use/references/harnesses.md`（仅 cwd 处于工作台时）。
+按 `references/harnesses.md` 区分可核验入口、手工入口及未知支持；确需起草共享规则时再读 `references/governance.md`。
 
 ## 写集
 
-- `~/.agents/AGENTS.md`（全局治理唯一事实源）
-- 各已装 harness 的用户级入口指针（symlink、`@import` 或规则指针文件，由 `references/harnesses.md` 定义）。
-- **不写**：本 skill 自身安装目录、`~/.claude.json` 等会话级 MCP/hooks 配置文件与密钥。
+检查只读。获批后仅写 `~/.agents/AGENTS.md`、指定宿主的用户级指针和必要备份。不写项目规则、技能安装目录、MCP、hooks、模型配置或密钥。
 
 ## 输出
 
-- 检测清单（已装 / config-only / 未装）、执行前对比与操作后逐 harness 验证结论（`linked / imported / merged / skipped`）。
+按宿主列出检测状态、实际入口、冲突、改动和验证级别；区分“指向正确”和“运行中确实采用”。
 
 ## 主流程
 
-1. **检测**：执行 `bash "$SKILL_DIR/scripts/detect.sh"`，并运行 `jspace doctor --dir .` 查看全局 skill 或治理告警。
-2. **确立单一事实源**：若 `~/.agents/AGENTS.md` 缺失，基于 `references/governance.md` 创建（含「安全与隐私红线」「决策原则」「维护约定」）；已有规则时非破坏合并，不覆盖用户个性化规则。
-3. **接线全局入口**：仅对已装 harness 按 `references/harnesses.md` 建立 symlink 或引用；若原入口为非空手工文件，备份或合并后再接指针。
-4. **只读核对会话级 wiring**：若当前处于 JSpace 工作台，提示可用 `jspace workspace harness wire --harness <x> --dir .` 完成项目侧 gbrain 接线，但本 skill 不代改会话级配置文件。
+1. 用 `bash "$SKILL_DIR/scripts/detect.sh"` 检测，`$SKILL_DIR` 指本技能目录。核对真实配置根、链接目标和高优先级覆盖文件。`config_only`、`not_found` 不自行接线。仅在已有工作台内可辅查 `jspace doctor --dir .`；只问现状到此为止。
+2. 对照共享源找差异。能用一个入口引用就不复制多份规则。原文件有用户内容时提出保留或合并方案，不能把单宿主约定未经允许推广到全机。
+3. 获批后先备份，按宿主能力建立引用。若共享源不存在，核准文本后再创建；已正确连接则不重写。
 
 ## 完成证据
 
-- 读回 `~/.agents/AGENTS.md` 与所有已装 harness 入口指向一致，无悬空 symlink。
+读回共享文本和每个获准入口，解析链接目的地并排除悬空、自引用及覆盖冲突。没有宿主实际加载证据就标“运行未验证”。
 
 ## 失败与恢复
 
-- `skills.global_missing`：运行 `jspace workspace skills install`，禁止手工拷贝替代。
-- symlink 权限受限（如 Windows 未开开发者模式）：按 `references/harnesses.md` 降级为 `@import` 或显式引用行，禁止强制覆盖。
+权限不足、覆盖文件生效、宿主不支持该接法或目标变动时保留原配置，标注未接线原因。仅恢复本次有备份且确认未再改动的文件。缺少全局技能不自动安装。
 
 ## 转交
 
-- 单个工作台初始化/诊断/harness MCP wiring → `jspace-use` | 旧目录整体收编 → `jspace-adopt`
+一个工作台的接线或运维 → `jspace-use`；将旧目录变成工作台 → `jspace-adopt`。独立客户端设置由该客户端处理，不扩大到其他宿主。

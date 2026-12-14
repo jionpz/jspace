@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GbrainDeps, GbrainPageResult } from "../../core/contracts/gbrain.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
-import { stageEnvelope } from "../pending/envelope.ts";
+import { stageEnvelope, writeEnvelope } from "../pending/envelope.ts";
 import { rememberMemory } from "../memory/remember.ts";
 import { parseStateCard } from "../gbrain/project-state-cards.ts";
 import { projectBrief, verifyHandoffFile, verifyHandoffText } from "./brief.ts";
@@ -266,4 +266,127 @@ test("parseStateCard extracts execution section and strips wikilink aliases", ()
   expect(parsed.what).toBe("Line one. Line two.");
   expect(parsed.execution).toBe("Keel repo.");
   expect(parsed.related).toEqual(["beta"]);
+});
+
+test("a staged task replacement blocks just that checkpoint, including its copy in recent notes", async () => {
+  const gbrain = fakeGbrain();
+  const args = { kind: "record", task: "Roll_Out", project: "orbit" } as const;
+  await rememberMemory(wb, { ...args, body: "Obsolete checkpoint" }, { gbrain });
+  await rememberMemory(wb, { ...args, task: "other", body: "Other checkpoint" }, { gbrain });
+  const pending = await rememberMemory(wb, { ...args, body: "Private staged text", json: true }, {
+    gbrain: { ...gbrain, putPage: async () => ({ ok: false, code: "lock", message: "busy" }) },
+    sleepMs: async () => {},
+  });
+  expect(pending.data).toMatchObject({ outcome: "staged_pending", slug: "records/project/orbit/checkpoint-roll-out" });
+  stageEnvelope(wb, {
+    producer: "test", slug: "records/project/orbit-plus/checkpoint-roll-out",
+    content: "Unrelated project", intent: "create", contentOrigin: "inferred",
+  });
+
+  const brief = await projectBrief(wb, { json: true, task: args.task }, { gbrain, cwd: repoDir });
+  expect(brief.data).toMatchObject({
+    taskCheckpoint: { status: "unavailable", detail: expect.stringContaining("pending") },
+    blockers: [expect.stringContaining("pending(staged): records/project/orbit/checkpoint-roll-out")],
+  });
+  const packet = (await projectBrief(wb, { handoff: true, task: args.task }, { gbrain, cwd: repoDir })).lines.join("\n");
+  expect(packet).not.toContain("Obsolete checkpoint");
+  expect(packet).not.toContain("Private staged text");
+  expect(packet).toContain("Other checkpoint");
+  expect(verifyHandoffText(packet).valid).toBe(true);
+  const other = await projectBrief(wb, { json: true, task: "other" }, { gbrain, cwd: repoDir });
+  expect(other.data).toMatchObject({ taskCheckpoint: { status: "present", summary: "Other checkpoint" } });
+});
+
+test("inactive and weekly pages never become live state or checkpoint through a direct read", async () => {
+  const stateSlug = "project/orbit/state", taskSlug = "records/project/orbit/checkpoint-test";
+  for (const tag of ["status:superseded", "status:deprecated", "status:archived", "weekly"]) {
+    const gbrain: GbrainDeps = {
+      ...fakeGbrain(),
+      listPages: async () => ({ ok: true, rows: [{ slug: taskSlug, updatedAt: "2026-12-09" }] }),
+      getPage: async (slug) => ({
+        ok: true,
+        page: {
+          slug, revision: "stale", contentHash: "h",
+          tags: slug === stateSlug ? [tag] : [],
+          content: slug === stateSlug ? "## 现在到哪了\nOLD STATE" : "---\ntags: [knowledge, " + tag + "]\n---\nOLD TASK",
+        },
+      }),
+    };
+    const brief = await projectBrief(wb, { project: "orbit", json: true, task: "test" }, { gbrain });
+    expect(brief.data).toMatchObject({
+      stateCard: { status: "unavailable" }, taskCheckpoint: { status: "unavailable" }, recentNotes: [],
+    });
+    expect(JSON.stringify(brief.data)).not.toContain("OLD");
+  }
+});
+
+test.skipIf(process.platform === "win32")("real session-start CLI counts unresolved records only for this project and rejects inactive focus", () => {
+  writeFileSync(join(wb, ".jspace", "marker.json"), "{}");
+  const bin = join(wb, "fake-gbrain");
+  const page = { slug: "project/orbit/state", revision: "old", content_hash: "h", tags: ["status:archived"], content: "## 现在到哪了\nStale direct read" };
+  writeFileSync(bin, [
+    "#!/bin/sh",
+    'case "$2" in',
+    "  list_pages) echo '[]' ;;",
+    "  get_page) printf '%s\\n' '" + JSON.stringify(page) + "' ;;",
+    "  *) exit 1 ;;",
+    "esac",
+  ].join("\n"), { mode: 0o755 });
+  // Match the staged body, not "private" in a macOS /private/var workbench path.
+  const privateBody = "Private checkpoint payload";
+  for (const [i, status] of (["staged", "terminal_failed", "acked", "applied"] as const).entries()) {
+    const env = stageEnvelope(wb, {
+      producer: "test", slug: "records/project/orbit/checkpoint-" + i, content: privateBody, intent: "create", contentOrigin: "inferred",
+    });
+    writeEnvelope(wb, { ...env, status });
+  }
+  stageEnvelope(wb, {
+    producer: "test", slug: "records/project/orbit-plus/checkpoint-other", content: privateBody, intent: "create", contentOrigin: "inferred",
+  });
+  const run = Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "../../cli/main.ts"), "context", "session-start", "--plain", "--dir", wb], {
+    cwd: repoDir, env: { HOME: wb, PATH: process.env.PATH, GBRAIN_BIN: bin },
+  });
+  expect(run.exitCode).toBe(0);
+  const out = run.stdout.toString();
+  expect(out).toContain('<focused-project id="orbit">');
+  expect(out).toContain("资产索引: 1 项 | pending: 2");
+  expect(out).not.toContain("Stale direct read");
+  expect(out).not.toContain(privateBody);
+  expect(out).not.toContain("记忆读取失败");
+});
+
+test.skipIf(process.platform === "win32")("session-start CLI withholds profiles and knowledge awaiting replacement", () => {
+  writeFileSync(join(wb, ".jspace", "marker.json"), "{}");
+  const bin = join(wb, "fake-gbrain");
+  const candidates = ["profile/changing", "profile/stable", "knowledge/work/changing", "knowledge/work/stable"];
+  const rows = candidates.map((slug) => ({ slug, updated_at_iso: "2026-12-12T00:00:00Z" }));
+  const literals = candidates.map((slug) => {
+    const content = slug.endsWith("/changing") ? "Obsolete material" : "Still current";
+    const page = { slug, revision: "rev1", content_hash: "h", tags: [], content };
+    return `    *${slug}*) printf '%s\\n' '${JSON.stringify(page)}' ;;`;
+  });
+  writeFileSync(bin, [
+    "#!/bin/sh",
+    'case "$2" in',
+    "  list_pages) printf '%s\\n' '" + JSON.stringify(rows) + "' ;;",
+    '  get_page) case "$3" in',
+    ...literals,
+    `    *) printf '%s\\n' '{"code":"page_not_found"}'; exit 1 ;;`,
+    "  esac ;;",
+    "  *) exit 1 ;;",
+    "esac",
+  ].join("\n"), { mode: 0o755 });
+  for (const slug of ["profile/changing", "knowledge/work/changing"]) {
+    stageEnvelope(wb, { producer: "test", slug, content: "Uncommitted material",
+      intent: "replace", expectedRevision: "rev1", contentOrigin: "inferred" });
+  }
+  const run = Bun.spawnSync([process.execPath, "run", join(import.meta.dir, "../../cli/main.ts"), "context", "session-start", "--plain", "--dir", wb], {
+    cwd: repoDir, env: { HOME: wb, PATH: process.env.PATH, GBRAIN_BIN: bin },
+  });
+  expect(run.exitCode).toBe(0);
+  const out = run.stdout.toString();
+  expect(out).toContain("偏好: stable");
+  expect(out).toContain("近期沉淀: knowledge/work/stable");
+  expect(out).not.toContain("Obsolete material");
+  expect(out).not.toContain("Uncommitted material");
 });

@@ -5,7 +5,7 @@
 ## 检查 1：会话写回比例与来源诚实度
 
 - 使用 keyset 分页遍历窗口内更新页，逐页 `get_page(include_content:true)`（列表行不算证据）。
-- 排除 `atoms/*`、`extracts/*` 与 `weekly` 投影页；扣除带 `activity:maintenance` 的纯维护写入，统计 `source:session` 与 `source:cron` 实得业务写回次数。
+- 排除 `atoms/*`、`extracts/*` 与 `weekly` 投影页；扣除带 `activity:maintenance` 的纯维护写入，统计 `source:session` 与 `source:cron` 的业务更新页数，不是写入次数。M7 再排除 `project/jspace*`、`knowledge/{agent-harness,ai-infra,tools}*` 工具页。无来源或双来源单列，不凑达标。
 - 若存在无头写入标为 `source:session` 或人工写回长期为 0，列为 high 级告警。
 
 ## 检查 2：资产本体与索引一致性
@@ -15,9 +15,9 @@
 
 ## 检查 3：cron 与 pending 队列健康
 
-- 结合 `jspace cron list --json`、`jspace cron failures --json` 与 `.jspace/state/pending/` 检查。
-- `enabled: false` 的公式任务标 `deferred`，不将「手动 cron run 成功」误判为「已自动调度」。
-- 对连续超时或 `terminal_failed` 的 pending 给出血肉证据（run id / reason / error）。
+- 结合 `jspace cron list --json`、`jspace cron failures --json` 与 `jspace workspace pending list --json` 检查。
+- `enabled: false` 的预置任务标 `deferred`，不将「手动 cron run 成功」误判为「已自动调度」。
+- 对连续超时或 `terminal_failed` 的 pending 给出可核查证据（run id / reason / error）。
 
 ## 检查 4：周期边界与命名纪律
 
@@ -32,7 +32,7 @@
 ## 检查 6：往期建议闭环追踪
 
 - 读取上期 `records/retro/<prev-Monday>` 的建议清单（`open | in_progress | resolved | dropped`）。
-- 连续两周未关闭的 high 项自动升级提醒，但 `retro` 只输出分级建议表，不越权修改业务文件。
+- 连续两周未关闭的 high 项在本次报告内升级优先级，但 `retro` 只输出分级建议表，不越权修改业务文件。
 
 ## 建议分级格式
 

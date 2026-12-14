@@ -9,6 +9,7 @@ import { readMaterializedJournal } from "../../application/workspace/journal.ts"
 import { diffBundle } from "../../application/workspace/manifest.ts";
 import { cronFailures, cronLogDir, cronStatus } from "../../application/automation/status.ts";
 import { resolveFilehubRoot } from "../../application/registry/filehub-lookup.ts";
+import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { schedulerAdapter } from "../../adapters/scheduler/index.ts";
 import { cronHarnessNames } from "../../adapters/harness/registry.ts";
 import { cronIsInstalledForRoot, schedulerEnv, workbenchTagFor } from "../scheduler.ts";
@@ -57,7 +58,7 @@ const cronRunSpec: CommandSpec = {
     { name: "--dir", takesValue: true, metavar: "DIR", help: "workbench root (default: current directory)" },
     { name: "--harness", takesValue: true, metavar: "HARNESS", help: `override the cron's harness (${CRON_HARNESSES.join(" | ")})` },
   ],
-  handler: (ctx, args) => cronRun(ctx.root, { cronId: s(args.id), dryRun: b(args.dryRun), timeoutSec: optS(args.timeout) === undefined ? undefined : Number(s(args.timeout)), force: b(args.force), harnessOverride: optS(args.harness) }, { platform: process.platform, filehubRoot: resolveFilehubRoot, logDir: cronLogDir, now: Date.now, skillsManifest: SKILLS_MANIFEST, bundleManifest: BUNDLE_MANIFEST, readFile: readFileOrNull, diffBundle, readMaterializedJournal }),
+  handler: (ctx, args) => cronRun(ctx.root, { cronId: s(args.id), dryRun: b(args.dryRun), timeoutSec: optS(args.timeout) === undefined ? undefined : Number(s(args.timeout)), force: b(args.force), harnessOverride: optS(args.harness) }, { platform: process.platform, filehubRoot: resolveFilehubRoot, logDir: cronLogDir, now: Date.now, skillsManifest: SKILLS_MANIFEST, bundleManifest: BUNDLE_MANIFEST, readFile: readFileOrNull, diffBundle, readMaterializedJournal, weeklyBrain: realGbrain() }),
 };
 
 export const cronSpec: CommandSpec = {

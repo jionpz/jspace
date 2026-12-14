@@ -8,11 +8,14 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnProcess } from "../../adapters/process/spawn.ts";
 import { cronRun, type ExecuteDeps } from "./execute.ts";
 import { localDate } from "../time.ts";
-import { lastRun } from "./runs.ts";
+import { lastRun, writeRun } from "./runs.ts";
 import { readIncidents } from "./incidents.ts";
 import type { DistributionManifestV1 } from "../../core/contracts/distribution.ts";
+import { weeklyPeriod } from "../../core/contracts/weekly-period.ts";
+import { sha256Of } from "../../core/shared/hash.ts";
 import type { SkillsManifestV1 } from "../../core/contracts/skills.ts";
 
 const SKILLS: SkillsManifestV1 = { schema_version: 1, workbench: [], global: [] };
@@ -364,4 +367,127 @@ test.skipIf(process.platform === "win32")("run record startedAt is the START ins
   // child beyond the old one-second upper bound.
   expect(readFileSync(rec.outputLog, "utf-8")).toMatch(/^duration_sec: [2-9][0-9]*$/m);
   expect(rec.outputLog).toContain(rec.startedAt); // filename == the run's instant
+});
+
+function weeklyDeps(mode: "report" | "retro" | "consolidate", useLegacyAlias = false) {
+  const now = new Date(2026, 11, 14, 8).getTime();
+  const period = weeklyPeriod(new Date(now), { lastComplete: true });
+  const id = `official-${mode}`, filehub = join(root, "filehub");
+  const old = mode === "report" ? "weekly-report" : mode === "consolidate" ? "memory-consolidate" : "workbench-retro";
+  const target = { kind: "skill", skill: useLegacyAlias ? old : "weekly-review", entrypoint: useLegacyAlias ? "weekly" : mode, input: "Review this week" };
+  writeFileSync(join(root, ".jspace", "cron.json"), JSON.stringify({
+    schema_version: 1, crons: [{ id, schedule: "0 9 * * 1", harness: "claude", enabled: true, preventSleep: false, target }],
+  }));
+  // Run a real child on every OS; keep the multiline prompt after -- so Bun
+  // receives Claude's -p as data rather than evaluating it as JavaScript.
+  const spawn: typeof spawnProcess = (argv, opts) => spawnProcess([
+    process.execPath, "-e", String.raw`
+      const prompt = process.argv[process.argv.indexOf("-p") + 1];
+      const week = prompt.match(/week_start=(\d{4}-\d{2}-\d{2})/)?.[1];
+      if (!week) process.exit(1);
+      console.log("weekly-harness-ran:" + week);
+    `, "--", ...argv.slice(1),
+  ], opts);
+  return {
+    cronId: id, period, filehub,
+    base: {
+      platform: process.platform, spawn,
+      now: () => now, filehubRoot: () => filehub, readFile: () => "# weekly-review",
+      skillsManifest: { schema_version: 1, global: [], workbench: [{ name: "weekly-review", scope: "workbench", version: "1", entrypoints: ["report", "retro", "consolidate"] }] } as SkillsManifestV1,
+    },
+  };
+}
+
+test("official weekly prose-without-artifact is a failed run, not a same-day success", async () => {
+  const { cronId, period, base } = weeklyDeps("report", true);
+  const dep = deps({ ...base, weeklyBrain: {
+    getPage: async () => ({ ok: false, code: "not_found", message: "missing" }),
+    listPages: async () => ({ ok: true, rows: [] }),
+  } });
+  const preview = await run({ cronId, dryRun: true }, dep);
+  expect(preview.lines[1]).toContain(`week_start=${period.week_start}`);
+  const first = await run({ cronId }, dep);
+  expect(first.exitCode).toBe(1);
+  expect(first.lines.join("\n")).toContain("weekly evidence unverified");
+  const record = lastRun(root, cronId)!;
+  expect(record.status).toBe("failed");
+  expect(record.exit).toBe(0);
+  expect(readFileSync(record.outputLog, "utf-8")).toContain(`weekly-harness-ran:${period.week_start}`);
+  const second = await run({ cronId }, dep);
+  expect(second.exitCode).toBe(1);
+  expect(second.lines.join("\n")).not.toContain("already succeeded");
+});
+
+test("weekly report requires matching file, GBrain digest and owner index", async () => {
+  const { cronId, period, filehub, base } = weeklyDeps("report");
+  const report = `---\nweek_start: ${period.week_start}\nobserved_through: ${period.observed_through}\ncoverage: complete\n---\n# Weekly evidence\n`;
+  const basename = `${period.week_start}-周报.md`, owner = join(filehub, "areas", "周报");
+  mkdirSync(owner, { recursive: true });
+  writeFileSync(join(owner, basename), report);
+  const dep = deps({ ...base, weeklyBrain: {
+    getPage: async (slug) => ({
+      ok: true, page: { slug, revision: "r1", contentHash: "unused", tags: ["asset", "weekly", "source:cron"],
+        content: `---\nrel_path: areas/周报/${basename}\nsource_sha256: ${sha256Of(report)}\n---\nReport pointer\n` },
+    }),
+    listPages: async () => ({ ok: true, rows: [] }),
+  } });
+  expect((await run({ cronId }, dep)).exitCode).toBe(1);
+  writeFileSync(join(owner, "index.md"), `| ${basename} | document | ${period.week_start} | assets/周报/${period.week_start} |\n`);
+  expect((await run({ cronId }, dep)).lines.join("\n")).toContain("weekly evidence verified");
+  writeFileSync(join(owner, basename), report + "mismatched file");
+  expect((await run({ cronId, force: true }, dep)).exitCode).toBe(1);
+  expect(readIncidents(root).records.some((incident) => incident.cronId === cronId && incident.status === "open")).toBe(true);
+  writeFileSync(join(owner, basename), report);
+  expect((await run({ cronId }, dep)).lines.join("\n")).toContain("weekly evidence verified");
+  expect(readIncidents(root).records.every((incident) => incident.status === "resolved")).toBe(true);
+  expect(lastRun(root, cronId)?.status).toBe("ok");
+});
+
+test("retro cannot verify a page with the wrong cutoff or session provenance", async () => {
+  const { cronId, period, base } = weeklyDeps("retro");
+  let observed = period.window_start, source = "source:cron", coverage = "complete";
+  const dep = deps({ ...base, weeklyBrain: {
+    getPage: async (slug) => ({ ok: true, page: { slug, revision: "r2", contentHash: "unused", tags: ["weekly", "retro", source],
+      content: `---\nweek_start: ${period.week_start}\nobserved_through: ${observed}\ncoverage: ${coverage}\n---\nObserved note\n` } }),
+    listPages: async () => ({ ok: true, rows: [] }),
+  } });
+  expect((await run({ cronId }, dep)).exitCode).toBe(1);
+  observed = period.observed_through;
+  source = "source:session";
+  expect((await run({ cronId }, dep)).exitCode).toBe(1);
+  source = "source:cron";
+  coverage = "partial";
+  expect((await run({ cronId }, dep)).exitCode).toBe(1);
+  coverage = "complete";
+  expect((await run({ cronId }, dep)).lines.join("\n")).toContain("weekly evidence verified");
+});
+
+test("missing consolidation is no-op only with independent empty-window evidence", async () => {
+  const { cronId, period, base } = weeklyDeps("consolidate");
+  let failed = true, firstUpdate = period.window_start;
+  const dep = deps({ ...base, weeklyBrain: {
+    getPage: async () => ({ ok: false, code: "not_found", message: "missing" }),
+    listPages: async () => failed
+      ? { ok: false, code: "timeout", message: "late" }
+      : { ok: true, rows: [{ slug: "project/sample/state", updatedAt: firstUpdate }] },
+  } });
+  expect((await run({ cronId }, dep)).exitCode).toBe(1);
+  failed = false;
+  expect((await run({ cronId }, dep)).exitCode).toBe(1);
+  firstUpdate = period.window_end_exclusive;
+  expect((await run({ cronId }, dep)).lines.join("\n")).toContain("no consolidation record required");
+});
+
+test("a failed same-day repeat is retried even after the weekly artifact is repaired", async () => {
+  const { cronId, period, base } = weeklyDeps("retro");
+  const recorded = { schema_version: 1 as const, cronId, startedAt: `${localDate()}T120000`, exit: 0, timedOut: false, outputLog: "fixture.md", batchChanged: true };
+  writeRun(root, cronId, { ...recorded, status: "ok", id: "00000000-0000-4000-8000-000000000000" });
+  writeRun(root, cronId, { ...recorded, startedAt: `${localDate()}T120001`, status: "failed", id: "ffffffff-ffff-4fff-8fff-ffffffffffff" });
+  expect(lastRun(root, cronId)?.status).toBe("failed");
+  const dep = deps({ ...base, weeklyBrain: {
+    getPage: async (slug) => ({ ok: true, page: { slug, revision: "r2", contentHash: "unused", tags: ["weekly", "source:cron"],
+      content: `---\nweek_start: ${period.week_start}\nobserved_through: ${period.observed_through}\ncoverage: complete\n---\nObserved note\n` } }),
+    listPages: async () => ({ ok: true, rows: [] }),
+  } });
+  expect((await run({ cronId }, dep)).lines.join("\n")).toContain("weekly evidence verified");
 });

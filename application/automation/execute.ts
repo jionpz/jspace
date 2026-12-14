@@ -8,22 +8,25 @@ import { DEFAULT_TIMEOUT_SEC, type CronDefinition } from "../../core/contracts/c
 import type { DistributionManifestV1 } from "../../core/contracts/distribution.ts";
 import type { RunFailureReason, RunStatus } from "../../core/contracts/run-record.ts";
 import type { SkillsManifestV1 } from "../../core/contracts/skills.ts";
+import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
+import { weeklyPeriod } from "../../core/contracts/weekly-period.ts";
 import { fail } from "../../core/shared/errors.ts";
 import type { CmdResult } from "../commands/command.ts";
 import { isFile, skillRel, skillRoot } from "../fs.ts";
 import { acquireLockWithClock } from "../lock.ts";
 import { localDate, localStamp } from "../time.ts";
-import { loadCrons, resolveCronPrompt, type SkillTargetContext } from "./definitions.ts";
+import { canonicalSkillTarget, loadCrons, resolveCronPrompt, type SkillTargetContext } from "./definitions.ts";
 import { classifyFailure } from "./failure.ts";
-import { openOrUpdate, resolveIncidents } from "./incidents.ts";
+import { openOrUpdate, readIncidents, resolveIncidents } from "./incidents.ts";
 import { lastRun, writeRun } from "./runs.ts";
+import { verifyWeeklyEvidence, type WeeklyMode } from "./weekly-evidence.ts";
 
 const LOG_TRUNCATE_BYTES = 64_000, LOG_KEEP = 30, LOCK_STALE_MS_PER_TIMEOUT_SEC = 2000;
 
 export interface RunTiming { startedAt: string; durationSec: number; }
 interface RunOutcome {
   exit: number; status: RunStatus; timedOut: boolean; stalled: boolean; forced: boolean;
-  batchChanged: boolean; reason?: RunFailureReason; preventSleep?: PreventSleepOutcome; output: string; timing: RunTiming;
+  batchChanged: boolean; reason?: RunFailureReason; verification?: string; preventSleep?: PreventSleepOutcome; output: string; timing: RunTiming;
 }
 export interface ExecuteDeps {
   platform: string;
@@ -36,6 +39,8 @@ export interface ExecuteDeps {
   diffBundle: (root: string, manifest: DistributionManifestV1, deps: { readFile: (p: string) => string | null; recorded: Record<string, { sha256: string }> }) => { rel: string; action: string }[];
   readMaterializedJournal: (root: string) => { files: Record<string, { sha256: string }> } | null;
   harnessBin?: string;
+  spawn?: typeof spawnProcess;
+  weeklyBrain?: Pick<GbrainDeps, "getPage" | "listPages">;
 }
 export interface CronRunOptions { cronId: string; dryRun: boolean; timeoutSec?: number; force: boolean; harnessOverride?: string; }
 
@@ -65,6 +70,7 @@ function recordRun(root: string, opts: CronRunOptions, argv: string[], o: RunOut
     `# cron ${opts.cronId}`, `time: ${o.timing.startedAt}`, `duration_sec: ${o.timing.durationSec}`, `command: ${argv.join(" ")}`,
     `exit: ${o.exit}`, `status: ${o.status}`, `timed_out: ${o.timedOut}`, `stalled: ${o.stalled}`, `forced_resolve: ${o.forced}`,
     ...(o.preventSleep === "unavailable" ? ["prevent_sleep: unavailable (guard binary missing — run was NOT protected from idle sleep)"] : []),
+    ...(o.verification ? [`weekly_verification: ${o.verification}`] : []),
     `reason: ${o.reason ?? "none"}`, `batch_log_changed: ${o.batchChanged}`, "---", o.output.slice(0, LOG_TRUNCATE_BYTES),
   ].join("\n"), "utf-8");
   const files = existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith(".md")).sort() : [];
@@ -89,9 +95,23 @@ export async function cronRun(root: string, opts: CronRunOptions, deps: ExecuteD
   const harness = opts.harnessOverride ?? cron.harness;
   assertHarnessSupportsTools(harness, cron.tools);
   assertHarnessSupportsModel(harness, cron.model);
-  const argv = harnessArgv(harness, resolveCronPrompt(cron, root, skillCtx), deps.platform, deps.harnessBin, cron.tools, cron.model);
+  const target = cron.target ? canonicalSkillTarget(cron.target) : undefined;
+  const weeklyMode = target?.skill === "weekly-review" &&
+    (target.entrypoint === "report" || target.entrypoint === "consolidate" || target.entrypoint === "retro")
+    ? target.entrypoint satisfies WeeklyMode : undefined;
+  const period = weeklyMode ? weeklyPeriod(new Date(deps.now()), { lastComplete: true }) : undefined;
+  const prompt = resolveCronPrompt(cron, root, skillCtx) + (period
+    ? `\n本次只处理 ${weeklyMode}，固定 week_start=${period.week_start}、observed_through=${period.observed_through}。进程输出不是完成凭据，按该入口的产物与读回契约验收。`
+    : "");
+  const argv = harnessArgv(harness, prompt, deps.platform, deps.harnessBin, cron.tools, cron.model);
   if (opts.dryRun) return { lines: [`jspace: dry-run: would run in ${root}:`, `  $ ${argv.join(" ")}`] };
-  if (!opts.force && todaySuccess(root, opts.cronId)) return { lines: [`jspace: ok: cron ${opts.cronId} already succeeded today, skipping`] };
+  if (!opts.force && todaySuccess(root, opts.cronId)) {
+    // Revalidate before treating older same-day records as authoritative.
+    const unresolved = weeklyMode && readIncidents(root).records.some((incident) => incident.cronId === opts.cronId && incident.status !== "resolved");
+    if (!weeklyMode || !period || (!unresolved && (await verifyWeeklyEvidence(weeklyMode, period, deps.filehubRoot(root), deps.weeklyBrain)).verified)) {
+      return { lines: [`jspace: ok: cron ${opts.cronId} already succeeded today, skipping`] };
+    }
+  }
 
   const lockPath = join(root, ".jspace", "logs", "cron", `${opts.cronId}.lock`);
   mkdirSync(join(lockPath, ".."), { recursive: true });
@@ -100,7 +120,7 @@ export async function cronRun(root: string, opts: CronRunOptions, deps: ExecuteD
   try {
     const { isInboxTask, batchLog, batchBefore } = validateInboxGuard(cron, root, deps.filehubRoot(root));
     const startedAt = localStamp(), startedAtMs = Date.now();
-    const spawned = await spawnProcess(argv, {
+    const spawned = await (deps.spawn ?? spawnProcess)(argv, {
       cwd: root, platform: deps.platform, timeoutMs: timeoutSec * 1000, stallMs: stallSec > 0 ? stallSec * 1000 : undefined,
       env: cronSpawnEnv(deps.platform, harness), preventSleep: cron.preventSleep !== false,
     });
@@ -112,21 +132,28 @@ export async function cronRun(root: string, opts: CronRunOptions, deps: ExecuteD
       else batchChanged = false;
     }
     const batchStale = isInboxTask && !batchChanged;
-    const status: RunStatus = !exitOk || batchStale ? "failed" : !spawned.output.trim() ? "suspect" : "ok";
+    const weeklyEvidence = exitOk && weeklyMode && period
+      ? await verifyWeeklyEvidence(weeklyMode, period, deps.filehubRoot(root), deps.weeklyBrain)
+      : undefined;
+    const weeklyUnverified = weeklyEvidence?.verified === false;
+    const status: RunStatus = !exitOk || batchStale || weeklyUnverified ? "failed"
+      : !weeklyEvidence && !spawned.output.trim() ? "suspect" : "ok";
     const reason = classifyFailure({ exit: spawned.exit, timedOut: spawned.timedOut, stalled: spawned.stalled, batchStale, output: spawned.output });
     const { runId, logPath } = recordRun(root, opts, argv, {
       exit: spawned.exit, status, timedOut: spawned.timedOut, stalled: spawned.stalled, forced: spawned.forced,
       ...(spawned.preventSleep !== undefined ? { preventSleep: spawned.preventSleep } : {}),
-      batchChanged, ...(reason !== undefined ? { reason } : {}), output: spawned.output, timing,
+      batchChanged, ...(reason !== undefined && !weeklyEvidence?.verified ? { reason } : {}),
+      ...(weeklyEvidence ? { verification: `${weeklyEvidence.verified ? "verified" : "unverified"}: ${weeklyEvidence.detail}` } : {}),
+      output: spawned.output, timing,
     }, deps);
 
     if (status !== "ok") {
-      const failureClass = !exitOk ? "failed" : batchStale ? "batch-stale" : "suspect";
+      const failureClass = !exitOk || weeklyUnverified ? "failed" : batchStale ? "batch-stale" : "suspect";
       openOrUpdate(root, opts.cronId, failureClass, runId);
-      return { exitCode: status === "failed" ? 1 : 0, lines: [`jspace: ${failureClass}${reason ? ` [${reason}]` : ""}: cron ${opts.cronId} (exit ${spawned.exit}); log ${logPath}`] };
+      return { exitCode: status === "failed" ? 1 : 0, lines: [`jspace: ${failureClass}${reason ? ` [${reason}]` : ""}: cron ${opts.cronId} (exit ${spawned.exit}); log ${logPath}`, ...(weeklyUnverified ? [`weekly evidence unverified: ${weeklyEvidence.detail}`] : [])] };
     }
     resolveIncidents(root, opts.cronId);
-    return { lines: [`jspace: ok: cron ${opts.cronId} (exit ${spawned.exit}); log ${logPath}`] };
+    return { lines: [`jspace: ok: cron ${opts.cronId} (exit ${spawned.exit}); log ${logPath}`, ...(weeklyEvidence?.verified ? [`weekly evidence verified: ${weeklyEvidence.detail}`] : [])] };
   } finally {
     lock.release();
   }

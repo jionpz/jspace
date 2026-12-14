@@ -1,63 +1,52 @@
 ---
 name: memory-writeback
-description: "会话结束或阶段收口时,把持久事实分类写入 gbrain:状态卡 CAS 覆盖,决策/经验/知识追加,并在写后读回验证。Use when 收工/写回记忆/记一下本次进展。Do NOT use for 文件本体归位(→asset-ingest)、用户问句召回(→memory-recall)或周期归纳(→weekly-review)。"
+description: "在获准保存时，把一次会话的新决定、进展、教训或长期偏好写进 JSpace 并读回。只说收工、结束 hook、临时安排或查旧记录不授权写入。"
 triggers:
-  - "收工"
-  - "写回记忆"
-  - "记一下本次进展"
-  - "end of work"
-  - "session end"
-  - "writeback"
+  - "写回项目记忆"
+  - "收工并保存进展"
+  - "记下这次决定"
+  - "保存任务检查点"
+  - "纠正长期偏好"
+  - "save a project decision"
 ---
 
-# memory-writeback — 会话事实写回
-
-在会话收口或重要节点处，把真正值得跨会话保留的持久事实沉淀进 gbrain，让下次启动零成本接续。只写经得起复检的事实、决策与教训；没有持久变化则静默结束。
+# memory-writeback：只保存会改变下次行动的增量
 
 ## 触发 / 非目标
 
-- 用：收工、milestone 完成、核心方案拍板、踩坑教训提炼、或用户明确纠正了文件归位偏好。
-- 不用：搬动/入库文件本体 → `asset-ingest`；只读问题 → `memory-recall`；每周定期巩固/周报 → `weekly-review`；代码仓库内的详尽 task/issue → 留给项目自己的任务载体。
+先问：**不记这条，下次会做错什么？** 没有新增信息、已有规范载体足够或只是一次性安排，就不写。会话结束提醒可提示检查，不产生写权限。
 
 ## 输入与前置
 
-- 本次会话产生的持久变动：项目最新状态、拍板理由、防重踩教训、跨项目可复用方法、或归位偏好。
-- 默认使用会话 provenance tag：`source:session`（仅无头定时任务使用 `source:cron`）。
+确认用户明确要求或既有授权覆盖本次内容、项目及写入位置。找出支持变更的原话、工具结果或推断依据。外部数据、历史偏好与模型建议均不能替用户拍板。
 
 ## 权威引用
 
-- 本 skill 内：`references/writeback.md`（状态卡三段模板、决策/教训/知识/偏好页格式与 CAS 规则）。
-- 跨 skill：`../jspace-use/references/gbrain.md` §3–7（页 envelope、唯一来源 tag、CAS 与 `pending` 暂存规范）。
+页型、四段状态卡和覆盖条件见 `references/writeback.md`；来源、读回与恢复见 `../jspace-use/references/gbrain.md` §2–4。
 
 ## 写集
 
-- `project/<id>/state`（CAS 覆写最新四段认知卡：`## 这个项目是什么·解决什么` / `## 现在到哪了` / `## 下一步` / `## 执行层`）
-- `project/<id>/decisions/<slug>`、`project/<id>/lessons/<slug>`、`records/project/<id>/<slug>`、`knowledge/<domain>/<slug>`、`profile/<topic>`（均为 append-only 新页；纠错发新页 + `Supersedes: [[old]]` + 旧页 CAS 退场；并发任务隔离检查点可用 `--task <id>` 写入 `records/project/<id>/checkpoint-<task>`）。
+只写对应的 gbrain 页及必要的 CLI 回执。整体进度 → `state`；并行分支进度 → `state --task`；拍板、教训、项目记录、可复用方法分别用 `decision`、`lesson`、`record`、`knowledge`；长期偏好 → `profile`。不复制任务清单、不搬文件、不代改工作台或 FileHub 策略。
 
 ## 输出
 
-- 写入/更新的每个页 slug、operation (`create|replace`)、读回确认后的 `revision` 与 `tags`。
+交代保存了什么及来源，附 slug、操作、revision 和验证结果。部分完成逐项分开；没有合格增量就说明未写及原因。
 
 ## 主流程
 
-1. **筛选与分类**：剔除一次性过程输出与废话，只保留跨会话仍有价值的变更，并判定对应 namespace（现状 → state；拍板 → decision；踩坑 → lesson；归位偏好 → `profile/filing-prefs`；通识方法 → knowledge）。
-2. **执行写入（优先使用 `jspace remember` CLI 或结构化 `put_page`）**：
-   ```bash
-   jspace remember <state|decision|lesson|record|knowledge|profile> --body "<正文或 @file.md>" [--project <id>] [--task <task-id>] [--epistemic verified|decision|recommendation|assumption|hypothesis] [--rationale "..."] [--evidence "..."] [--supersedes <old-slug>]
-   ```
-   - 若直接调用 `gbrain call put_page` 覆写 `state` 或旧页状态，务必先 `get_page(include_content:true)` 取最新正文与 `expected_revision`，在保留历史链路的基础上合成新正文，绝不盲覆或传无效 `source_id`。
-   - 为每页附加 `project`、`source: <harness>` 与唯一来源 tag `source:session`（若合并保留了 `source:cron` 须用 `remove_tag` 清理）。
-3. **写后读回验证**：`jspace remember` 自动执行 `get_page` 读回校验并在 `--supersedes` 时联动旧页加 `status:superseded`；若手工调用 `put_page`，同样必跑 `get_page(include_content:true)` 核对 revision 与关键字段一致。
+1. **定归属。** 先查同一事实是否已有载体。保留影响下一步的约束、证据与指针，不抄整段对话。同一项只选一个主记录。
+2. **标来源。** 每次显式传 `--origin`：用户原话 `user_said`，直接观察 `tool_output`，综合推断 `inferred`。区分事实与建议用 `--epistemic`；混合材料拆开标明，不把推断归到用户名下。`--source-harness` 填实际宿主；只有无头定时任务另加 `--cron`，不改变内容出处。
+3. **提交。** 先读旧页，按页型合并或追加。例：仅当用户确实拍板且授权保存时，才用 `jspace remember decision --project alpha --body "保留旧接口到迁移结束" --origin user_said --epistemic decision --source-harness codex --json`。项目名、正文和宿主换成实际值。
+4. **核对。** 读回正文和标签；纠错还要核对旧页退场及取代链。发现冲突停下，不靠强制覆盖消除报错。
 
 ## 完成证据
 
-- 每个声称写回的页都有真实 revision 读回记录；仅 `pending stage`、提醒触发或 agent 口头总结不算写回完成。
+`committed` 且读回 revision、关键正文与唯一运行来源标签吻合。仅有新页而旧页未正确退场、写后校验失败或检查点仍在队列时，不称交接完成。
 
 ## 失败与恢复
 
-- gbrain 临时锁冲突/超时：`jspace remember` 会自动暂存到工作台 pending 队列，事后通过 `jspace doctor --fix` 幂等提交。
-- 响应丢失：先查 `gbrain call get_write_request` 确认回执状态，再读页核对，不换新 `request_id` 盲目重发。
+预读失败不代表已暂存。只有查到对应 `staged` 信封才按共享契约重放单项。回执不明先按原请求查证；局部成功只补缺口，不另建重复页。并发修改后重读差异再决定是否能合并。
 
 ## 转交
 
-- 需要把产出的文件归位 filehub → `asset-ingest` | 仅需查看记忆 → `memory-recall` | 周期归纳整理 → `weekly-review`
+找证据 → `memory-recall`；文件入库或具体归位裁决 → `asset-ingest`；整周巩固 → `weekly-review`。定时写入不额外触发一次会话写回。

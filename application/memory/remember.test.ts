@@ -359,3 +359,91 @@ test("--supersedes marks existing old page as status:superseded via CAS and bloc
   expect((res.data as { supersededOld?: { status: string } }).supersededOld?.status).toBe("marked");
   expect(parseMarkdown(pages.get("project/alpha/decisions/old")!.content).tags).toContain("status:superseded");
 });
+
+test("profile collisions preserve prior preferences unless explicitly replaced against the latest revision", async () => {
+  const { deps, pages, putCalls } = statefulGbrain();
+  const args = { kind: "profile", slug: "profile/filing-prefs", json: true } as const;
+  const body = "Keep prior rule.\nKeep unrelated rule.";
+  await rememberMemory(wb, { ...args, body }, { gbrain: deps });
+  const conflict = await rememberMemory(wb, { ...args, body: "New rule." }, { gbrain: deps });
+  expect(conflict.exitCode).toBe(1);
+  expect(conflict.data).toMatchObject({ outcome: "conflict", existingRevision: "rev-1" });
+  expect(putCalls).toHaveLength(1);
+  expect(pages.get(args.slug)!.content).toContain(body);
+  const unreviewed = await rememberMemory(wb, { ...args, body: "Unreviewed replacement.", allowReplace: true }, { gbrain: deps });
+  expect(unreviewed.data).toMatchObject({ outcome: "conflict", reason: expect.stringContaining("--expected-revision") });
+  const stale = await rememberMemory(wb, { ...args, body: "Stale merged draft.", allowReplace: true, expectedRevision: "rev-older" }, { gbrain: deps });
+  expect(stale.data).toMatchObject({ outcome: "conflict", existingRevision: "rev-1" });
+  expect(putCalls).toHaveLength(1);
+  const update = await rememberMemory(wb, { ...args, body: body + "\nNew rule.", allowReplace: true, expectedRevision: "rev-1" }, { gbrain: deps });
+  expect(update.data).toMatchObject({ status: "committed", intent: "replace" });
+  expect(putCalls[1]!.expectedRevision).toBe("rev-1");
+});
+
+test("remember does not claim successful readback or retire a prior decision for ambiguous provenance", async () => {
+  for (const cron of [true, false]) {
+    const { deps, putCalls } = statefulGbrain();
+    const get = deps.getPage;
+    const old = "project/alpha/decisions/previous";
+    await rememberMemory(wb, { kind: "decision", project: "alpha", slug: old, body: "Earlier" }, { gbrain: deps });
+    deps.getPage = async (slug) => {
+      const res = await get(slug);
+      if (res.ok && slug !== old) res.page.tags = [cron ? "source:session" : "source:cron"];
+      return res;
+    };
+    const res = await rememberMemory(wb, {
+      kind: "decision", project: "alpha", body: "Updated", cron, supersedes: old, json: true,
+    }, { gbrain: deps });
+    expect(res.exitCode).toBe(1);
+    expect(res.data).toMatchObject({ outcome: "partial", reason: expect.stringContaining("provenance") });
+    expect(putCalls).toHaveLength(2);
+  }
+});
+
+test("origin, source harness and cron mode are independent; readback must match the requested write", async () => {
+  for (const variant of ["valid", "wrong-origin", "wrong-body", "wrong-slug", "missing-routing", "wrong-receipt"]) {
+    const { deps, pages } = statefulGbrain();
+    const get = deps.getPage, put = deps.putPage;
+    deps.putPage = async (input) => {
+      expect(input.contentOrigin).toBe("inferred");
+      const res = await put(input);
+      return res.ok && variant === "wrong-receipt" ? { ...res, requestId: "other" } : res;
+    };
+    deps.getPage = async (slug) => {
+      const res = await get(slug);
+      if (!res.ok) return res;
+      res.page.tags = ["source:cron", "extra"];
+      res.page.origin = variant === "wrong-origin" ? "cli:put_page:user_said" : "cli:put_page:inferred";
+      if (variant === "wrong-body") res.page.content = res.page.content.replace("Tentative", "Stale");
+      if (variant === "wrong-slug") res.page.slug = "knowledge/other/entry";
+      if (variant === "missing-routing") res.page.content = "Tentative";
+      return res;
+    };
+    const slug = "knowledge/work/entry";
+    const res = await rememberMemory(wb, {
+      kind: "knowledge", slug, body: "Tentative", sourceHarness: "codex", origin: "inferred", cron: true, json: true,
+    }, { gbrain: deps });
+    expect(parseMarkdown(pages.get(slug)!.content).fields).toMatchObject({ source: "codex", content_origin: "inferred" });
+    if (variant === "valid") {
+      expect(res.data).toMatchObject({ status: "committed", tags: expect.arrayContaining(["knowledge", "extra", "source:cron"]) });
+    } else {
+      expect(res.exitCode).toBe(1);
+      expect(res.data).toMatchObject({ status: "partial" });
+    }
+  }
+});
+
+test("a recovery receipt without a revision cannot adopt a previous page revision", async () => {
+  const g = statefulGbrain({
+    putErrors: [{ code: "write_pending", message: "busy" }],
+    getWriteRequestOverride: async (requestId) => ({ ok: true, receipt: { requestId, state: "committed" } }),
+  });
+  const slug = "project/alpha/state";
+  g.pages.set(slug, { revision: "previous", content: VALID_STATE_BODY, tags: ["project", "source:session"] });
+  const result = await rememberMemory(wb, { kind: "state", project: "alpha", body: VALID_STATE_BODY, json: true }, {
+    gbrain: g.deps, sleepMs: async () => {},
+  });
+  expect(result.exitCode).toBe(1);
+  expect(result.data).toMatchObject({ status: "partial" });
+  expect(g.putCalls).toHaveLength(1);
+});

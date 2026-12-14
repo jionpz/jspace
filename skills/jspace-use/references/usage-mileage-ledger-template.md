@@ -1,23 +1,29 @@
 # M7 使用里程台账模板
 
-> 复制本模板内容到独立验收文档记录真实使用证据（详见 `references/usage-mileage.md`）。禁止造假字段或以 `rehearsal` 冒充系统自然触发。
+按 `references/usage-mileage.md` 只填可复查证据；正式台账留在本机，不改模板。缺证据记 unknown 或 partial，不把演练写成自然触发。
 
-```markdown
-# JSpace M7 Usage Mileage Ledger
+- 工作台 id / filehub / 会话宿主 / cron 宿主 / 本地时区：
+- 起点日与 W0：
+- 纪律：来源真实、维护另计、taxonomy freeze、retro 未越权。
 
-- workbench_id: <marker.workbench_id>
-- harness: <claude | grok | opencode | pi | cursor>
-- start_date: YYYY-MM-DD
+## R1：workbench-retro 无头首跑
 
-## R1: 自然定时触发证据 (Inbox Tidy / Weekly Review)
-| 日期 | cron_id | 目标 Monday | observed_through | 输出 slug / log | doctor 状态变化 | 备注 |
-|---|---|---|---|---|---|---|
-
-## R2: 连续两周 source:session 占比取证 (仅计非 maintenance 现行写回)
-| 周次 (Monday) | session 页数 (净业务) | cron 页数 (净业务) | 占比 | 核对命令输出摘要 |
-|---|---|---|---|---|
-
-## R3: 真实项目跨会话接续与 Recall Accuracy
-| 日期 | 项目 id | 恢复耗时 | 关键问题 / 召回答案 | 出处 slug + filehub 原件核对 | 结论 (pass/fail) |
+| 类型 | 日期 / 目标周一 / observed_through | exit 与日志 | retro slug、revision、标签与正文 | doctor 前后差异 | 结论 |
 |---|---|---|---|---|---|
-```
+| rehearsal | | | | | |
+| 自然触发（可选，另证） | | | | | |
+
+## R2：连续两个完整周各有业务会话更新页
+
+| 周次 | 本地窗口 / observed_through | session 净业务页 | cron 净业务页 | 工具 / 维护 / 缺失或冲突标签 | 逐页取证与 retro slug | 覆盖度 / 结论 |
+|---|---|---|---|---|---|---|
+| W1 | | | | | | |
+| W2 | | | | | | |
+
+## R3：近两周资产闭环或显式可见的延期
+
+| 日期 | 本体 / 索引 | 指针 slug / revision / rel_path 读回 | 结论或 deferred 理由及可见位置 |
+|---|---|---|---|
+| | | | |
+
+总判定：逐腿列证据位置、未决项及效力范围。延期不等于已经入库。

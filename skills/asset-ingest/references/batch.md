@@ -1,31 +1,17 @@
-# asset-ingest — 批量模式细则 (`batch`)
+# 批量整理收件箱（batch）
 
-两遍走法处理 `<filehub>/_inbox/`：第一遍确定性文件零提问入库，第二遍列短清单由人工定夺（无头模式跳过第二遍，留在 `_inbox/`）。
+## 第一遍：逐项判定
 
-## 1. 预检与定位
+1. 从 `jspace project inbox status --json` 的实际清单取输入数。忽略点文件、常驻 `README.md` / `AGENTS.md` 和带 `.skip-inbox-tidy` 的目录。对 `archived/source_retained` 只列为保留，不重新归档、阻塞或清理。旧阻塞仅当 `freshness` 为 `current` 才能沿用，其他情况重新核实。
+2. 类型、来源、可见范围与 owner 唯一时按主流程预览、入库、逐项核验。无头示例：`jspace add ./报价.pdf --to project:alpha --retain-source --cron --origin inferred --json`。用实际源路径；需要保留源件又无法保证时停止该项。
+3. 只有在获准写阻塞记录、且确属 inbox 顶层条目时，才用 `jspace project inbox block <entry> --reason owner_ambiguous --missing "需要确认项目"`；来源无法确认时原因用 `source_unverified`。有 pending 则记下 id，别把它计作已归档；独立条目可以继续。
 
-- 读取 `jspace project inbox status --json`（排除点文件、`README.md`、`AGENTS.md`、`.skip-inbox-tidy` 标记目录及已确认的 `archived/source_retained`）。
-- 只有 `freshness === "current"` 的阻塞可复用旧结论；`stale` / `unknown` 须重判。
-- 先读目标 owner `index.md` 与 `gbrain call get_page '{"slug":"profile/filing-prefs","include_content":true}'` 获取历史归位偏好。
+## 第二遍：只处理未决项
 
-## 2. 第一遍：确定性零提问
+人工会话合并列出有歧义的文件和可选归属。无头不提问，保留原件并记缺口，不设永久规则。新证据解决了阻塞，获准后用 `jspace project inbox retry <entry>` 清除该项旧记录再重判。
 
-同时满足「类型明确 + 归属唯一 + `get_page` 无重名 + 命名可定」的文件，准备 `page.md` 后逐份执行：
+## 结束：核对批次日志
 
-```bash
-jspace add "<src>" --to <owner> --page-file page.md
-```
+实际批次（非只读预览）每次都向 `<filehub>/.jspace-logs/inbox-batch.md` 追加带时间戳的结果；未注册时记录失败到工作台 `.jspace/logs/inbox-batch.md`，不代为创建或注册 filehub。缺少新日志可能触发 `batch_stale`。
 
-`--to` 显式指定为 `project:<id>`、`area:<id>` 或 `resource:<id>`。裸 `<id>` 仅在它唯一对应一个 owner 时可用；若同一 id 对应多个 owner kind，先解决归属歧义再入库，因为 gbrain slug `assets/<owner>/...` 不包含 owner kind。`resource:<id>` 的 owner 是 `<filehub>/resources/<id>/`，且须有 `index.md`。`archive/` 是已归档资料的存放位置，不用于新入库。
-
-- 单份原子入库；锁冲突会自动落工作台 pending 队列（不越过 checkpoint），其余文件继续处理。
-- 遇归属模糊或来源未核实：立即执行 `jspace project inbox block <entry> --reason owner_ambiguous|source_unverified --missing "<gap>" [--candidates ...]`，绝不猜目标。
-
-## 3. 第二遍与阻塞解除（仅人工会话）
-
-- 汇总模糊清单一次让用户选：跳过 / 改归属 / 改命名 / 升版本（写 `-vN` 新页 + `Supersedes: [[old]]`）/ 跳过重复。
-- 补齐证据后先 `jspace project inbox retry <entry>` 清缓存，再重新判断。
-
-## 4. 无头批次日志（必做防 `batch_stale`）
-
-**每次批量或无头运行结束前，必须向 `<filehub>/.jspace-logs/inbox-batch.md`（未注册 filehub 时 `.jspace/logs/inbox-batch.md`）追加一条时间戳记录**（即使 `_inbox/` 为空或 0 filed 也写 `input=0, filed=0, status=no-op`），包含成功/阻塞/跳过/失败计数、逐项结果与 `archived/source_retained` 清单。
+每个输入只记一个结果，分别统计 filed、referenced、duplicate、blocked、pending、skipped、failed，标明逐项原因与源件留存。真空收件箱才是 `input=0, filed=0, status=no-op`；三件全跳过是 `input=3, filed=0, skipped=3`；读不到清单就写 `input=unknown` 和失败原因，不能填零。
