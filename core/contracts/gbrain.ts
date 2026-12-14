@@ -136,6 +136,8 @@ export type GbrainPutResult =
       requestId: string;
       state: string;
       revision: string;
+      /** Actual page identity, when the backend exposes it. */
+      slug?: string;
       operation?: string;
       outcome?: string;
     }
