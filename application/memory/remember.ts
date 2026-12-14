@@ -202,6 +202,7 @@ async function markSuperseded(gbrain: GbrainDeps, input: GbrainPutInput): Promis
   if (stripFrontmatter(page.content) !== stripFrontmatter(input.content)) mismatches.push("body");
   if (statuses.length !== 1 || statuses[0] !== "status:superseded") mismatches.push("status");
   if (priorContentOrigin(page, parsed) !== input.contentOrigin) mismatches.push("content origin");
+  if (parsed.fields.source !== parseMarkdown(input.content).fields.source) mismatches.push("source harness");
   return mismatches.length
     ? { reason: `superseded tag readback mismatch: ${mismatches.join(", ")}` }
     : { revision: receipt.revision };

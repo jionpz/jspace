@@ -482,8 +482,8 @@ test("--supersedes never reports marked for a mismatched old-page receipt", asyn
 });
 
 test("--supersedes requires verified old-page identity, body, status and origin after marking", async () => {
-  for (const variant of ["unreadable", "slug", "revision", "body", "missing-tag", "competing-tag", "header", "backend"]) {
-    const { deps } = priorDecision("content_origin: inferred");
+  for (const variant of ["unreadable", "slug", "revision", "body", "missing-tag", "competing-tag", "header", "backend", "harness"]) {
+    const { deps } = priorDecision("content_origin: inferred\nsource: codex");
     const get = deps.getPage;
     deps.getPage = async (slug) => {
       const result = await get(slug);
@@ -497,6 +497,7 @@ test("--supersedes requires verified old-page identity, body, status and origin 
       if (variant === "competing-tag") page.tags = ["status:active"];
       if (variant === "header") page.content = page.content.replace("content_origin: inferred", "content_origin: tool_output");
       if (variant === "backend") page.origin = "cli:put_page:tool_output";
+      if (variant === "harness") page.content = page.content.replace("source: codex", "source: other");
       return result;
     };
     const res = await rememberMemory(wb, correction, { gbrain: deps });
