@@ -231,7 +231,8 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
     const error = writeSlugError(flag, value);
     if (error) fail(error);
   }
-  const gbrain = deps.gbrain ?? realGbrain(), cwd = deps.cwd ?? root, dateStr = deps.nowDate ?? localDate();
+  const gbrain = deps.gbrain ?? realGbrain(undefined, undefined, undefined, { requirePageIdentity: true });
+  const cwd = deps.cwd ?? root, dateStr = deps.nowDate ?? localDate();
   const sleepMs = deps.sleepMs ?? defaultSleep, json = args.json === true;
   const parsedInput = parseMarkdown(resolveBodyInput(args.body, cwd));
   let bodyText = parsedInput.body.trim();
