@@ -668,10 +668,12 @@ test("usage report summarizes metrics cleanly and marks < 14 days as inconclusiv
   expect(data.answered).toBe(1);
   expect(data.recallAccuracy).toBe(1);
   expect(rep.data).toMatchObject({
+    answerEventsPerAdmission: 1, answerableRate: 1,
     readbackVerified: 1, readbackTotal: 1, recallMetricScope: "immediate_readback",
     trialAcceptance: "not_measured", nextSessionRecall: "not_measured",
   });
   expect(rep.lines.join("\n")).toContain("Morning Note baseline");
+  expect(rep.lines.join("\n")).toContain("Answer events: 1 (per admission=1)");
 });
 
 test("report separates memory activity from FileHub and empty or future days; a scan is not an answer", () => {

@@ -19,7 +19,7 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "templates/filehub/README.md", sha256: "49f325476834249784c3fef08e57ce9d969a70b108700e55cd9cafd2262796a5", ownership: "managed" },
   { path: "skills/jspace-use/SKILL.md", sha256: "0789cec817303131cf378c304d4c2f776e08f2d9d2fe09623b3672057d6d0aa7", ownership: "seed" },
   { path: "skills/jspace-use/agents/openai.yaml", sha256: "1b9eac16dc410163ce46c6d3135b983036172c1b62cfd51f89d3282d36bf7502", ownership: "seed" },
-  { path: "skills/jspace-use/references/gbrain.md", sha256: "5cfde79490f6edf606ac99b2cc9d189226345111196221174eef912af94a8ec7", ownership: "seed" },
+  { path: "skills/jspace-use/references/gbrain.md", sha256: "1eaad3c288fefa431efb4e9fb3e45d9a688ccee74d5ae5720339a59e55e58022", ownership: "seed" },
   { path: "skills/jspace-use/references/governance.md", sha256: "f4031a86f7994cf0eb93250ea401d498fb554f71deb82bb99940953cb17818f0", ownership: "seed" },
   { path: "skills/jspace-use/references/harnesses.md", sha256: "dc355511623a3e0b20540e252b590e6e5fec57dfc41043346f65218d3f12ece3", ownership: "seed" },
   { path: "skills/jspace-use/references/headless-ops.md", sha256: "ce38a824a59eb49208a3eca3622addfa3650de8e818eaf78cb4739cb093e98d4", ownership: "seed" },

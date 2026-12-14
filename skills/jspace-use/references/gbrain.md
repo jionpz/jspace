@@ -59,5 +59,5 @@ embed_skip: true                # 敏感资料或 embedding 不可达时按需�
   - `jspace memory-review config --enable --max-daily 0..5 --schedule-time 07:30`（默认 `enabled: false`，可随时 `--pause`、限定 `--allow-sources` / `--allow-projects` / `--exclude-topics`）。
   - `jspace memory-review queue [--source <id>] [--limit 1..5] [--scheduled] [--json]` 合并原生 Morning Note 与有界历史 canonical 扫描（排除孤立 `atoms/*`/`extracts/*`、`status:archived|superseded|deprecated` 与不同有效日期的合法历史快照），每日跨入口严格不超过 `maxDaily`（默认 5），零高价值候选不凑题。
   - `jspace memory-review answer --id <id> --action <correct|supplement|archive|defer|keep_disputed|dismiss> [--body "..."]` 执行结构化答复与写回：`correct` 对 append-only 页发新页 `Supersedes: [[old]]` 并 CAS 标旧页 `status:superseded`；`archive` 加 `status:archived` 标签。**严禁未授权 `delete`，严禁伪造 `user_confirmed`（审查写回只记 `user_said` 与人工回执）**；源页 revision 漂移则返回 `conflict` 不盲覆盖；写后必须经过 `get_page` 读回一致才标 `resolved`，瞬态失败转 pending 信封。
-  - `jspace memory-review reopen --id <id>` 重开已暂缓/关闭条目；`jspace memory-review report [--json]` 统计可回答率、纠错率、召回核验与覆盖度，样本不足 14 天时标注 `inconclusive`。
+  - `jspace memory-review reopen --id <id>` 重开已暂缓/关闭条目；`jspace memory-review report [--json]` 描述本地提问、答复事件和即时写后读回，不代表独立问题的可回答率或下次会话的召回效果。14 个样本日是统计口径，不是交付门槛，不要求启动试用或采集数据。
 - `partial` / `unknown` 如实暴露扫描或原生工具降级状态；仅通过真实终端/已验证 CLI 入口领取，不伪造未验证 BOT 推送。

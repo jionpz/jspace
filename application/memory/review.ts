@@ -1087,7 +1087,7 @@ export function buildMemoryReviewReport(root: string, today = localDate()): CmdR
   durations.sort((a, b) => a - b);
   const medianDurationMs = durations.length ? durations[Math.floor(durations.length / 2)]! : undefined;
   const avgCostUsd = costs.length ? Number((costs.reduce((s, c) => s + c, 0) / costs.length).toFixed(4)) : undefined;
-  const answerableRate = surfaced > 0 ? Number((answered / surfaced).toFixed(3)) : 0;
+  const answerEventsPerAdmission = surfaced > 0 ? Number((answered / surfaced).toFixed(3)) : 0;
   const recallAccuracy = recallTotal > 0 ? Number((recallVerified / recallTotal).toFixed(3)) : 0;
   const effectiveUpdates = corrected + supplemented + archived;
   const sampleDays = [...questionDates].filter((date) => responseDates.has(date)).length;
@@ -1103,7 +1103,8 @@ export function buildMemoryReviewReport(root: string, today = localDate()): CmdR
     nextSessionRecall: "not_measured",
     surfaced,
     answered,
-    answerableRate,
+    answerEventsPerAdmission,
+    answerableRate: answerEventsPerAdmission, // Legacy key: event ratio, not a distinct-question rate.
     effectiveUpdates,
     corrected,
     supplemented,
@@ -1131,7 +1132,7 @@ export function buildMemoryReviewReport(root: string, today = localDate()): CmdR
     `Active Memory Review Report (verdict: ${verdict}, sampleDays: ${sampleDays}/14)`,
     `  Local activity only: ${questionDates.size} memory question days, ${responseDates.size} non-deferred response days; sampleDays counts dates with both.`,
     "  This is not a release gate. Morning Note baseline, human usefulness and next-session recall are not measured.",
-    `  Surfaced: ${surfaced}, Answered: ${answered} (rate=${answerableRate}), Effective updates: ${effectiveUpdates} (correct=${corrected}, supplement=${supplemented}, archive=${archived})`,
+    `  Surfaced: ${surfaced}, Answer events: ${answered} (per admission=${answerEventsPerAdmission}), Effective updates: ${effectiveUpdates} (correct=${corrected}, supplement=${supplemented}, archive=${archived})`,
     `  Shared ledger duplicates suppressed: ${duplicatesRemoved}, Deferred: ${deferred}, Dismissed: ${dismissed}, Disputed: ${disputed}`,
     `  Immediate write readback: ${recallVerified}/${recallTotal}, Shared coverages: ${[...coverages].join(", ") || "none"}, Shared entrypoints: ${[...entrypoints].join(", ") || "none"}`,
   ];
