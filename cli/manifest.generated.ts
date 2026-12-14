@@ -40,7 +40,7 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "skills/memory-recall/references/memory-acceptance.md", sha256: "2c12b8583262c271f389aec5a210bcc618cc2c6c9b2052b2e27a0918ccd0e5b5", ownership: "seed" },
   { path: "skills/memory-recall/references/real-second-machine-protocol.md", sha256: "99620797a3fad68ca0d2b2981dd4dc06d35568433593057a42ff6f7d6c3890e1", ownership: "seed" },
   { path: "skills/memory-writeback/SKILL.md", sha256: "e7db7a122e2c2410ce4fa366786a3ac04ae386dd281c6bd90fc992481664a158", ownership: "seed" },
-  { path: "skills/memory-writeback/references/writeback.md", sha256: "baf0e0db95aba7aae38092700134c6156cf1dae9328a4b1dd789e96e6cbdda6c", ownership: "seed" },
+  { path: "skills/memory-writeback/references/writeback.md", sha256: "5d308b3ee831c2912347909af68a8901a2952884dd340a5e537e7d57e72b1cd1", ownership: "seed" },
   { path: "skills/weekly-review/SKILL.md", sha256: "f3ef0734d23f5d4d5f2330f7e8c155caefe7114a30bb3acafa19dccfca9f1cf9", ownership: "seed" },
   { path: "skills/weekly-review/references/checks.md", sha256: "0112a71075749d628410802c9094310e23d6ec600c5cc7227f8cd9bf4c9d98f0", ownership: "seed" },
   ],
