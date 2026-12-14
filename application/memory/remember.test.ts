@@ -465,6 +465,46 @@ test("--supersedes pins the checked revision and reports partial if the prior pa
   expect(pages.has(correction.slug)).toBe(true);
 });
 
+test("--supersedes never reports marked for a mismatched old-page receipt", async () => {
+  for (const invalid of [
+    { state: "pending" }, { requestId: "other" }, { slug: "other" }, { revision: "" }, { revision: "prior" },
+  ]) {
+    const { deps } = priorDecision("content_origin: inferred");
+    const put = deps.putPage;
+    deps.putPage = async (input) => {
+      const result = await put(input);
+      return input.slug === correction.supersedes && result.ok ? { ...result, ...invalid } : result;
+    };
+    const res = await rememberMemory(wb, correction, { gbrain: deps });
+    expect(res.exitCode).toBe(1);
+    expect(res.data).toMatchObject({ status: "partial", supersededOld: { status: "failed", reason: expect.stringContaining("receipt") } });
+  }
+});
+
+test("--supersedes requires verified old-page identity, body, status and origin after marking", async () => {
+  for (const variant of ["unreadable", "slug", "revision", "body", "missing-tag", "competing-tag", "header", "backend"]) {
+    const { deps } = priorDecision("content_origin: inferred");
+    const get = deps.getPage;
+    deps.getPage = async (slug) => {
+      const result = await get(slug);
+      if (slug !== correction.supersedes || !result.ok || result.page.revision === "prior") return result;
+      const { page } = result;
+      if (variant === "unreadable") return { ok: false, code: "timeout", message: "unavailable" };
+      if (variant === "slug") page.slug = "other";
+      if (variant === "revision") page.revision = "other";
+      if (variant === "body") page.content += "altered";
+      if (variant === "missing-tag") { page.tags = []; page.content = page.content.replace("status:superseded", "missing"); }
+      if (variant === "competing-tag") page.tags = ["status:active"];
+      if (variant === "header") page.content = page.content.replace("content_origin: inferred", "content_origin: tool_output");
+      if (variant === "backend") page.origin = "cli:put_page:tool_output";
+      return result;
+    };
+    const res = await rememberMemory(wb, correction, { gbrain: deps });
+    expect(res.exitCode).toBe(1);
+    expect(res.data).toMatchObject({ status: "partial", supersededOld: { status: "failed", reason: expect.stringContaining("readback") } });
+  }
+});
+
 test("profile collisions preserve prior preferences unless explicitly replaced against the latest revision", async () => {
   const { deps, pages, putCalls } = statefulGbrain();
   const args = { kind: "profile", origin: "user_said", slug: "profile/filing-prefs", json: true } as const;

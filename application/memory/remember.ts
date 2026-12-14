@@ -184,6 +184,29 @@ function addSupersededTag(rawContent: string, parsed: ParsedMarkdown): string {
   return fm + stripFrontmatter(rawContent);
 }
 
+async function markSuperseded(gbrain: GbrainDeps, input: GbrainPutInput): Promise<{ revision: string } | { reason: string }> {
+  const receipt = await gbrain.putPage(input);
+  if (!receipt.ok) return { reason: `${receipt.code}: ${receipt.message}` };
+  if (receipt.state !== "committed" || receipt.requestId !== input.requestId ||
+      ("slug" in receipt && receipt.slug !== undefined && receipt.slug !== input.slug) ||
+      !receipt.revision?.trim() || receipt.revision === input.expectedRevision) {
+    return { reason: "superseded tag receipt mismatch" };
+  }
+  const old = await gbrain.getPage(input.slug);
+  if (!old.ok) return { reason: `superseded tag readback failed [${old.code}]` };
+  const { page } = old;
+  const parsed = parseMarkdown(page.content);
+  const statuses = uniqueTags([...page.tags, ...parsed.tags]).filter((tag) => tag.startsWith("status:"));
+  const mismatches: string[] = [];
+  if (page.slug !== input.slug || page.revision !== receipt.revision) mismatches.push("slug or revision");
+  if (stripFrontmatter(page.content) !== stripFrontmatter(input.content)) mismatches.push("body");
+  if (statuses.length !== 1 || statuses[0] !== "status:superseded") mismatches.push("status");
+  if (priorContentOrigin(page, parsed) !== input.contentOrigin) mismatches.push("content origin");
+  return mismatches.length
+    ? { reason: `superseded tag readback mismatch: ${mismatches.join(", ")}` }
+    : { revision: receipt.revision };
+}
+
 export async function rememberMemory(root: string, args: RememberArgs, deps: RememberDeps = {}): Promise<CmdResult> {
   const origin = args.origin;
   if (!CONTENT_ORIGINS.includes(origin)) fail(`--origin must be explicitly set to one of ${CONTENT_ORIGINS.join(" | ")}`);
@@ -456,17 +479,17 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   const verifiedRevision = readback.page.revision;
 
   if (oldMark) {
-    const marked = await gbrain.putPage(oldMark);
-    if (!marked.ok) {
+    const marked = await markSuperseded(gbrain, oldMark);
+    if ("reason" in marked) {
       const data = {
         outcome: "partial", status: "partial", kind: args.kind, slug: resolved.slug, intent,
         revision: verifiedRevision, receipt: { requestId, revision: verifiedRevision },
-        supersededOld: { slug: oldMark.slug, status: "failed", reason: `${marked.code}: ${marked.message}` },
+        supersededOld: { slug: oldMark.slug, status: "failed", reason: marked.reason },
       };
       return {
         exitCode: 1,
-        errors: [`remember partial: committed ${resolved.slug} but failed tagging ${oldMark.slug} as status:superseded [${marked.code}]`],
-        lines: json ? [] : [`jspace: partial: committed ${resolved.slug}, failed marking ${oldMark.slug} superseded`],
+        errors: [`remember partial: committed ${resolved.slug} but could not verify status:superseded on ${oldMark.slug}: ${marked.reason}`],
+        lines: json ? [] : [`jspace: partial: committed ${resolved.slug}, could not verify ${oldMark.slug} superseded`],
         ...(json ? { data } : {}),
       };
     }
