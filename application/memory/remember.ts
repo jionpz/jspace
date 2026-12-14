@@ -37,7 +37,7 @@ export interface RememberArgs {
   allowReplace?: boolean;
   expectedRevision?: string;
   cron?: boolean;
-  origin?: GbrainContentOrigin;
+  origin: GbrainContentOrigin;
   json?: boolean;
 }
 export interface RememberDeps { gbrain?: GbrainDeps; cwd?: string; nowDate?: string; sleepMs?: (ms: number) => Promise<void>; }
@@ -169,6 +169,8 @@ function addSupersededTag(rawContent: string): string {
 }
 
 export async function rememberMemory(root: string, args: RememberArgs, deps: RememberDeps = {}): Promise<CmdResult> {
+  const origin = args.origin;
+  if (!CONTENT_ORIGINS.includes(origin)) fail(`--origin must be explicitly set to one of ${CONTENT_ORIGINS.join(" | ")}`);
   const gbrain = deps.gbrain ?? realGbrain(), cwd = deps.cwd ?? root, dateStr = deps.nowDate ?? localDate();
   const sleepMs = deps.sleepMs ?? defaultSleep, json = args.json === true;
   const parsedInput = parseMarkdown(resolveBodyInput(args.body, cwd));
@@ -202,7 +204,6 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   bodyText = appendStructuredSections(bodyText, args);
 
   const provenanceTag = args.cron ? "source:cron" : "source:session";
-  const origin = args.origin ?? "user_said";
   const epistemic = args.epistemic ?? (parsedInput.fields.epistemic_status as EpistemicStatus | undefined);
   const embedSkip = args.embedSkip === true || parsedInput.fields.embed_skip === "true";
   const sourceField = args.sourceHarness?.trim() || parsedInput.fields.source || "jspace-cli";

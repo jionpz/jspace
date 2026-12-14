@@ -130,12 +130,12 @@ test("cross-tool handoff: remember state & decision then brief --handoff from pr
 
   await rememberMemory(
     wb,
-    { kind: "state", body: stateBody },
+    { kind: "state", origin: "tool_output", body: stateBody },
     { gbrain, cwd: join(repoDir, "src"), sleepMs: async () => {} },
   );
   await rememberMemory(
     wb,
-    { kind: "decision", project: "orbit", body: "# Use backoff cap 30s\nPrevents thundering herd." },
+    { kind: "decision", origin: "user_said", project: "orbit", body: "# Use backoff cap 30s\nPrevents thundering herd." },
     { gbrain, cwd: wb, nowDate: "2026-12-07", sleepMs: async () => {} },
   );
   stageEnvelope(wb, {
@@ -183,6 +183,7 @@ test("brief surfaces decision rationale/epistemic/revision, task checkpoint, and
     wb,
     {
       kind: "state",
+      origin: "tool_output",
       project: "orbit",
       body: [
         "## 这个项目是什么·解决什么",
@@ -205,6 +206,7 @@ test("brief surfaces decision rationale/epistemic/revision, task checkpoint, and
     wb,
     {
       kind: "decision",
+      origin: "user_said",
       project: "orbit",
       slug: "project/orbit/decisions/backoff",
       body: "# Exponential backoff",
@@ -218,6 +220,7 @@ test("brief surfaces decision rationale/epistemic/revision, task checkpoint, and
     wb,
     {
       kind: "record",
+      origin: "tool_output",
       project: "orbit",
       task: "reconnect-fix",
       body: "## Checkpoint\nRetry loop tested locally.",
@@ -270,7 +273,7 @@ test("parseStateCard extracts execution section and strips wikilink aliases", ()
 
 test("a staged task replacement blocks just that checkpoint, including its copy in recent notes", async () => {
   const gbrain = fakeGbrain();
-  const args = { kind: "record", task: "Roll_Out", project: "orbit" } as const;
+  const args = { kind: "record", origin: "tool_output", task: "Roll_Out", project: "orbit" } as const;
   await rememberMemory(wb, { ...args, body: "Obsolete checkpoint" }, { gbrain });
   await rememberMemory(wb, { ...args, task: "other", body: "Other checkpoint" }, { gbrain });
   const pending = await rememberMemory(wb, { ...args, body: "Private staged text", json: true }, {

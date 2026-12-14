@@ -3,10 +3,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { GbrainDeps, GbrainErrorCode, GbrainPageResult } from "../../core/contracts/gbrain.ts";
+import type { GbrainDeps, GbrainErrorCode, GbrainPageResult, GbrainPutInput } from "../../core/contracts/gbrain.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
 import { readEnvelopes } from "../pending/envelope.ts";
-import { rememberMemory } from "./remember.ts";
+import { rememberMemory, type RememberArgs } from "./remember.ts";
 
 let wb: string;
 let repoDir: string;
@@ -52,10 +52,10 @@ function statefulGbrain(
 ): {
   deps: GbrainDeps;
   pages: Map<string, { content: string; revision: string; tags: string[] }>;
-  putCalls: Array<{ slug: string; requestId: string; expectedRevision?: string; content: string }>;
+  putCalls: GbrainPutInput[];
 } {
   const pages = new Map<string, { content: string; revision: string; tags: string[] }>();
-  const putCalls: Array<{ slug: string; requestId: string; expectedRevision?: string; content: string }> = [];
+  const putCalls: GbrainPutInput[] = [];
   const errors = [...(opts.putErrors ?? [])];
   const getErrors = [...(opts.getErrors ?? [])];
   let seq = 1;
@@ -77,12 +77,7 @@ function statefulGbrain(
     },
     listPages: async () => ({ ok: true, rows: [] }),
     putPage: async (input) => {
-      putCalls.push({
-        slug: input.slug,
-        requestId: input.requestId,
-        content: input.content,
-        ...(input.expectedRevision !== undefined ? { expectedRevision: input.expectedRevision } : {}),
-      });
+      putCalls.push(input);
       const err = errors.shift();
       if (err) return { ok: false, code: err.code, message: err.message };
       const revision = `rev-${seq++}`;
@@ -117,16 +112,49 @@ const VALID_STATE_BODY = [
   "Track in .jstack-local/",
 ].join("\n");
 
+test("remember rejects missing or invalid origin before body, GBrain or pending access", async () => {
+  const { deps, putCalls } = statefulGbrain();
+  let reads = 0;
+  deps.getPage = async () => {
+    reads++;
+    return { ok: false, code: "not_found", message: "not_found" };
+  };
+  for (const origin of [undefined, "", "user_confirmed"]) {
+    for (const body of ["@missing.md", "---\ncontent_origin: user_said\n---\nA suggestion"]) {
+      // Simulate callers outside TypeScript that bypass the CLI parser.
+      const args = { kind: "knowledge", body, cron: true, sourceHarness: "codex",
+        ...(origin === undefined ? {} : { origin }) } as RememberArgs;
+      await expect(rememberMemory(wb, args, { gbrain: deps })).rejects.toThrow(/--origin/);
+    }
+  }
+  expect(reads).toBe(0);
+  expect(putCalls).toHaveLength(0);
+  expect(existsSync(join(wb, ".jspace", "state", "pending"))).toBe(false);
+});
+
+test("each explicit origin reaches both the GBrain request and page independently of the harness", async () => {
+  for (const origin of ["user_said", "tool_output", "inferred"] as const) {
+    const { deps, putCalls } = statefulGbrain();
+    const res = await rememberMemory(wb, {
+      kind: "knowledge", origin, body: "Example", sourceHarness: "codex", json: true,
+    }, { gbrain: deps });
+    expect(res.data).toMatchObject({ status: "committed" });
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0]!.contentOrigin).toBe(origin);
+    expect(parseMarkdown(putCalls[0]!.content).fields).toMatchObject({ source: "codex", content_origin: origin });
+  }
+});
+
 test("remember state infers project from cwd, validates 4-section skeleton, and performs CAS update", async () => {
   const { deps, pages, putCalls } = statefulGbrain();
 
   await expect(
-    rememberMemory(wb, { kind: "state", body: "## 现在到哪了\nIncomplete" }, { gbrain: deps, cwd: repoDir }),
+    rememberMemory(wb, { kind: "state", origin: "tool_output", body: "## 现在到哪了\nIncomplete" }, { gbrain: deps, cwd: repoDir }),
   ).rejects.toThrow(/4-section skeleton/);
 
   const first = await rememberMemory(
     wb,
-    { kind: "state", body: VALID_STATE_BODY, json: true },
+    { kind: "state", origin: "tool_output", body: VALID_STATE_BODY, json: true },
     { gbrain: deps, cwd: repoDir, sleepMs: async () => {} },
   );
   expect(first.exitCode).toBeUndefined();
@@ -143,7 +171,7 @@ test("remember state infers project from cwd, validates 4-section skeleton, and 
   // Second write pre-reads revision for CAS update.
   const second = await rememberMemory(
     wb,
-    { kind: "state", body: VALID_STATE_BODY.replace("building remember & brief", "verified"), json: true },
+    { kind: "state", origin: "tool_output", body: VALID_STATE_BODY.replace("building remember & brief", "verified"), json: true },
     { gbrain: deps, cwd: repoDir, sleepMs: async () => {} },
   );
   expect((second.data as { intent: string }).intent).toBe("replace");
@@ -159,6 +187,7 @@ test("remember decision/lesson/knowledge/profile resolve canonical slugs, @file,
     wb,
     {
       kind: "decision",
+      origin: "user_said",
       project: "alpha",
       body: `@${bodyFile}`,
       supersedes: "project/alpha/decisions/2026-10-01-old",
@@ -176,14 +205,14 @@ test("remember decision/lesson/knowledge/profile resolve canonical slugs, @file,
 
   const lesson = await rememberMemory(
     wb,
-    { kind: "lesson", body: "# Always read contracts first\nCheck before editing.", json: true },
+    { kind: "lesson", origin: "inferred", body: "# Always read contracts first\nCheck before editing.", json: true },
     { gbrain: deps, cwd: wb, nowDate: "2026-12-07", sleepMs: async () => {} },
   );
   expect((lesson.data as { slug: string }).slug).toMatch(/^knowledge\/lessons\/2026-12-07-/);
 
   const prof = await rememberMemory(
     wb,
-    { kind: "profile", slug: "profile/filing-prefs", body: "Prefer Chinese summaries.", json: true },
+    { kind: "profile", origin: "user_said", slug: "profile/filing-prefs", body: "Prefer Chinese summaries.", json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   expect((prof.data as { slug: string }).slug).toBe("profile/filing-prefs");
@@ -196,7 +225,7 @@ test("remember stages to pending with deterministic requestId on exhausted trans
   });
   const res = await rememberMemory(
     wb,
-    { kind: "knowledge", slug: "knowledge/jspace/lock-rule", body: "Test lock fallback.", json: true },
+    { kind: "knowledge", origin: "tool_output", slug: "knowledge/jspace/lock-rule", body: "Test lock fallback.", json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   expect(res.exitCode).toBe(1);
@@ -207,6 +236,7 @@ test("remember stages to pending with deterministic requestId on exhausted trans
   const envelopes = readEnvelopes(wb).records;
   expect(envelopes).toHaveLength(1);
   expect(envelopes[0]!.slug).toBe("knowledge/jspace/lock-rule");
+  expect(envelopes[0]!.contentOrigin).toBe("tool_output");
   expect(existsSync(join(wb, ".jspace", "state", "pending"))).toBe(true);
 });
 
@@ -216,6 +246,7 @@ test("remember supports record, structured decision fields, --task isolation, an
     wb,
     {
       kind: "decision",
+      origin: "user_said",
       project: "alpha",
       slug: "project/alpha/decisions/2026-12-08-auth-token",
       body: "# Rotate signing keys monthly",
@@ -246,6 +277,7 @@ test("remember supports record, structured decision fields, --task isolation, an
     wb,
     {
       kind: "record",
+      origin: "tool_output",
       project: "alpha",
       task: "feat-42",
       body: "## Task Checkpoint\nWaiting on migration sign-off.",
@@ -261,12 +293,12 @@ test("append-only kind refuses silent overwrite unless --allow-replace is passed
   const { deps } = statefulGbrain();
   await rememberMemory(
     wb,
-    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/d1", body: "Original choice", json: true },
+    { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/d1", body: "Original choice", json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   const conflict = await rememberMemory(
     wb,
-    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/d1", body: "Overwrite attempt", json: true },
+    { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/d1", body: "Overwrite attempt", json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   expect(conflict.exitCode).toBe(1);
@@ -274,7 +306,7 @@ test("append-only kind refuses silent overwrite unless --allow-replace is passed
 
   const replaced = await rememberMemory(
     wb,
-    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/d1", body: "Intentional update", allowReplace: true, json: true },
+    { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/d1", body: "Intentional update", allowReplace: true, json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   expect(replaced.exitCode).toBeUndefined();
@@ -287,7 +319,7 @@ test("pre-read transient failure never downgrades state write to create", async 
   });
   const res = await rememberMemory(
     wb,
-    { kind: "state", project: "alpha", body: VALID_STATE_BODY, json: true },
+    { kind: "state", origin: "tool_output", project: "alpha", body: VALID_STATE_BODY, json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   expect(res.exitCode).toBe(1);
@@ -311,7 +343,7 @@ test("retry recovers via getWriteRequest receipt and readback failure returns pa
   });
   const recovered = await rememberMemory(
     wb,
-    { kind: "knowledge", slug: "knowledge/jspace/rec", body: "Recovered.", json: true },
+    { kind: "knowledge", origin: "tool_output", slug: "knowledge/jspace/rec", body: "Recovered.", json: true },
     { gbrain: state.deps, sleepMs: async () => {} },
   );
   expect(recovered.exitCode).toBeUndefined();
@@ -321,7 +353,7 @@ test("retry recovers via getWriteRequest receipt and readback failure returns pa
   const partialGbrain = statefulGbrain({ failReadbackAfterPut: true });
   const partial = await rememberMemory(
     wb,
-    { kind: "knowledge", slug: "knowledge/jspace/partial", body: "Readback fails.", json: true },
+    { kind: "knowledge", origin: "tool_output", slug: "knowledge/jspace/partial", body: "Readback fails.", json: true },
     { gbrain: partialGbrain.deps, sleepMs: async () => {} },
   );
   expect(partial.exitCode).toBe(1);
@@ -332,13 +364,13 @@ test("--supersedes marks existing old page as status:superseded via CAS and bloc
   const { deps, pages } = statefulGbrain();
   await rememberMemory(
     wb,
-    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/old", body: "# Old choice\nKeep it.", json: true },
+    { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/old", body: "# Old choice\nKeep it.", json: true },
     { gbrain: deps, sleepMs: async () => {} },
   );
   await expect(
     rememberMemory(
       wb,
-      { kind: "decision", project: "alpha", slug: "project/alpha/decisions/old", body: "Self", supersedes: "project/alpha/decisions/old" },
+      { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/old", body: "Self", supersedes: "project/alpha/decisions/old" },
       { gbrain: deps, sleepMs: async () => {} },
     ),
   ).rejects.toThrow(/cannot target the same slug/);
@@ -347,6 +379,7 @@ test("--supersedes marks existing old page as status:superseded via CAS and bloc
     wb,
     {
       kind: "decision",
+      origin: "user_said",
       project: "alpha",
       slug: "project/alpha/decisions/new",
       body: "# New choice\nReplace old.",
@@ -362,7 +395,7 @@ test("--supersedes marks existing old page as status:superseded via CAS and bloc
 
 test("profile collisions preserve prior preferences unless explicitly replaced against the latest revision", async () => {
   const { deps, pages, putCalls } = statefulGbrain();
-  const args = { kind: "profile", slug: "profile/filing-prefs", json: true } as const;
+  const args = { kind: "profile", origin: "user_said", slug: "profile/filing-prefs", json: true } as const;
   const body = "Keep prior rule.\nKeep unrelated rule.";
   await rememberMemory(wb, { ...args, body }, { gbrain: deps });
   const conflict = await rememberMemory(wb, { ...args, body: "New rule." }, { gbrain: deps });
@@ -385,14 +418,14 @@ test("remember does not claim successful readback or retire a prior decision for
     const { deps, putCalls } = statefulGbrain();
     const get = deps.getPage;
     const old = "project/alpha/decisions/previous";
-    await rememberMemory(wb, { kind: "decision", project: "alpha", slug: old, body: "Earlier" }, { gbrain: deps });
+    await rememberMemory(wb, { kind: "decision", origin: "user_said", project: "alpha", slug: old, body: "Earlier" }, { gbrain: deps });
     deps.getPage = async (slug) => {
       const res = await get(slug);
       if (res.ok && slug !== old) res.page.tags = [cron ? "source:session" : "source:cron"];
       return res;
     };
     const res = await rememberMemory(wb, {
-      kind: "decision", project: "alpha", body: "Updated", cron, supersedes: old, json: true,
+      kind: "decision", origin: "user_said", project: "alpha", body: "Updated", cron, supersedes: old, json: true,
     }, { gbrain: deps });
     expect(res.exitCode).toBe(1);
     expect(res.data).toMatchObject({ outcome: "partial", reason: expect.stringContaining("provenance") });
@@ -440,7 +473,7 @@ test("a recovery receipt without a revision cannot adopt a previous page revisio
   });
   const slug = "project/alpha/state";
   g.pages.set(slug, { revision: "previous", content: VALID_STATE_BODY, tags: ["project", "source:session"] });
-  const result = await rememberMemory(wb, { kind: "state", project: "alpha", body: VALID_STATE_BODY, json: true }, {
+  const result = await rememberMemory(wb, { kind: "state", origin: "tool_output", project: "alpha", body: VALID_STATE_BODY, json: true }, {
     gbrain: g.deps, sleepMs: async () => {},
   });
   expect(result.exitCode).toBe(1);
