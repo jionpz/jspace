@@ -174,12 +174,12 @@
     },
     {
       "path": "skills/memory-writeback/SKILL.md",
-      "sha256": "12c5e12767a7fb5c4e0967f061b50065aa2b05f90d5ffe70a31ac85d98427946",
+      "sha256": "e7db7a122e2c2410ce4fa366786a3ac04ae386dd281c6bd90fc992481664a158",
       "ownership": "seed"
     },
     {
       "path": "skills/memory-writeback/references/writeback.md",
-      "sha256": "da7b924ccea797fbb3fb4e440ab91a12bb0e53cb46bf4fc9d31caa65fb296042",
+      "sha256": "2de3f27a5abcd789843686362feea5245af25bffeea5962cd28b3791326372ad",
       "ownership": "seed"
     },
     {
