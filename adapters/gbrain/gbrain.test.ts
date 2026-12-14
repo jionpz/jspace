@@ -266,6 +266,13 @@ test("listPages accepts a short empty page and does not invent a cursor", async 
   expect(r).toEqual({ ok: true, rows: [] });
 });
 
+test("listPages does not present a degraded empty response as complete", async () => {
+  for (const insufficient of [{ coverage: { state: "partial", degraded: true } }, { truncated: true, cursor: "more" }]) {
+    const g = realGbrain(fakeRun(() => okRes({ rows: [], ...insufficient })).run);
+    expect(await g.listPages()).toMatchObject({ ok: false, code: "schema_error" });
+  }
+});
+
 test("listPages rejects invalid row payloads", async () => {
   const r = await realGbrain(fakeRun(() => okRes([{ slug: "x" }])).run).listPages();
   expect(r.ok).toBe(false);

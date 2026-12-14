@@ -1,82 +1,67 @@
 ---
 name: jspace-use
-description: "JSpace 工作台使用入口:首次配置、域/资源路由、记忆与资产日常操作、cron、诊断、升级和退役。Use when 工作台怎么用/首次启用/jspace doctor/维护工作台。Do NOT use for 机器级 harness 治理(→harness-config)或旧目录收编(→jspace-adopt)。"
+description: "为一个 JSpace 工作台做首配、定位域和资源、生成项目交接简报，或排查接线、调度和升级问题。查旧决定、存资料、写记忆、生成周产物各有专用入口；不接管机器全局规则。"
 triggers:
-  - "initialize jspace"
-  - "setup jspace"
-  - "configure jspace"
-  - "first-use jspace"
-  - "how to use jspace"
+  - "新建 JSpace 工作台"
+  - "set up this JSpace workbench"
+  - "diagnose JSpace cron"
   - "工作台怎么用"
-  - "maintain jspace"
-  - "维护工作台"
-  - "workspace upgrade"
+  - "定位工作台资源"
+  - "生成项目交接简报"
+  - "检查工作台 gbrain 接线"
   - "jspace doctor"
-  - "cron failures"
-  - "故障排查"
-  - "workbench broken"
-  - "registry broken"
-  - "gbrain missing"
-  - "wire gbrain"
-  - "fresh environment"
+  - "jspace cron failures"
+  - "jspace workspace upgrade"
 ---
 
-# jspace-use — 工作台使用入口
-
-工作台是用户拥有的本地工作控制平面：规则在 `AGENTS.md`，注册表在 `.jspace/hub.json`，持久事实在 `gbrain`，重资产本体在 `filehub`，执行交给惯用 harness，定时交给系统调度。
+# jspace-use：一个工作台的入口与运维
 
 ## 触发 / 非目标
 
-- 用：首次启用（init / filehub / harness 接线 / cron）、日常面板与路由、故障排查、工作台升级与退役。
-- 不用：单份资料归位 → `asset-ingest`；精准查记忆 → `memory-recall`；收工写回 → `memory-writeback`；周报/巩固/自省 → `weekly-review`；全局 `~/.agents/AGENTS.md` → `harness-config`；旧项目收编 → `jspace-adopt`。
+用户要找的是**工作入口或工作台故障**，不是业务答案。例如“周报任务为什么没跑”查运行记录，不补写周报；“这个仓库在哪”解析注册表，不在工作台根启动开发。
 
 ## 输入与前置
 
-- 工作台目录、已安装的 harness、`bun`/`git` 与明确的 filehub 路径选择。
-- `gbrain` 按 `$GBRAIN_BIN` → PATH 解析；远程安装脚本（如 `curl -fsSL ... | bash` 或 `irm ... | iex`）**不默认执行**，必须先展示来源并经用户**显式确认**或下载到临时文件**核验**后再运行。
-- 修改域、资源、项目或启用 cron 前，先按工作台 `Confirmation Rules` 征询确认。
+确认目标工作台和要查或改的对象。现有工作台从根 `AGENTS.md`、`.jspace/hub.json` 和本机 `.jspace/local.json` 定位；多处匹配不猜。下文命令在目标工作台运行，或传 `--dir <wb>`。
 
 ## 权威引用
 
-- 本 skill 内相对 `references/`：`gbrain.md`（gbrain 读写与版本契约）、`registry.md`（hub/local schema）、`governance.md`（域/资源/skill/cron 规则）、`harnesses.md`（6 harness 能力矩阵）、`headless-ops.md`（无头调度运维）、`jstack-bridge.md`（可选 Git 仓库桥接）、`usage-mileage.md` & `usage-mileage-ledger-template.md`（M7 里程碑验收）。
+按问题选读，不预载整套文档：
+
+- 定位与变更：`references/registry.md`、`references/governance.md`；已注册的工程仓库按需读 `references/jstack-bridge.md`。
+- 宿主与记忆后端：`references/harnesses.md`、`references/gbrain.md`；调度故障：`references/headless-ops.md`。
+- 仅验收 M7 时读 `references/usage-mileage.md`、`references/usage-mileage-ledger-template.md`。
 
 ## 写集
 
-- 初始化与治理：`.jspace/{hub.json,local.json,cron.json}`、`workspace/<domain>/` 与 seed/hook 文件。
-- 升级：`jspace workspace upgrade` 只刷新未改动的 seed 与 `.jspace/skills/`；用户修改与数据不覆盖。
+诊断、路由和预览只读。变更前按工作台 Confirmation Rules 确认对象、范围和副作用。**把握再高也只能提议**，不能自行增删域、资源、自建 skill 或改资源资料。初始化、接线、升级和调度安装可能写工作台以外的位置，分别核准。
 
 ## 输出
 
-- 必须报告真实状态码/finding/路径：`configured | already-ok | deferred | blocked`；不可将 `dry-run`、待定或降级状态冒充成功。
+回答用户问的对象、可复查的路径或检查结果、未完成项和下一步。区分只做了预览、配置已写入、宿主已加载、真实业务已验证。
 
 ## 主流程
 
-1. **首次启用与接线**：
-   ```bash
-   jspace init --dir <wb> [--filehub <fh>]   # 一步建工作台 + 初始化注册 filehub + 同步 global skills + 自动检测并接线 harness
-   jspace doctor --dir <wb>                 # 检查 hub/local/domain/skills/harness/cron 健康度
-   jspace workspace harness wire --harness <claude|grok|opencode|cursor|pi> --dir <wb>
-   ```
-   - 安装或确认机器级 skill：`jspace workspace skills install`（落 `~/.agents/skills/`）。
-2. **日常看板与上下文**：
-   - `jspace status`：一屏查看工作台状态、未决告警、inbox 积压、cron 与 pending。
-   - `jspace brief [--plain|--json]`：生成/刷新工作台简报与聚焦项目摘要。
-   - 领域/资源/项目运维走 `jspace project <list|add|set-status|domain|resource|filehub|inbox>`。
-3. **定时任务与排障维修**：
-   - 出厂 cron（`cron.json`）默认全部 `enabled: false`；启用流程为 `jspace cron enable <id>` → `jspace cron run --id <id>`（试跑验证）→ `jspace cron install`（写入 launchd/crontab/schtasks）。
-   - `jspace cron failures --json` / `jspace cron status` 查看运行状态与 incident；`jspace doctor --deep --fix` 运行跨库核查并自动修复安全机械漂移（nav 块、skill 软链、global skills、可重试 pending）。
-4. **安全升级与回滚**：
-   - `jspace workspace diff` → `jspace workspace upgrade --dry-run` → `jspace workspace upgrade` → 异常时 `jspace workspace upgrade --rollback <id>`。
+选择最小分支，不把下表当安装顺序。
+
+| 目标 | 从这里开始 | 停止条件或获批后的操作 |
+|---|---|---|
+| 看现状、交接 | `jspace status --json` 或 `jspace brief <project> --json` | 任务接续加 `--task <id>`，带上未提交检查点和覆盖缺口；简报不替代项目任务记录。 |
+| 找域、项目或资源 | `jspace project domain list`、`jspace project list` 或 `jspace project resource list` | 按注册路径读域说明；缺绑定不改共享身份，缺域先提案。 |
+| 空目录首配 | `jspace init --dir <wb> --no-wire --dry-run` | 仅获准本地初始化就只去掉 `--dry-run`；去掉 `--no-wire` 会同步全局技能并尝试宿主接线。`--filehub <root>` 还会初始化并注册独立目录。 |
+| 工作台接线 | `jspace workspace harness status` | 仅对获批且支持的宿主用 `jspace workspace harness wire --harness <name>`；会改用户级 MCP 配置。Codex 用显式简报。 |
+| 排障或升级 | `jspace doctor --json`；需要跨库时加 `--deep` | `jspace workspace diff` → `jspace workspace upgrade --dry-run`。实际升级还会刷新全局技能、清理可识别的旧投影；仅限本目录时停在预览。 |
+| 查定时任务 | `jspace cron status <id> --json`、`jspace cron failures --json` | 查 incident 与目标产物。手动重跑会消耗额度且可能写业务数据，不是诊断步骤。 |
 
 ## 完成证据
 
-- `jspace doctor --dir <wb>` 零阻断 error；如为首次启用，须另有一份真实入库（`asset-ingest`）+ 带出处召回（`memory-recall`）证据方可称 `business-verified`。
+定位要能打开对应入口；变更需读回实际目标，复跑相关检查。`doctor` 无阻断只证明所查配置；入库再从原件召回才是业务证据，未获授权不造样本。
 
 ## 失败与恢复
 
-- `gbrain` 不可用/版本未知：停留在诊断与安装步骤；禁止猜测 `~/.bun/bin/gbrain` 兜底，也不得以退出码 0 掩盖。
-- upgrade 局部 conflict：保留本地编辑（`skip`），只恢复确认弃用的 seed，不删工作台重建。
+- `gbrain` 按 `$GBRAIN_BIN` → PATH 解析。缺失时报告受影响的能力；远程安装（如 `curl … | bash`）不默认执行，先核验来源并获显式确认。
+- 升级冲突保留用户编辑；只对明确的升级日志用 `jspace workspace upgrade --rollback <id>`，不承诺回退全局副作用。单条未提交写入按 `references/gbrain.md` §4 处理。
 
 ## 转交
 
-- 资料归位 → `asset-ingest` | 精准召回 → `memory-recall` | 收工写回 → `memory-writeback` | 周期回顾 → `weekly-review` | 全局治理 → `harness-config` | 旧项目收编 → `jspace-adopt`
+既有目录整体收编 → `jspace-adopt`；全局规则 → `harness-config`；找证据 → `memory-recall`；归档文件 → `asset-ingest`；保存事实 → `memory-writeback`；指定周产物 → `weekly-review`。转交不扩大权限。

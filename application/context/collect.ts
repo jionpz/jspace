@@ -18,6 +18,8 @@ export interface WorkbenchState {
   domains: string[];
   domainsDetail: { id: string; path: string; summary: string }[];
   pendingCount: number;
+  /** Only unresolved slugs, never the staged contents. */
+  pendingSlugs?: string[];
   pendingTerminalCount?: number;
   pendingProducers: string[];
   pendingDamaged: number;
@@ -63,6 +65,12 @@ const realDeps: CollectDeps = {
   readIngestIssues: readJournals, readDomainSummary,
 };
 
+export const isActionablePending = (e: PendingWriteEnvelopeV2): boolean =>
+  e.status === "staged" || e.status === "terminal_failed";
+
+export const belongsToProject = (slug: string, projectId: string): boolean =>
+  slug.startsWith(`project/${projectId}/`) || slug.startsWith(`records/project/${projectId}/`) || slug.startsWith(`assets/${projectId}/`);
+
 export function collectWorkbenchState(root: string, deps: CollectDeps = realDeps): WorkbenchState {
   const s: WorkbenchState = {
     domains: [], domainsDetail: [], pendingCount: 0, pendingTerminalCount: 0, pendingProducers: [],
@@ -79,7 +87,8 @@ export function collectWorkbenchState(root: string, deps: CollectDeps = realDeps
   } catch { s.hubBroken = true; }
   try {
     const { records, issues } = deps.readEnvelopes(root);
-    const actionable = records.filter((e) => e.status === "staged" || e.status === "terminal_failed");
+    const actionable = records.filter(isActionablePending);
+    s.pendingSlugs = actionable.map((e) => e.slug);
     s.pendingCount = actionable.length;
     s.pendingTerminalCount = actionable.filter((e) => e.status === "terminal_failed").length;
     s.pendingProducers = [...new Set(actionable.map((e) => e.producer))];

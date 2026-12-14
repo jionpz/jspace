@@ -23,7 +23,7 @@
         "kind": "skill",
         "skill": "weekly-review",
         "entrypoint": "report",
-        "input": "先跑 `jspace context session-start --plain` 取状态，再按本地周一规则确定刚结束的完整周（`lastComplete`，不用执行当天代替目标周；不拿既有周报/consolidate 当本期事实权威）。生成本期项目周报（无头模式：不提问，少写不编）。输出契约以 SKILL.md 为准。"
+        "input": "只执行 report。使用 cron 注入的目标周和截止点，按 SKILL.md 验证周报文件、索引和 GBrain 指针。不提问，不把旧周报当原始证据。"
       },
       "enabled": false
     },
@@ -36,7 +36,7 @@
         "kind": "skill",
         "skill": "weekly-review",
         "entrypoint": "consolidate",
-        "input": "先跑 `jspace context session-start --plain` 取状态，锁定刚结束的完整周（本地周一为周期身份）。归纳窗口内原始 gbrain 事实，用 `jspace remember` 或 CAS 写 `records/consolidate/<Monday>` 并按需更新 state（无新事实跳过不建空页，不拿旧周报当权威）。输出契约以 SKILL.md 为准。"
+        "input": "只执行 consolidate。使用 cron 注入的目标周和截止点，按 SKILL.md 回读独立的周期页。无新事实不建空页；不拿旧周报当原始证据。"
       },
       "enabled": false
     },
@@ -49,7 +49,7 @@
         "kind": "skill",
         "skill": "weekly-review",
         "entrypoint": "retro",
-        "input": "先跑 `jspace context session-start --plain` 与 `jspace doctor --deep --json` 取证，锁定刚结束的完整周（本地周一）。按 AGENTS.md 执行自省检查并写 `records/retro/<Monday>`（只取证与报告，不改其他文件；同周重跑覆盖同页，引用 consolidate 须回核原始来源）。"
+        "input": "只执行 retro。使用 cron 注入的目标周和截止点，按 SKILL.md 取证并回读该周自省页；只写自省结论，不修复发现的问题。"
       },
       "enabled": false
     }

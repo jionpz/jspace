@@ -2,8 +2,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
-import type { GbrainContentOrigin, GbrainDeps, GbrainErrorCode, GbrainPageResult } from "../../core/contracts/gbrain.ts";
-import { sanitizeTaskLeaf, uniqueTags } from "../../core/contracts/memory.ts";
+import type { GbrainContentOrigin, GbrainDeps, GbrainErrorCode, GbrainPageResult, GbrainWriteReceipt } from "../../core/contracts/gbrain.ts";
+import { provenanceTags, sanitizeTaskLeaf, uniqueTags } from "../../core/contracts/memory.ts";
+import { CONTENT_ORIGINS } from "../../core/contracts/pending.ts";
 import { parseMarkdown, serializeFrontmatter } from "../../core/markdown/frontmatter.ts";
 import { fail } from "../../core/shared/errors.ts";
 import type { CmdResult } from "../commands/command.ts";
@@ -34,6 +35,7 @@ export interface RememberArgs {
   sourceHarness?: string;
   embedSkip?: boolean;
   allowReplace?: boolean;
+  expectedRevision?: string;
   cron?: boolean;
   origin?: GbrainContentOrigin;
   json?: boolean;
@@ -43,7 +45,6 @@ export interface RememberDeps { gbrain?: GbrainDeps; cwd?: string; nowDate?: str
 const TRANSIENT_CODES = new Set<GbrainErrorCode>(["lock", "timeout", "process_error", "unknown", "write_pending"]);
 const RETRY_DELAYS_MS = [150, 350, 750] as const;
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-const MUTABLE_KINDS = new Set<RememberKind>(["state", "profile"]);
 
 function resolveBodyInput(raw: string, cwd: string): string {
   const t = raw.trim();
@@ -116,7 +117,7 @@ function resolveSlugAndTags(
     case "profile": {
       const slug = exp || `profile/${leaf}`;
       if (!/^profile\/[^/]+$/.test(slug)) fail(`profile slug must match profile/<leaf>: ${slug}`);
-      return { slug, routingTag: "profile", pageType: "profile", frontmatterProject: projectId || "workbench", mutable: true };
+      return { slug, routingTag: "profile", pageType: "profile", frontmatterProject: projectId || "workbench", mutable: false };
     }
   }
 }
@@ -201,6 +202,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   bodyText = appendStructuredSections(bodyText, args);
 
   const provenanceTag = args.cron ? "source:cron" : "source:session";
+  const origin = args.origin ?? "user_said";
   const epistemic = args.epistemic ?? (parsedInput.fields.epistemic_status as EpistemicStatus | undefined);
   const embedSkip = args.embedSkip === true || parsedInput.fields.embed_skip === "true";
   const sourceField = args.sourceHarness?.trim() || parsedInput.fields.source || "jspace-cli";
@@ -209,6 +211,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   const frontmatter = serializeFrontmatter({
     type: resolved.pageType,
     source: sourceField,
+    content_origin: origin,
     ...(resolved.frontmatterProject ? { project: resolved.frontmatterProject } : {}),
     ...(oldSlug ? { supersedes: oldSlug } : {}),
     ...(epistemic ? { epistemic_status: epistemic } : {}),
@@ -218,9 +221,27 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   const content = `${frontmatter}${bodyText.endsWith("\n") ? bodyText : `${bodyText}\n`}`;
 
   const existing = await preReadWithRetry(gbrain, resolved.slug, sleepMs);
+  const approvedRevision = args.expectedRevision?.trim();
+  if (args.expectedRevision !== undefined && !approvedRevision) fail("--expected-revision must be non-empty");
+  if (approvedRevision && ((existing.ok && existing.page.revision !== approvedRevision) || (!existing.ok && existing.code === "not_found"))) {
+    const reason = "approved revision is no longer current; read and approve the page again";
+    return {
+      exitCode: 1, lines: [], errors: [`remember conflict: ${resolved.slug}: ${reason}`],
+      ...(json ? { data: { outcome: "conflict", status: "conflict", slug: resolved.slug, reason,
+        ...(existing.ok ? { existingRevision: existing.page.revision } : {}) } } : {}),
+    };
+  }
   let expectedRevision: string | undefined, intent: "create" | "replace" = "create";
   if (existing.ok) {
-    if (!resolved.mutable && !MUTABLE_KINDS.has(args.kind) && !args.allowReplace) {
+    if (args.kind === "profile" && args.allowReplace && !approvedRevision) {
+      const reason = "replacing a profile requires --expected-revision from the reviewed page";
+      return {
+        exitCode: 1, lines: [], errors: [`remember conflict: ${resolved.slug}: ${reason}`],
+        ...(json ? { data: { outcome: "conflict", status: "conflict", kind: args.kind, slug: resolved.slug,
+          existingRevision: existing.page.revision, reason } } : {}),
+      };
+    }
+    if (!resolved.mutable && !args.allowReplace) {
       const data = {
         outcome: "conflict",
         status: "conflict",
@@ -251,16 +272,16 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
     };
   }
 
-  const origin: GbrainContentOrigin = args.origin ?? "user_said", requestId = crypto.randomUUID();
+  const requestId = crypto.randomUUID();
   let lastCode: GbrainErrorCode = "unknown", lastError = "";
-  let committedRev: string | undefined;
+  let receipt: GbrainWriteReceipt | undefined;
 
   for (let i = 0; i <= RETRY_DELAYS_MS.length; i++) {
     if (i > 0) {
       await sleepMs(RETRY_DELAYS_MS[i - 1]!);
       const rec = await gbrain.getWriteRequest(requestId);
       if (rec.ok && rec.receipt.state === "committed") {
-        committedRev = rec.receipt.revision;
+        receipt = rec.receipt;
         break;
       }
     }
@@ -269,7 +290,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
       ...(expectedRevision !== undefined ? { expectedRevision } : {}),
     });
     if (res.ok) {
-      committedRev = res.revision;
+      receipt = res;
       break;
     }
     lastCode = res.code; lastError = res.message;
@@ -285,7 +306,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
     if (!TRANSIENT_CODES.has(res.code) || i === RETRY_DELAYS_MS.length) break;
   }
 
-  if (committedRev === undefined && lastCode !== "unknown" && !TRANSIENT_CODES.has(lastCode)) {
+  if (!receipt && lastCode !== "unknown" && !TRANSIENT_CODES.has(lastCode)) {
     return {
       exitCode: 1,
       errors: [`remember failed [${lastCode}]: ${lastError}`],
@@ -294,11 +315,11 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
     };
   }
 
-  if (committedRev === undefined && (TRANSIENT_CODES.has(lastCode) || lastError !== "")) {
+  if (!receipt && (TRANSIENT_CODES.has(lastCode) || lastError !== "")) {
     // Check receipt once more before staging pending in case the last attempt committed.
     const rec = await gbrain.getWriteRequest(requestId);
     if (rec.ok && rec.receipt.state === "committed") {
-      committedRev = rec.receipt.revision;
+      receipt = rec.receipt;
     } else if (TRANSIENT_CODES.has(lastCode) && (intent === "create" || expectedRevision !== undefined)) {
       const env = withPendingMutationLock(root, () => stageEnvelope(root, {
         requestId, producer: "remember", slug: resolved.slug, content, intent, contentOrigin: origin,
@@ -322,6 +343,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   }
 
   // Mandatory post-write readback verification.
+  const committedRev = receipt?.revision;
   const readback = await gbrain.getPage(resolved.slug);
   if (!readback.ok) {
     const data = {
@@ -340,9 +362,22 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
       ...(json ? { data } : {}),
     };
   }
-  const verifiedRevision = committedRev || readback.page.revision;
-  const readTags = uniqueTags([...readback.page.tags, ...parseMarkdown(readback.page.content).tags]);
-  if ((committedRev && readback.page.revision !== committedRev) || !readTags.includes(provenanceTag)) {
+  const parsedReadback = parseMarkdown(readback.page.content);
+  const readTags = uniqueTags([...readback.page.tags, ...parsedReadback.tags]);
+  const sources = provenanceTags(readTags);
+  // Older stores may omit origin or describe their transport. Only compare explicit content origins.
+  const apiOrigin = CONTENT_ORIGINS.find((o) => readback.page.origin === o || readback.page.origin === `cli:put_page:${o}`);
+  const mismatches: string[] = [];
+  if (receipt?.state !== "committed" || receipt.requestId !== requestId || (receipt.slug !== undefined && receipt.slug !== resolved.slug)) mismatches.push("receipt");
+  if (!committedRev || readback.page.revision !== committedRev) mismatches.push("revision");
+  if (readback.page.slug !== resolved.slug) mismatches.push("slug");
+  if (parsedReadback.body.trim() !== bodyText.replace(/\r\n/g, "\n").trim()) mismatches.push("body");
+  if (!readTags.includes(resolved.routingTag)) mismatches.push("routing tag");
+  if (sources.length !== 1 || sources[0] !== provenanceTag) mismatches.push("provenance tag");
+  if ([apiOrigin, parsedReadback.fields.content_origin].some((v) => v !== undefined && v !== origin)) mismatches.push("content origin");
+  if (parsedReadback.fields.source !== undefined && parsedReadback.fields.source !== sourceField) mismatches.push("source harness");
+  if (mismatches.length) {
+    const reason = `post-write readback mismatch: ${mismatches.join(", ")}`;
     const data = {
       outcome: "partial",
       status: "partial",
@@ -350,15 +385,17 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
       slug: resolved.slug,
       intent,
       receipt: { requestId, expectedRevision: committedRev, readbackRevision: readback.page.revision },
-      reason: "post-write readback revision or provenance tag mismatch",
+      tags: readTags,
+      reason,
     };
     return {
       exitCode: 1,
-      errors: [`remember partial: readback verification mismatch for ${resolved.slug}`],
+      errors: [`remember partial: ${resolved.slug} ${reason}`],
       lines: json ? [] : [`jspace: partial: ${resolved.slug} readback mismatch (rev=${readback.page.revision})`],
       ...(json ? { data } : {}),
     };
   }
+  const verifiedRevision = readback.page.revision;
 
   // Complete supersede lifecycle on the old page when present.
   const warnings: string[] = [];
@@ -432,7 +469,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
     intent,
     revision: verifiedRevision,
     receipt: { requestId, revision: verifiedRevision },
-    tags: [resolved.routingTag, provenanceTag],
+    tags: readTags,
     ...(resolved.frontmatterProject ? { project: resolved.frontmatterProject } : {}),
     ...(epistemic ? { epistemicStatus: epistemic } : {}),
     ...(supersededOld ? { supersededOld } : {}),
@@ -443,7 +480,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
       ? []
       : [
           `jspace: ok: remembered ${args.kind} -> ${resolved.slug} (${intent}, rev=${verifiedRevision})`,
-          `  tags=${resolved.routingTag},${provenanceTag}${resolved.frontmatterProject ? ` project=${resolved.frontmatterProject}` : ""}${epistemic ? ` epistemic=${epistemic}` : ""}`,
+          `  tags=${readTags.join(",")}${resolved.frontmatterProject ? ` project=${resolved.frontmatterProject}` : ""}${epistemic ? ` epistemic=${epistemic}` : ""}`,
         ],
     ...(json ? { data } : {}),
   };

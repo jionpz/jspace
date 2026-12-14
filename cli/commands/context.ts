@@ -1,14 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandSpec, CmdContext } from "../../application/commands/command.ts";
-import { collectWorkbenchState } from "../../application/context/collect.ts";
+import { belongsToProject, collectWorkbenchState } from "../../application/context/collect.ts";
 import {
-  collectActiveProfiles, collectActiveProjects, collectRecentKnowledge, createContextReadBudget,
+  collectActiveProfiles, collectActiveProjects, collectRecentKnowledge, contextPageClass, createContextReadBudget,
   failedCollection, parseStateCard, PROJECT_COLLECT_TIMEOUT_MS, toContextReadSummary, type ContextCollection,
 } from "../../application/context/project-states.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { parseOwnerIndex } from "../../application/filehub/index-parse.ts";
-import { readEnvelopes } from "../../application/pending/envelope.ts";
+import { PROJECT_STATE_SLUG } from "../../application/gbrain/project-state-cards.ts";
 import { resolveFilehubRoot } from "../../application/registry/filehub-lookup.ts";
 import { matchProjectFromCwd } from "../../application/registry/project-cwd.ts";
 import { loadHub } from "../../application/workspace/state.ts";
@@ -37,10 +37,14 @@ const sessionStartSpec: CommandSpec = {
       const g = gate("session-start", undefined, ctx.root);
       if (!g.emit) return { lines: [] };
       const state = collectWorkbenchState(g.root);
-      let excludeProjectIds: Set<string> | undefined;
+      const excludeProjectIds = new Set<string>();
+      const excludeSlugs = new Set(state.pendingSlugs);
+      for (const slug of excludeSlugs) {
+        const match = PROJECT_STATE_SLUG.exec(slug);
+        if (match) excludeProjectIds.add(match[1]!);
+      }
       try {
-        const archived = loadHub(g.root).projects.filter((p) => p.status === "archived").map((p) => p.id);
-        if (archived.length > 0) excludeProjectIds = new Set(archived);
+        for (const p of loadHub(g.root).projects) if (p.status === "archived") excludeProjectIds.add(p.id);
       } catch { /* hub unreadable */ }
       const gbrain = realGbrain(undefined, PROJECT_COLLECT_TIMEOUT_MS);
       const budget = createContextReadBudget();
@@ -48,8 +52,8 @@ const sessionStartSpec: CommandSpec = {
         p.catch((e: unknown) => failedCollection<T>(e instanceof Error ? e.message : String(e)));
       const [projects, profiles, recentKnowledge] = await Promise.all([
         settle(collectActiveProjects(gbrain, { excludeProjectIds, budget })),
-        settle(collectActiveProfiles(gbrain, { budget })),
-        settle(collectRecentKnowledge(gbrain, { budget })),
+        settle(collectActiveProfiles(gbrain, { budget, excludeSlugs })),
+        settle(collectRecentKnowledge(gbrain, { budget, excludeSlugs })),
       ]);
       state.projects = projects.items;
       state.profiles = profiles.items;
@@ -61,9 +65,16 @@ const sessionStartSpec: CommandSpec = {
         const pid = matchedProj.projectId;
         let what: string | undefined, now = projects.items.find((p) => p.id === pid)?.summary, next: string | undefined;
         try {
-          if (budget.hasTime()) {
+          if (!excludeProjectIds.has(pid) && budget.hasTime()) {
             const got = await gbrain.getPage(`project/${pid}/state`, { timeoutMs: budget.callTimeoutMs() });
-            if (got.ok) { const card = parseStateCard(got.page.content); what = card.what || what; now = card.now || now; next = card.next || next; }
+            if (got.ok && contextPageClass(got.page) === "canonical") {
+              const card = parseStateCard(got.page.content);
+              what = card.what; now = card.now || now; next = card.next;
+            } else if (got.ok || got.code === "not_found") {
+              // A newer direct read supersedes any prior list summary.
+              now = undefined;
+              state.projects = state.projects.filter((p) => p.id !== pid);
+            }
           }
         } catch { /* focus enrichment degrades gracefully */ }
         let assetCount = 0;
@@ -71,10 +82,7 @@ const sessionStartSpec: CommandSpec = {
           const fh = resolveFilehubRoot(g.root), hubProj = loadHub(g.root).projects.find((p) => p.id === pid);
           if (fh) { const idx = join(fh, hubProj?.asset_rel_path ?? `projects/${pid}`, "index.md"); if (existsSync(idx)) assetCount = parseOwnerIndex(readFileSync(idx, "utf-8")).current.length; }
         } catch { /* ignore */ }
-        let projPending = 0;
-        try {
-          projPending = readEnvelopes(g.root).records.filter((e) => (e.status === "staged" || e.status === "terminal_failed") && (e.slug.startsWith(`project/${pid}/`) || e.slug.startsWith(`assets/${pid}/`))).length;
-        } catch { /* ignore */ }
+        const projPending = state.pendingSlugs?.filter((slug) => belongsToProject(slug, pid)).length ?? 0;
         state.focusedProject = { id: pid, matchedPath: matchedProj.matchedPath, ...(what ? { what } : {}), ...(now ? { now } : {}), ...(next ? { next } : {}), assetCount, pendingCount: projPending };
       }
 

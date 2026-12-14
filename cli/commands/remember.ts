@@ -53,6 +53,7 @@ export const rememberSpec: CommandSpec = {
     { name: "--source-harness", dest: "sourceHarness", takesValue: true, metavar: "NAME", help: "originating harness name for frontmatter source (default: jspace-cli)" },
     { name: "--embed-skip", dest: "embedSkip", takesValue: false, help: "add embed_skip: true to frontmatter (for sensitive data or unreachable embeddings)" },
     { name: "--allow-replace", dest: "allowReplace", takesValue: false, help: "explicitly allow CAS replacement when an append-only slug already exists" },
+    { name: "--expected-revision", dest: "expectedRevision", takesValue: true, metavar: "REVISION", help: "require the previously reviewed revision; do not write if it changed or is missing" },
     { name: "--cron", takesValue: false, help: "tag write as source:cron instead of source:session" },
     {
       name: "--origin",
@@ -84,6 +85,7 @@ export const rememberSpec: CommandSpec = {
         ...(optS(args.sourceHarness) !== undefined ? { sourceHarness: optS(args.sourceHarness) } : {}),
         embedSkip: b(args.embedSkip),
         allowReplace: b(args.allowReplace),
+        ...(optS(args.expectedRevision) !== undefined ? { expectedRevision: optS(args.expectedRevision) } : {}),
         cron: b(args.cron),
         origin: (optS(args.origin) ?? "user_said") as GbrainContentOrigin,
         json: b(args.json),

@@ -1,7 +1,7 @@
 // application/automation/runs.ts — structured run records (.jspace/state/runs/).
 // Machine truth for cron status; prose logs stay as human payloads referenced
 // by outputLog. Written by the executor on every run.
-import { mkdirSync, unlinkSync } from "node:fs";
+import { mkdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../../core/contracts/files.ts";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
@@ -46,10 +46,28 @@ export interface RunCollection {
 }
 
 export function readRuns(root: string, cronId: string): RunCollection {
-  return readJsonRecords(runsDir(root, cronId), {
+  const dir = runsDir(root, cronId), times = new Map<string, bigint>();
+  const stamp = (id: string): bigint => {
+    const known = times.get(id);
+    if (known !== undefined) return known;
+    let ns = 0n;
+    try { ns = statSync(join(dir, `${id}.json`), { bigint: true }).mtimeNs; }
+    catch { /* A concurrent prune may have removed an older record. */ }
+    times.set(id, ns);
+    return ns;
+  };
+  return readJsonRecords(dir, {
     ext: ".json",
     decode: decodeRunRecord,
-    sort: (a, b) => a.startedAt.localeCompare(b.startedAt),
+    sort: (a, b) => {
+      const byStart = a.startedAt.localeCompare(b.startedAt);
+      if (byStart) return byStart;
+      // Run records have second-resolution starts; within the same second use
+      // persistence order for retries. Exact ties must not pick a false green.
+      const ma = stamp(a.id), mb = stamp(b.id);
+      if (ma !== mb) return ma < mb ? -1 : 1;
+      return Number(a.status !== "ok") - Number(b.status !== "ok") || a.id.localeCompare(b.id);
+    },
   });
 }
 

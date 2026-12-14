@@ -65,7 +65,7 @@ test("3 domains + 2 pending + 1 incident + inbox -> all populated, next-action h
   expect(r).toContain("- workspace/acme/README.md");
   expect(r).toContain("技能: jspace-use");
   // next-action: pending first, then incident, then inbox
-  expect(r).toContain("先跑 jspace doctor --fix 落盘 2 笔暂存写");
+  expect(r).toContain("先用 jspace workspace pending list 只读核对");
   expect(r).toContain("处理 cron 失败: inbox-tidy[failed]");
   expect(r).toContain("inbox 有 4 份待整理");
 });
@@ -104,11 +104,10 @@ test("pre-compact emits a passive reminder + state, recommends explicit actions 
   expect(r).toContain("会话即将 compaction");
   expect(r).toContain("本提醒不自动写 gbrain"); // passive: no auto write
   expect(r).toContain("pending: 1 笔 gbrain 暂存写待落盘（asset-ingest）"); // state surfaced
-  // the reminder nudges an EXPLICIT action (user-initiated apply), never auto-writes
-  expect(r).toContain("jspace doctor --fix"); // explicit command is the recommendation
+  expect(r).toContain("jspace workspace pending list"); // read-only triage, never replay the queue
   expect(r).toContain("<next-action>");
   // the write-back action rides along with the pending one, not instead of it
-  expect(r).toContain("说一句「收工」触发 memory-writeback");
+  expect(r).toContain("「收工并保存进展」触发 memory-writeback");
   expect(r).toContain("source:session");
 });
 
@@ -130,10 +129,11 @@ test("closing events: next-action is the executable write-back line, never routi
     const clean = render(empty, "/wb");
     const action = clean.slice(clean.indexOf("<next-action>"), clean.indexOf("</next-action>"));
     // names the trigger phrase, the skill, and the provenance tag retro counts
-    expect(action).toContain("「收工」");
+    expect(action).toContain("「收工并保存进展」");
+    expect(action).toContain("只说「收工」不授权写入");
     expect(action).toContain("memory-writeback");
     expect(action).toContain("tags: source:session");
-    expect(action).toContain("无则静默结束"); // no facts -> silence, not a forced write
+    expect(action).toContain("无新增则静默结束"); // no facts -> silence, not a forced write
     // a session that is closing is never told to go route into a domain
     expect(action).not.toContain("按 AGENTS.md 路由");
     expect(action).not.toContain("当前无待办");
@@ -141,7 +141,8 @@ test("closing events: next-action is the executable write-back line, never routi
     // higher-priority state keeps its place; the write-back line comes last
     const busy = render({ ...empty, pendingCount: 2, pendingProducers: ["asset-ingest"] }, "/wb");
     const busyAction = busy.slice(busy.indexOf("<next-action>"), busy.indexOf("</next-action>"));
-    expect(busyAction.indexOf("jspace doctor --fix")).toBeLessThan(busyAction.indexOf("memory-writeback"));
+    expect(busyAction).toContain("jspace workspace pending list");
+    expect(busyAction.indexOf("jspace workspace pending list")).toBeLessThan(busyAction.indexOf("memory-writeback"));
   }
   // session-start is unaffected: an idle workbench still gets routing advice
   const start = renderSessionStart(empty, "/wb");
@@ -245,7 +246,7 @@ test("turn: clean workbench -> empty (no noise); each state -> single-line top p
   const inbox = { ...empty, inboxCount: 3 };
   const broken = { ...empty, hubBroken: true };
 
-  expect(renderTurn({ ...pending, cronIncidents: inc.cronIncidents })).toBe("<jspace-state>pending: 2 笔暂存写待落盘（jspace doctor --fix）</jspace-state>");
+  expect(renderTurn({ ...pending, cronIncidents: inc.cronIncidents })).toBe("<jspace-state>pending: 2 笔暂存写待落盘（先用 jspace workspace pending list 只读核对，获授权后仅处理指定项）</jspace-state>");
   expect(renderTurn(inc)).toBe("<jspace-state>cron: x[failed] 失败未确认（jspace cron failures）</jspace-state>");
   expect(renderTurn(inbox)).toBe("<jspace-state>inbox: 3 份待整理（「整理一下 inbox」）</jspace-state>");
   expect(renderTurn(broken)).toContain("hub.json 缺失或损坏");
@@ -260,7 +261,8 @@ test("turn write-back nudge: lowest priority, single line, only when opted in (B
   expect(renderTurn(empty)).toBe("");
 
   const nudged = renderTurn(empty, { writebackNudge: true });
-  expect(nudged).toContain("「收工」"); // the exact trigger phrase, not a vague "记得写回"
+  expect(nudged).toContain("「收工并保存进展」");
+  expect(nudged).toContain("只说「收工」不授权写入");
   expect(nudged).toContain("memory-writeback");
   expect(nudged).toContain("tags: source:session"); // the tag retro counts write-back rate on
   expect(nudged).toContain("静默结束"); // no facts -> silence, never a forced write
@@ -397,7 +399,7 @@ test("terminal pending envelopes surface manual-repair guidance instead of pendi
   expect(renderTurn(terminalOnly)).not.toContain("jspace doctor --fix");
   const startOnly = renderSessionStart(terminalOnly, "/wb");
   expect(startOnly).toContain("retryable=false，重试无效");
-  expect(startOnly).toContain("先跑 jspace workspace pending list 人工处理并 ack 1 笔不可重试暂存写");
+  expect(startOnly).toContain("jspace workspace pending list");
 
   const mixed: WorkbenchState = {
     ...empty,
@@ -405,10 +407,16 @@ test("terminal pending envelopes surface manual-repair guidance instead of pendi
     pendingTerminalCount: 1,
     pendingProducers: ["asset-ingest", "memory-writeback"],
   };
-  expect(renderTurn(mixed)).toContain("2 笔待 apply，1 笔需人工修复/ack");
+  expect(renderTurn(mixed)).toContain("2 笔待落盘，1 笔需人工修复");
   const startMixed = renderSessionStart(mixed, "/wb");
   expect(startMixed).toContain("2 笔待落盘，1 笔需人工修复（retryable=false）");
-  expect(startMixed).toContain("先跑 jspace doctor --fix 落盘 2 笔暂存写，并用 jspace workspace pending list 人工处理/ack 1 笔不可重试项");
+  for (const state of [terminalOnly, mixed, { ...empty, pendingCount: 2 }]) {
+    for (const out of [renderSessionStart(state, "/wb"), renderTurn(state), renderPreCompact(state, "/wb"), renderSessionEnd(state, "/wb")]) {
+      expect(out).toContain("jspace workspace pending list 只读核对");
+      expect(out).toContain("获授权后仅处理指定项");
+      expect(out).not.toMatch(/doctor --fix|\b(?:ack|apply)\b/);
+    }
+  }
 });
 
 test("session-start renders focusedProject before domain list and stays under 4 KiB", () => {
@@ -469,4 +477,34 @@ test("sanitizeUntrustedContext neutralizes XML breakout in gbrain/domain summari
   expect(Buffer.byteLength(bounded, "utf-8")).toBeLessThanOrEqual(4096);
   expect(bounded).toContain("<jspace-workbench>");
   expect(bounded).toContain("<next-action>");
+});
+
+test("byte budget keeps effective rows, coverage and a truncation notice even with oversized focus or memory", () => {
+  const state: WorkbenchState = {
+    ...doms(1),
+    pendingDamaged: 2,
+    projects: [{ id: "alpha", summary: "可保留的进展", updatedAt: "2026-12-10" }],
+    recentKnowledge: [{ slug: "knowledge/work/long", summary: "💡汉字".repeat(500), updatedAt: "2026-12-10" }],
+    memoryRead: {
+      projects: readSummary("complete"),
+      profiles: readSummary("failed", [{ kind: "list_error", code: "lock" }]),
+      recentKnowledge: readSummary("partial", [{ kind: "deadline", elapsedMs: 4000 }]),
+    },
+  };
+  for (const next of ["check", "<>".repeat(600)]) {
+    const out = renderSessionStart({
+      ...state, focusedProject: { id: "alpha", matchedPath: "/repo", assetCount: 0, pendingCount: 1, next },
+    }, "/wb");
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(4096);
+    expect(readLines(out)).toHaveLength(1);
+    expect(out).toContain("记忆读取失败");
+    expect(out).toContain("lock");
+    expect(out).toContain("timeout");
+    expect(out).toContain("2 份 pending 暂存损坏");
+    expect(out).toContain("可保留的进展");
+    expect(out).toContain("已按字节上限截断");
+    expect(out).toContain("</current-state>");
+    expect(out).toContain("</next-action>");
+    expect(out).not.toContain("💡");
+  }
 });

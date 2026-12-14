@@ -27,9 +27,9 @@ jspace doctor --dir ~/jworkspace
 |---|---|
 | `jspace init` | 一步初始化工作台（可选 `--filehub` / `--no-wire` / `--force` / `--dry-run`） |
 | `jspace status` | 一屏工作台看板：健康摘要、inbox 积压、pending 与 cron 状态 |
-| `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--plain` / `--json`） |
-| `jspace add <src> --to <owner>` | 资料入库：原子归档文件或包到 filehub + 更新 owner index + 写 gbrain |
-| `jspace remember "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 gbrain（失败自动落 pending） |
+| `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--json`） |
+| `jspace add <src> --to <owner>` | 资料入库：归档文件或包、验证索引与 GBrain 指针；也可复用已存在的原件 |
+| `jspace remember <kind> --body "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 GBrain（需要恢复时看实际 pending 回执） |
 | `jspace memory-review --source <id> \| <queue\|answer\|reopen\|config\|report>` | 预览 Morning Note，或运行低注意力 Active Memory Review（发现/预算、回答写回与读回校验、指标报告） |
 | `jspace project <list\|add\|set-status\|domain\|resource\|filehub\|inbox>` | 项目、域、资源、filehub（`plan`/`apply`/`govern`/`feedback`）与 `_inbox` 阻塞/重试治理 |
 | `jspace cron <add\|list\|remove\|enable\|disable\|install\|uninstall\|run\|status\|failures\|ack>` | 跨平台系统定时（macOS launchd / Linux crontab / Windows schtasks）与 incident 追踪 |
@@ -41,10 +41,12 @@ jspace doctor --dir ~/jworkspace
 
 > **FileHub V9 与灾备边界**：`project filehub upgrade` 不自动迁移存量；所有资产保留普通文件管理器可读性；`workspace export` 默认不含外部 GBrain 数据（`memory_status: external_not_included`），单机锁不防跨机并发写入，非 Markdown 外链不纳入自动引用重写。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md) 与工作中心 `README.md` 契约块。
 
+官方周任务按本地最后一个完整周验收，不以 harness 的退出码或回答为完成凭据。周报校验文件、索引与 GBrain 指针，巩固与自省核对目标周页面；产物缺失或覆盖不全可在 `jspace cron failures` 看到，并可在同日重跑。已有工作台先用 `jspace workspace upgrade --dry-run` 看模板变化；升级不覆盖用户的 `.jspace/cron.json`，纯文本自定义任务也不套用这组验收。
+
 ## Harness 与 Skills 布局
 
 - **Harness 单一事实源**：`adapters/harness/capabilities.yaml` 驱动 **Claude Code / Grok Build / OpenCode / Pi / Cursor / Codex**（前五者支持会话 hook 与 `workspace harness wire`，Codex 兼容 headless cron）。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md)。
-- **Skills (`skills/`)**：5 个 workbench 技能（`jspace-use` / `asset-ingest` / `memory-recall` / `memory-writeback` / `weekly-review`）物化进工作台 `.jspace/skills/`；2 个 `scope: global` 机器级技能（`harness-config` / `jspace-adopt`）同步到 `~/.agents/skills/`，manifest 合计 7 个。
+- **Skills (`skills/`)**：5 个 workbench 技能（`jspace-use` / `asset-ingest` / `memory-recall` / `memory-writeback` / `weekly-review`）物化进工作台 `.jspace/skills/`；2 个 `scope: global` 机器级技能（`harness-config` / `jspace-adopt`）同步到 `~/.agents/skills/`，manifest 合计 7 个。修改技能后用[路由与写入边界用例](./docs/skill-routing-evals.md)对照旧版，不把静态扫描当模型效果。
 
 ## 仓库结构与开发验证
 

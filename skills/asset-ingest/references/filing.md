@@ -26,6 +26,8 @@
 
 FileHub 可选在 `<filehub>/.jspace/policy.json` 声明治理约定。该文件归**本机绑定的 FileHub**所有；`jspace project filehub upgrade` 不会生成或覆盖它，文件缺失时继续走原有入库流程。损坏或不支持的配置会由 `jspace doctor` 报错，并拒绝新的 `jspace add`；使用不认识此策略的旧 CLI 前，应先升级 CLI，再向配置策略的根目录写入。
 
+用户指定“本次放这里”只约束本次；`profile/filing-prefs` 等记忆仅可解释偏好，不创建规则、不覆盖已确认的政策。持久分类须单独确认适用范围、匹配条件和写入者，按下方反馈入口更新政策；普通归档不运行治理周期。
+
 政策驱动分类与单资产多引用（`jspace add`）：
 - 优先级：硬约束/授权 > 用户 `--target` / `--category` > `rules` 中已确认（`confirmed: true`）且同范围的最高优先级规则 > 已有概念/别名（`--candidate`）> owner 根目录。同级冲突、歧义、未批准子目录或 `defaults.governance: "paused"` 自动分类均会显式阻塞（退出码 1），不建空目录。
 - `defaults.dedupe` 为 `"reference"` 时，同内容、同授权可见性（`authorization.owner_visibility`：`private` / `work` / `shared`）的跨 owner 复用会在目标 `index.md` 的 `ASSET-REFERENCES` 块登记引用，不复制原件；传 `--slug` 或 `--no-reuse` 可显式保留独立副本。

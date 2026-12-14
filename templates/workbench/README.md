@@ -18,9 +18,9 @@
 ```bash
 jspace status --dir .                    # 日常状态看板（inbox/pending/cron/告警）
 jspace brief --dir .                     # 聚焦项目上下文简报
-jspace add <file> --to <owner>           # 原子归档资产 + 更新 index + 写 gbrain
-jspace remember "<fact>" --project <id>  # 快速写入/更新项目状态或事实到 gbrain
-jspace doctor --deep --fix --dir .       # 健康校验、跨库审计并自动修复安全机械漂移
+jspace add <file> --to <owner>           # 归档或复用资产，验证 index 与 GBrain 指针
+jspace remember <kind> --body "<fact>" --project <id>  # 快速写入/更新项目状态或事实到 gbrain
+jspace doctor --deep --dir .             # 只读健康检查与跨库审计
 jspace project filehub init <root> --register  # 初始化并注册外部重资产中心
 ```
 

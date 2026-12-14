@@ -1,11 +1,11 @@
-# jspace-adopt — 文件与所有权映射 (`migration-map`)
+# 旧内容和新工作台如何共存
 
-| 原内容 | 目标位置 | 所有权分类 | 收编动作 |
-|---|---|---|---|
-| 旧目录原有规则与正文 (`AGENTS.md`) | `AGENTS.md` 块外用户区 | `user` | `jspace init --force` 仅在文首嵌入 `JSPACE` 受管块 |
-| 用户自建 skills | 工作台根 `skills/<name>/` | `user` | 原地保留；禁止混入 `.jspace/skills/` |
-| 官方 5 个工作台 skill | `.jspace/skills/<name>/` + `.agents/skills/` 等软链 | `managed` | 由 `init --force` / `workspace upgrade` 自动物化 |
-| 机器级 2 个 global skill | `~/.agents/skills/<name>/` | `managed` | 运行 `jspace workspace skills install` 同步 |
-| 已有域文件夹与 README | `workspace/<id>/` | `user` | `jspace project domain add <id> --path <rel>` |
-| 既有重资产库 | 外部独立目录（原地） | `user` | `jspace project filehub init <root> --register` |
-| 既有 gbrain 页面 | 当前 gbrain 库 | `user` | 不迁移页内容，只修复/补齐 `hub.json` 项目登记 |
+| 原内容 | 所有权 | 处理 |
+|---|---|---|
+| `AGENTS.md` 既有规则 | 块外为用户 | 仅嵌入或替换 JSPACE 受管块，复核原文 |
+| README、hook 等同名 seed | 初始来自模板，原有编辑属用户 | 初始化前独立备份并给出合并方案，不能假设与 AGENTS 一样只写受管块 |
+| 用户自建技能 | 用户 | 保留工作台根下的自建内容，不自动覆盖、清理或混入官方目录 |
+| 5 个工作台技能 | 受管 | `.jspace/skills/<name>/` 与宿主投影；相撞先定位来源 |
+| 2 个机器级技能 | 机器 | 不在本地收编中安装、覆盖或清理 |
+| 旧域及项目 | 用户 | 优先保留原路径，按批准映射登记，不把旧注册表直接覆盖到新布局 |
+| 既有 filehub 与 gbrain | 独立数据 | 原位保留，外部注册和记忆写入均另行授权 |

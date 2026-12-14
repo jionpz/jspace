@@ -21,13 +21,13 @@
    - 会话启始 hook 在宿主授权后调用 `jspace context session-start --harness <name>` 注入当前上下文并记录逐宿主运行回执（`.jspace/state/briefing.json`）。
    - 若宿主未授信或未执行 hook，`jspace workspace harness status` 显示 `config_written_unverified` / `untrusted_or_stale`（不同宿主的回执互相隔离，互不掩盖）。
 2. **无 hook 入口 / Remote Bot（`codex`, `remote_bot` 聊天机器人等 — `explicit_brief`）**：
-   - 交出前生成带完整性摘要的交接 packet：`jspace brief <project> [--task "<task>"] --handoff handoff.md`。
-   - 接手前校验：`jspace brief --verify-handoff handoff.md`（检测篡改后拒绝接手）；结束后显式写回 `jspace remember <project> --kind decision --epistemic observed|inferred ... --source-harness <surface>`。
+   - 交出前生成带完整性摘要的交接 packet：`jspace brief alpha --task release --handoff > handoff.md`（换成实际项目、任务和获准的新路径；无任务时省略 `--task release`，不要覆盖旧包）。
+   - 接手前校验：`jspace brief --verify-handoff handoff.md`。摘要一致只能证明完整性，需另核来源、待提交检查点与覆盖缺口。获准保存新事实时转 `memory-writeback`，不因交接自动写入。
 
 - **分级语义**（不在 best_effort/manual 路径虚报「自动」）：
   - `automated`：有 CI/测试可复现保证的路径（如 cron argv 组装）。
   - `best_effort`：hook/plugin 机制存在，但依赖用户宿主与审批生效。
   - `manual`：无内置 hook 机制，须用户或 agent 显式触发（例如 `memory-writeback` 与 `explicit_brief`；Claude Code 与 Cursor 会丢弃 SessionEnd 输出，故不接线 dead hook）。
   - `unsupported`：机制不存在（如 Cursor 无 headless CLI，Codex 无 session hook）。
-- **已改 seed 保护**：本地改过的 `.claude/settings.json` 等 seed 在 `jspace workspace upgrade` 中会被保留为 `skip`；若要恢复默认模板，显式删除该文件后再升级。
+- **已改 seed 保护**：本地改过的 `.claude/settings.json` 等 seed 在 `jspace workspace upgrade` 中会被保留为 `skip`；如需恢复，先对比备份，再按批准范围处理。
 - **hermes（可选）**：仅提及存在，不主动安装或推广。Windows 下 stdio MCP `command` 须写可执行全路径。

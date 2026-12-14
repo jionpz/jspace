@@ -1,63 +1,50 @@
 ---
 name: jspace-adopt
-description: "把已有 skills、harness 投影、filehub 或 registry 痕迹的旧项目非破坏收编为 JSpace 工作台:只读盘点、映射、批准后调用现有 CLI、验证与恢复。Use when 老项目迁移/legacy adoption/旧目录 init --force。Do NOT use for 单份资料入库(→asset-ingest)、已是工作台的升级(→workspace upgrade)或机器级 harness 治理(→harness-config)。"
+description: "把尚未受 JSpace 管理的非空旧目录整体转成工作台。先盘点映射、经批准再原地初始化。不是登记一个已有仓库、导入几份资料、首建空工作台或升级现有工作台。"
 triggers:
-  - "legacy adoption"
-  - "adopt legacy project"
-  - "migrate legacy skills"
-  - "adopt legacy directory"
-  - "老项目迁移"
-  - "旧项目收编"
-  - "已有 skill 迁移"
-  - "旧目录收编"
-  - "init --force"
+  - "旧目录收编为 JSpace 工作台"
+  - "把现有工作目录转成工作台"
+  - "盘点旧工作台迁移风险"
+  - "adopt an existing directory as a JSpace workbench"
 ---
 
-# jspace-adopt — 旧项目非破坏收编
-
-将已有历史域、自建 skills、散落资料目录或旧版配置痕迹的工作目录平滑纳入 JSpace 管理，同时完整保留用户内容、已有 filehub 数据和历史记忆。本 skill 为 **`scope: global`** 机器级技能。
+# jspace-adopt：旧目录整体收编（scope: global）
 
 ## 触发 / 非目标
 
-- 用：将未受 `.jspace/marker.json` 管理或遗留老版本目录布局的现有工作区收编为标准 JSpace 工作台。
-- 不用：已是受管工作台的常规更新 → `jspace workspace upgrade`；单份文件归位 → `asset-ingest`；机器级多 harness 治理 → `harness-config`。
+这个入口可在工作台之外使用，但收编对象只是一处指定目录。若只想让现有工作台认识一个仓库，注册资源即可，不能在仓库里另建工作台。
 
 ## 输入与前置
 
-- 目标旧目录路径、已装 `jspace` CLI、可选既有 filehub 路径。
-- 收编前必须先只读盘点并给出「保留 / 迁移 / 碰撞处理」计划清单，获用户批准后才执行写入。
+确认目标根、现有标记、冲突内容和写入范围。只问风险、映射或可行性时交付只读方案。已有 `.jspace/marker.json` 不用强制初始化，损坏时先诊断。
 
 ## 权威引用
 
-- 本 skill 内：`references/inventory.md`（只读盘点清单与风险分类）、`references/migration-map.md`（文件/技能/注册表映射表与所有权规则）、`references/apply-and-verify.md`（执行步骤与回滚指南）。
+只读检查见 `references/inventory.md`，所有权见 `references/migration-map.md`；实际收编前再读 `references/apply-and-verify.md`。
 
 ## 写集
 
-- 目标目录下的受管入口（`AGENTS.md` 的 `<!-- JSPACE:START -->…<!-- JSPACE:END -->` 块、`.jspace/`、各投影软链）与必要时的安全备份 `.jspace-bak-*`。
+仅在批准后写目标根内的模板、受管入口、工作台技能及投影、登记和已同意的备份。全局入口、外部 filehub 和历史记忆都不在默认写集。
 
 ## 输出
 
-- 盘点报告（已有 domain / skills / hub / filehub 痕迹）、映射与冲突方案、CLI 执行日志与 `jspace doctor --deep` 验收结论。
+按原路径列保留、备份、冲突和目标位置，标记“仅计划”或实际已完成步骤；另列未接线项目、验证证据与恢复位置。
 
 ## 主流程
 
-1. **只读盘点**：按 `references/inventory.md` 扫描目标目录，识别是否有旧版根目录 `hub.json` / `.jspace.json`、用户自建 `skills/`、已有 `AGENTS.md`、外部/内部 filehub 与历史 `.jspace-logs/`，禁止擅自删除任何目录。
-2. **制定映射方案**：依据 `references/migration-map.md` 划分所有权（`managed` / `seed` / `user`），明确同名冲突（如老版本官方 skill 遗留）如何保留或清理。
-3. **批准后收编**：按 `references/apply-and-verify.md` 顺序调用标准 CLI：
-   - 备份关键用户文件后，清除冲突的旧根目录标记并运行 `jspace init --dir <dir> --force`（将 JSpace 规则安全嵌入 `AGENTS.md` 受管块，保留块外原文）；
-   - 通过 `jspace project domain add` / `jspace project add` / `jspace project filehub init <root> --register` 注册存量域、项目与既有 filehub；
-   - 运行 `jspace workspace upgrade --dry-run` → `jspace workspace upgrade` 与 `jspace workspace skills install`。
-4. **验收**：运行 `jspace doctor --deep --dir <dir>`、`jspace workspace diff --dir <dir>` 与一次真实召回检查。
+1. **盘点。** 检查标记、旧根布局、同名模板、软链实际指向与用户自建技能。路径可能写出目标根或备份将被覆盖时先停。
+2. **预览。** `jspace init --dir <wb> --force --no-wire --dry-run` 只检查部分前置，不能证明所有冲突已排除。展示差异、备份和旧标记保留方案，等用户批准。
+3. **落地。** 核实可恢复备份，按批准方案处理碰撞，再运行 `jspace init --dir <wb> --force --no-wire`。仅登记获准的对象。`--no-wire` 避免这次初始化同步全局技能和自动接线，不会约束后续命令。
+4. **核验。** `jspace workspace diff --dir <wb>` 与 `jspace doctor --dir <wb>` 检查目标。仅本地授权时最多预览 `jspace workspace upgrade --dry-run --dir <wb>`，不做实际升级、全局技能安装或宿主接线。
 
 ## 完成证据
 
-- 用户原文与既有资产完好；`jspace doctor --dir <dir>` 零阻断 error，registry 与 filehub 可解析，投影软链健康。
+原有用户内容已逐项比对保留或按计划合并，受管块、投影和已批准的绑定可读，无新增阻断。未授权的机器级操作保持未做，不把本地收编说成全机就绪。
 
 ## 失败与恢复
 
-- `init --force` 遇到未清理旧标记拒绝写入：遵循错误提示先备份移开遗留 `hub.json` / `.jspace.json` 再执行。
-- 收编后发现异常：用备份还原或 `jspace workspace upgrade --rollback <id>` 回退。
+旧布局阻塞或模板内容与方案不符时保留原件，记录已完成项并停下。初始化异常按备份逐项恢复；升级回滚命令不撤销初始化。不要清空目录重试。
 
 ## 转交
 
-- 日常使用与定时运维 → `jspace-use` | 存量资料入库 → `asset-ingest` | 全局入口治理 → `harness-config`
+空目录首配、已有工作台维护或单仓库注册 → `jspace-use`；存量资料归档 → `asset-ingest`；机器全局规则 → `harness-config`。

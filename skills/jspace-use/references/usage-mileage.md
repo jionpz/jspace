@@ -3,7 +3,7 @@
 > 可复跑的**使用验证**协议:证明记忆、资产、自省三个飞轮在转,而不是“机制已建”。
 > 关闭条件必须落在真实命令输出、页读回和文件证据上。
 >
-> 变量:`<wb>` = 工作台根;`<filehub>` = 本机 filehub 根;`<Monday>` / `<observed_through>` 取自 `jspace memory period --json`（补跑加 `--week <Monday>`）。
+> 变量:`<wb>` = 工作台根;`<filehub>` = 本机 filehub 根;`<Monday>` / `<observed_through>` 以定时运行器指定的目标周与截止点为准；人工复核按本地目标周计算。
 > 真实数字与路径填进本机台账和对应 retro 页,不写回本文件。
 
 ## 红线
@@ -39,7 +39,7 @@
 
 1. first-use 已完成或等价:gbrain 可用、`jspace doctor --dir <wb>` 无 error、filehub 已注册。不满足仍可跑,但检查 2/3/5 会大面积 `unknown`。
 2. 用户已显式开启:`jspace cron enable workbench-retro --dir <wb>`。模板出厂 `enabled: false`,未开启时本协议不适用。
-3. cron harness 已接线且本机可执行;会话级 harness 接线统一使用 `jspace harness wire --harness <name> --dir <wb>`。
+3. cron harness 已接线且本机可执行;会话级 harness 接线统一使用 `jspace workspace harness wire --harness <name> --dir <wb>`。
 
 ### 步骤
 
@@ -50,9 +50,9 @@
 | 3 | 对比跑前后 `jspace doctor --dir <wb>` | 无因 retro 引入的新 error;无头模式未改 hub、规则、skill 或资产 |
 | 4(可选加强) | `jspace cron install --dir <wb>` 后等待自然调度触发 | `.jspace/state/runs` 与 logs 时间戳一致;`jspace cron failures --json` 无未处置项 |
 
-周日 23:00 是调度时间,不是周 id。无论自然触发还是人工重跑,周期身份都取本地周一 `<Monday>`。
+出厂自省调度为周一 01:00，实际以工作台配置为准。调度时间不是周 id；无头重跑仍以刚结束完整周的周一为准。
 
-周期身份、窗口和 cutoff 一律先由 `jspace memory period --json` 生成;不得在协议步骤里另写日期算法。
+记录运行器指定的 `week_start` 与 `observed_through`，按 `../weekly-review/SKILL.md` 核对页头窗口与 `coverage: complete`。
 
 ### 失败处置
 
@@ -91,11 +91,11 @@ gbrain call list_pages '{"limit":100,"sort":"updated_asc","updated_after":"<last
 ```
 
 - 第一组命令用于发现来源候选;第二组全页 keyset 用于得到无来源 tag 的完整分母。
-- 统计单位是页,不是命令运行、提醒或 agent turn 次数。
+- 统计单位是窗口内更新的不同页，不是命令运行、提醒或 agent turn 次数。排除派生页、周投影和维护页；`project/jspace*`、`knowledge/{agent-harness,ai-infra,tools}*` 属工具写入，单列且不参与业务达标。
 - 周期使用工作台本地周一,窗口 `[<Monday> 00:00, 下周一 00:00)`,并记录 `observed_through`;不得改用自然日、运行日或“最近 7 天”作为周 id。
 - 只把窗口内业务更新的页计入来源比。tags 含 `activity:maintenance` 的页从业务计数中排除并单独报告;下一次真实业务更新应移除该维护用途。
 - `source:session|cron` 是运行模式 tag;frontmatter `source` 是 harness;`content_origin` 是内容出处。三者不可互替。
-- 无来源 tag 的页单独记桶,不折算进 session 或 cron 腿。
+- 无来源或来源冲突的页单独记桶,不折算进 session 或 cron 腿。
 - 新页漏 tag 记写侧纪律缺口,点名 slug/skill,不算达标凑数。
 - 来源 tag 查询失败、keyset 中断或窗口内页读失败 -> `unknown/partial`;proxy 只能作估算,不得关闭本条。
 
@@ -125,20 +125,20 @@ gbrain call list_pages '{"limit":100,"sort":"updated_asc","updated_after":"<last
 ### 记忆飞轮
 
 - [ ] 本期至少一次显式收工写回,且 `get_page` 读回该页 tags 恰含 `source:session`
-- [ ] 本期 `memory-consolidate` 有成功痕迹(cron log 或 `records/consolidate/<Monday>`),或用户显式 deferred 且 doctor 可见
+- [ ] 本期 `memory-consolidate` 通过产物校验（`records/consolidate/<Monday>` 或运行器独立证明窗口无索引页更新）,或用户显式 deferred 且 doctor 可见
 - [ ] 连续两个完整周窗口 `session_writes > 0`(R2),才可关闭记忆腿
 
 ### 资产飞轮
 
 - [ ] filehub 已注册,`_inbox/` 有清晰处置路径(会话整理或 inbox cron)
-- [ ] 近两周至少一次闭环:本体进入 `<filehub>/projects|areas/...`,asset 页 `get_page` 可读回,`rel_path` 能解析
-- [ ] retro 检查 3 无未解释断指针;重复内容只报告,不自动移动/删除
+- [ ] 近两周至少一次闭环:本体进入 `<filehub>/projects|areas|resources/...`,asset 页 `get_page` 可读回,`rel_path` 能解析
+- [ ] retro 检查 2 无未解释断指针;重复内容只报告,不自动移动/删除
 
 ### 自省飞轮
 
 - [ ] `workbench-retro` 已 enable,或 first-use 记录 deferred 且代价已知
 - [ ] 完成 R1;若只做会话模式,须在台账明确“无头首跑仍未做”
-- [ ] 连续 >= 2 周存在 `records/retro/<Monday>` 且含写回率、窗口、`observed_through`
+- [ ] 持续观察（非 R1 首跑门槛）：连续 >= 2 周存在 `records/retro/<Monday>` 且含写回率、窗口、`observed_through`
 
 ### 总控
 
@@ -164,7 +164,7 @@ gbrain call list_pages '{"limit":100,"sort":"updated_asc","updated_after":"<last
 
 ### GOAL M7 回写槽
 
-腿关闭时复制到开发仓库 `GOAL.md` M7:
+腿关闭后可形成下列提案；开发仓库 `GOAL.md` 仅在另获授权时更新：
 
 ```markdown
 - R1 retro 首跑:<date> / 页 `records/retro/<Monday>` / observed_through=<ISO-8601> / log `<wb>/.jspace/logs/cron/workbench-retro/<ts>.md` / verdict:已验证|部分关闭
@@ -177,18 +177,18 @@ gbrain call list_pages '{"limit":100,"sort":"updated_asc","updated_after":"<last
 
 ## 首周启动清单
 
-在工作台根执行,每步留证据行。
+仅对已批准的步骤在工作台根执行。实际升级会同步全局技能，接线修改用户级配置，定时试跑会执行真实任务；未获对应范围授权就标 deferred。
 
 | 步 | 动作 | 合格信号 |
 |---|---|---|
 | 1 | `jspace workspace upgrade --dir <wb>` | skill/受管块刷新;doctor 无 error |
 | 2 | `gbrain models doctor --json` | embedding 可达 |
-| 3 | `jspace harness wire --harness <name> --dir <wb>` 后重启 harness | `gbrain check-resolvable` 的官方 skill 可达 |
+| 3 | `jspace workspace harness wire --harness <name> --dir <wb>` 后重启 harness | `jspace workspace harness status` 已列明实际宿主的接线与信任状态 |
 | 4 | 复制台账模板 | `.jspace/usage-mileage-ledger.md` 存在 |
 | 5 | 填机器元数据 | 工作台、filehub、harness、时区、W0 |
 | 6 | 显式 enable 周期任务 | 只开启用户确认的 id |
 | 7 | R1 rehearsal | `jspace cron run --id workbench-retro --dir <wb>` -> 合格 retro 页 |
-| 8 | 约定收工习惯 | 会话结束触发 `memory-writeback`;提醒不等于写入 |
+| 8 | 约定收工习惯 | 仅有授权及实质增量才执行 `memory-writeback`;提醒不等于写入 |
 | 9 | 记 W0 | 来源 tag 约定生效后的第一个活动周 |
 | 10 | 确认 taxonomy freeze | 台账勾选“M7 关闭前不扩 taxonomy” |
 
@@ -208,7 +208,7 @@ gbrain call list_pages '{"limit":100,"sort":"updated_asc","updated_after":"<last
 |---|---|---|---|
 | rehearsal | | exit + log + `records/retro/<Monday>` get_page + observed_through + doctor 前后 | 合格/不合格/无法判定 |
 | 自然触发(可选) | | runs/logs 时间戳 + `jspace cron failures --json` | 已验证/未做/无法判定 |
-| 检查 6b 取代链 | | retro 报告或手动 backlinks 分页 + 候选读回 | 健康/带毒/无法判定 |
+| 取代链复核（可选） | | retro 报告或手动 backlinks 分页 + 候选读回 | 健康/带毒/无法判定 |
 
 ### C. R2 - 记忆腿
 
@@ -224,7 +224,7 @@ gbrain call list_pages '{"limit":100,"sort":"updated_asc","updated_after":"<last
 
 | 项 | 日期 | 本体路径 | 指针 slug | rel_path 读回 | 结论 |
 |---|---|---|---|---|---|
-| 闭环 #1 | | `<filehub>/projects|areas/...` | `assets/...` | 是/否 | 已闭环/待修 |
+| 闭环 #1 | | `<filehub>/projects|areas|resources/...` | `assets/...` | 是/否 | 已闭环/待修 |
 | deferred(若无) | | — | — | — | 原因 + 可见位置 |
 
 ### E. 纪律与冻结
