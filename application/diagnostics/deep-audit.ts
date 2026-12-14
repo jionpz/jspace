@@ -3,9 +3,17 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
-import { checkStatus, countFindings, type CheckCoverage, type CheckFinding, type CheckStatus } from "../../core/contracts/check.ts";
+import { checkStatus, countFindings, type CheckCoverage, type CheckFinding, type CheckStatus, type CoverageState } from "../../core/contracts/check.ts";
 import type { RegistryDiagnostic } from "../../core/contracts/diagnostics.ts";
-import type { GbrainDeps, GbrainPage } from "../../core/contracts/gbrain.ts";
+import {
+  canShareAcrossOwners,
+  foldFilehubName,
+  isExceptionPath,
+  resolveFilehubConcept,
+  type FilehubOwner,
+  type FilehubPolicy,
+} from "../../core/contracts/filehub-policy.ts";
+import type { GbrainDeps, GbrainListOptions, GbrainPage } from "../../core/contracts/gbrain.ts";
 import {
   classifyMemoryPage, declaresSupersedes, derivedSourceSlug, hasInactiveStatus, isKnowledgeRole,
   lifecycleTags, memoryOwnerEquals, memoryRole, parseMemoryMarkdown, provenanceTags, supersedesTargets,
@@ -21,6 +29,7 @@ import { resolveKnownOwners } from "../registry/known-owners.ts";
 import { readFilehubPolicy } from "../filehub/policy.ts";
 
 const PAGE_LIMIT = 100, MAX_PAGES = 50, MAX_ROWS = 5000, MAX_DERIVED = 200, CONCURRENCY = 8, SOFT_LIMIT = 16 * 1024;
+const DEFAULT_DEPTH_SOFT_LIMIT = 3, DEFAULT_WIDTH_SOFT_LIMIT = 30;
 const DEFAULT_SINCE = "2026-10-19T00:00:00+08:00";
 const STATE_HEADINGS = ["## 这个项目是什么·解决什么", "## 现在到哪了", "## 下一步", "## 执行层"] as const;
 const STATUS_TAGS = new Set(["status:provisional", "status:settled", "status:superseded", "status:deprecated", "status:archived"]);
@@ -28,13 +37,28 @@ const JSPACE_ROOT_RE = /^(project|knowledge|profile|assets|records)\//;
 
 export interface FilehubRegistryProject { id: string; asset_rel_path: string; status: string; }
 export interface FilehubCheckInput { root: string | null; projects: readonly FilehubRegistryProject[] | null; registryIssue?: string; }
-export interface FilehubCheckOptions { pageLimit?: number; maxListPages?: number; maxListRows?: number; }
+export interface FilehubCheckOptions {
+  pageLimit?: number;
+  maxListPages?: number;
+  maxListRows?: number;
+  cursor?: GbrainListOptions["cursor"];
+  maxScanObjects?: number;
+  depthSoftLimit?: number;
+  widthSoftLimit?: number;
+}
 export interface FilehubCheckReport {
   schema_version: 1; status: CheckStatus;
   coverage: {
-    files: CheckCoverage & { scanned_objects: number; asset_files: number; indexes: number; verified_bundles: number };
+    files: CheckCoverage & { scanned_objects: number; asset_files: number; indexes: number; verified_bundles: number; truncated?: boolean };
     registry: CheckCoverage;
-    memory: CheckCoverage & { scanned_rows: number; active_asset_pages: number };
+    memory: CheckCoverage & { scanned_rows: number; active_asset_pages: number; nextCursor?: GbrainListOptions["cursor"] };
+    domains?: {
+      projects: CoverageState;
+      areas: CoverageState;
+      resources: CoverageState;
+      archive: CoverageState;
+      inbox: CoverageState;
+    };
   };
   counts: { index_rows: number; findings: ReturnType<typeof countFindings> };
   findings: CheckFinding[];
@@ -89,52 +113,186 @@ function safeConfinedFile(rootReal: string, relPath: string): { ok: true; abs: s
   catch { return { ok: false, reason: "realpath unreadable" }; }
 }
 
-function collectDiskAssets(rootReal: string, projects: readonly FilehubRegistryProject[] | null) {
+interface OwnerSubdirInfo {
+  rel: string;
+  ownerRootRel: string;
+  relFromOwner: string;
+  depth: number;
+  childDirCount: number;
+  isEmpty: boolean;
+}
+
+function ownerTagFromRootRel(ownerRootRel: string): FilehubOwner | null {
+  const parts = ownerRootRel.split("/");
+  if (parts.length !== 2) return null;
+  const [prefix, id] = parts;
+  if (!id) return null;
+  if (prefix === "projects") return `project:${id}`;
+  if (prefix === "areas") return `area:${id}`;
+  if (prefix === "resources") return `resource:${id}`;
+  return null;
+}
+
+function classifyDirAgainstPolicy(
+  policy: FilehubPolicy,
+  owner: FilehubOwner,
+  relFromOwner: string,
+):
+  | { kind: "approved" }
+  | { kind: "deprecated"; conceptId: string; replacementId: string | null }
+  | { kind: "synonym"; conceptId: string; canonicalSegment: string }
+  | { kind: "unapproved" }
+  | { kind: "ok" } {
+  const parts = relFromOwner.split("/").filter(Boolean);
+  let parentId: string | null = null;
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i]!;
+    const folded = foldFilehubName(seg);
+    const bySeg = policy.concepts.find((c) => c.owner === owner && c.parent_id === parentId && foldFilehubName(c.segment) === folded);
+    if (bySeg) {
+      if (bySeg.status === "deprecated") return { kind: "deprecated", conceptId: bySeg.id, replacementId: bySeg.replacement_id };
+      parentId = bySeg.id;
+      continue;
+    }
+    const byAlias = resolveFilehubConcept(policy, owner, parentId, seg);
+    if (byAlias) {
+      if (byAlias.status === "deprecated") return { kind: "deprecated", conceptId: byAlias.id, replacementId: byAlias.replacement_id };
+      return { kind: "synonym", conceptId: byAlias.id, canonicalSegment: byAlias.segment };
+    }
+    if (policy.concepts.some((c) => c.owner === owner && c.status === "active") && policy.authorization.allow_new_subcategories !== true) {
+      return { kind: "unapproved" };
+    }
+    return { kind: "ok" };
+  }
+  return { kind: "approved" };
+}
+
+function collectDiskAssets(rootReal: string, projects: readonly FilehubRegistryProject[] | null, maxScanObjects?: number) {
   const ownerRoots = new Set<string>(projects?.map((p) => p.asset_rel_path.replace(/\\/g, "/").replace(/\/+$/, "")) ?? []);
   const diskFiles = new Set<string>(), unreadable: string[] = [];
-  let invalidResourcesRoot = false;
+  const ownerAssetFiles = new Map<string, number>();
+  const subdirs: OwnerSubdirInfo[] = [];
+  let invalidResourcesRoot = false, invalidArchiveRoot = false, invalidInboxRoot = false, truncatedFiles = false;
+  const domainState: Record<"projects" | "areas" | "resources" | "archive" | "inbox", CoverageState> = {
+    projects: "not_applicable",
+    areas: "not_applicable",
+    resources: "not_applicable",
+    archive: "not_applicable",
+    inbox: "not_applicable",
+  };
   const validRoots = new Set<string>();
-  for (const prefix of ["projects", "areas", "resources"]) {
+  for (const prefix of ["projects", "areas", "resources"] as const) {
     const abs = join(rootReal, prefix);
     let rootStat: ReturnType<typeof lstatSync>;
     try { rootStat = lstatSync(abs); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && prefix === "resources") invalidResourcesRoot = true; continue; }
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
-      if (prefix === "resources") invalidResourcesRoot = true;
-      else validRoots.add(prefix);
+      if (prefix === "resources") { invalidResourcesRoot = true; domainState.resources = "partial"; }
+      else { validRoots.add(prefix); domainState[prefix] = "complete"; }
       continue;
     }
     validRoots.add(prefix);
+    domainState[prefix] = "complete";
     try {
       for (const n of readdirSync(abs)) {
         if (n.startsWith(".")) continue;
         try { const st = lstatSync(join(abs, n)); if (!st.isSymbolicLink() && st.isDirectory()) ownerRoots.add(`${prefix}/${n}`); } catch { /* skip */ }
       }
-    } catch { /* skip */ }
+    } catch { domainState[prefix] = "partial"; }
   }
   const owners: Array<{ ownerRootRel: string; indexRel: string; indexAbs: string; parsed: ParsedOwnerIndex }> = [];
   let scannedObjects = 0;
 
-  const walk = (absDir: string) => {
+  const walkOwnerTree = (absDir: string, ownerRootRel: string | null, depth: number, domainKey: "projects" | "areas" | "resources" | "archive") => {
+    if (maxScanObjects !== undefined && scannedObjects >= maxScanObjects) { truncatedFiles = true; domainState[domainKey] = "partial"; return; }
     let entries: string[];
-    try { entries = readdirSync(absDir); } catch { unreadable.push(relative(rootReal, absDir).replace(/\\/g, "/")); return; }
+    try { entries = readdirSync(absDir); } catch { unreadable.push(relative(rootReal, absDir).replace(/\\/g, "/")); domainState[domainKey] = "partial"; return; }
+    const relDir = relative(rootReal, absDir).replace(/\\/g, "/");
+    let visibleCount = 0;
+    let childDirCount = 0;
     for (const name of entries) {
+      if (maxScanObjects !== undefined && scannedObjects >= maxScanObjects) { truncatedFiles = true; domainState[domainKey] = "partial"; break; }
       if (name.startsWith(".")) continue;
       const abs = join(absDir, name), rel = relative(rootReal, abs).replace(/\\/g, "/");
       if (isBundleMetadataPath(rel)) continue;
+      visibleCount++;
       scannedObjects++;
       let st: ReturnType<typeof lstatSync>;
-      try { st = lstatSync(abs); } catch { unreadable.push(rel); continue; }
+      try { st = lstatSync(abs); } catch { unreadable.push(rel); domainState[domainKey] = "partial"; continue; }
       if (st.isSymbolicLink()) continue;
-      if (st.isDirectory()) walk(abs);
-      else if (st.isFile() && name !== "index.md" && name !== "README.md" && !name.endsWith(".extract.md") && !isRestrictedPath(rel)) diskFiles.add(rel);
+      if (st.isDirectory()) {
+        childDirCount++;
+        const nextOwner = ownerRootRel ?? (depth === 0 && domainKey !== "archive" ? rel : null);
+        const nextDepth = ownerRootRel ? depth + 1 : 0;
+        walkOwnerTree(abs, nextOwner, nextDepth, domainKey);
+      } else if (st.isFile() && name !== "index.md" && name !== "README.md" && !name.endsWith(".extract.md") && !isRestrictedPath(rel)) {
+        if (domainKey !== "archive") {
+          diskFiles.add(rel);
+          if (ownerRootRel) ownerAssetFiles.set(ownerRootRel, (ownerAssetFiles.get(ownerRootRel) ?? 0) + 1);
+        }
+      }
+    }
+    if (ownerRootRel && depth > 0 && relDir.startsWith(`${ownerRootRel}/`)) {
+      subdirs.push({
+        rel: relDir,
+        ownerRootRel,
+        relFromOwner: relDir.slice(ownerRootRel.length + 1),
+        depth,
+        childDirCount,
+        isEmpty: visibleCount === 0,
+      });
+    } else if (ownerRootRel && depth === 0 && childDirCount > 0) {
+      subdirs.push({
+        rel: relDir,
+        ownerRootRel,
+        relFromOwner: "",
+        depth: 0,
+        childDirCount,
+        isEmpty: false,
+      });
     }
   };
+
   try { for (const t of readdirSync(rootReal)) if (!t.startsWith(".")) scannedObjects++; } catch { /* skip */ }
-  for (const dir of ["projects", "areas", "resources"]) {
+  for (const dir of ["projects", "areas", "resources"] as const) {
     if (!validRoots.has(dir)) continue;
-    const a = join(rootReal, dir);
-    walk(a);
+    walkOwnerTree(join(rootReal, dir), null, 0, dir);
   }
+  const archiveAbs = join(rootReal, "archive");
+  try {
+    const archiveSt = lstatSync(archiveAbs);
+    if (archiveSt.isSymbolicLink() || !archiveSt.isDirectory()) {
+      invalidArchiveRoot = true;
+      domainState.archive = "partial";
+    } else {
+      domainState.archive = "complete";
+      walkOwnerTree(archiveAbs, null, 0, "archive");
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") { invalidArchiveRoot = true; domainState.archive = "partial"; }
+  }
+  const inboxAbs = join(rootReal, "_inbox");
+  try {
+    const inboxSt = lstatSync(inboxAbs);
+    if (inboxSt.isSymbolicLink() || !inboxSt.isDirectory()) {
+      invalidInboxRoot = true;
+      domainState.inbox = "partial";
+    } else {
+      domainState.inbox = "complete";
+      try {
+        for (const name of readdirSync(inboxAbs)) {
+          if (name.startsWith(".") || name === "README.md") continue;
+          const abs = join(inboxAbs, name);
+          let st: ReturnType<typeof lstatSync>;
+          try { st = lstatSync(abs); } catch { unreadable.push(`_inbox/${name}`); domainState.inbox = "partial"; continue; }
+          if (st.isDirectory() && existsSync(join(abs, ".skip-inbox-tidy"))) continue;
+          scannedObjects++;
+        }
+      } catch { unreadable.push("_inbox"); domainState.inbox = "partial"; }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") { invalidInboxRoot = true; domainState.inbox = "partial"; }
+  }
+
   for (const ownerRootRel of [...ownerRoots].sort()) {
     if (invalidResourcesRoot && isResourcesPath(ownerRootRel)) continue;
     const indexRel = `${ownerRootRel}/index.md`, check = safeConfinedFile(rootReal, indexRel);
@@ -142,7 +300,20 @@ function collectDiskAssets(rootReal: string, projects: readonly FilehubRegistryP
     try { owners.push({ ownerRootRel, indexRel, indexAbs: check.abs, parsed: parseOwnerIndex(readFileSync(check.abs, "utf-8")) }); }
     catch { unreadable.push(indexRel); }
   }
-  return { owners, diskFiles, unreadable, scannedObjects, invalidResourcesRoot };
+  return {
+    owners,
+    ownerRoots,
+    ownerAssetFiles,
+    subdirs,
+    diskFiles,
+    unreadable,
+    scannedObjects,
+    invalidResourcesRoot,
+    invalidArchiveRoot,
+    invalidInboxRoot,
+    truncatedFiles,
+    domainState,
+  };
 }
 
 function verifyBundleAgainstRoot(rootReal: string, manifestRel: string, invalidResourcesRoot: boolean, expAgg?: string, expManSha?: string): { ok: true; memberPaths: string[] } | { ok: false; detail: string } {
@@ -176,11 +347,22 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
   const rootReal = realpathSync(input.root);
   const policy = readFilehubPolicy(rootReal);
   if (policy.status === "invalid") findings.push({ code: "filehub.policy.invalid", severity: "error", path: ".jspace/policy.json", message: `filehub policy invalid (${policy.issues.map((i) => `${i.path}: ${i.message}`).join("; ")})` });
-  const { owners, diskFiles, unreadable, scannedObjects, invalidResourcesRoot } = collectDiskAssets(rootReal, input.projects);
+  const {
+    owners, ownerAssetFiles, subdirs, diskFiles, unreadable, scannedObjects,
+    invalidResourcesRoot, invalidArchiveRoot, invalidInboxRoot, truncatedFiles, domainState,
+  } = collectDiskAssets(rootReal, input.projects, opts.maxScanObjects);
   if (invalidResourcesRoot) findings.push({ code: "filehub.resources_root_invalid", severity: "warning", path: "resources", message: "resources root must be a real directory; symlink or non-directory was skipped" });
+  if (invalidArchiveRoot) findings.push({ code: "filehub.archive_root_invalid", severity: "warning", path: "archive", message: "archive root must be a real directory; symlink or non-directory was skipped" });
+  if (invalidInboxRoot) findings.push({ code: "filehub.inbox_invalid", severity: "warning", path: "_inbox", message: "_inbox root must be a real directory; symlink or non-directory was skipped" });
+  if (truncatedFiles) findings.push({ code: "filehub.files.partial", severity: "unknown", message: `filehub disk scan reached maxScanObjects (${opts.maxScanObjects}); file coverage is partial` });
   for (const u of unreadable) findings.push({ code: "filehub.unreadable", severity: "warning", path: u, message: `unreadable path: ${u}` });
 
-  const inv = await listPageInventory(gbrain, { limit: opts.pageLimit ?? PAGE_LIMIT, maxPages: opts.maxListPages ?? MAX_PAGES, maxRows: opts.maxListRows ?? MAX_ROWS });
+  const inv = await listPageInventory(gbrain, {
+    limit: opts.pageLimit ?? PAGE_LIMIT,
+    maxPages: opts.maxListPages ?? MAX_PAGES,
+    maxRows: opts.maxListRows ?? MAX_ROWS,
+    ...(opts.cursor !== undefined ? { cursor: opts.cursor } : {}),
+  });
   if (inv.error !== undefined || !inv.complete) findings.push({ code: "memory.pages.partial", severity: "unknown", message: inv.error ?? "gbrain page inventory incomplete" });
 
   const pageCache = new Map<string, GbrainPage>();
@@ -194,7 +376,18 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
   }
 
   const indexedPaths = new Set<string>(), indexedSlugs = new Set<string>();
+  const ownerIndexSet = new Set(owners.map((o) => o.ownerRootRel));
+  const verifiedBundleRoots = new Set<string>();
+  const verifiedBundleAggregates = new Map<string, string>();
+  const currentContentHashes = new Map<string, Array<{ rel: string; slug: string; ownerTag: FilehubOwner | null }>>();
   let indexRowCount = 0, verifiedBundles = 0;
+
+  for (const [ownerRootRel, fileCount] of ownerAssetFiles) {
+    if (fileCount > 0 && !ownerIndexSet.has(ownerRootRel)) {
+      findings.push({ code: "filehub.index_missing", severity: "warning", path: `${ownerRootRel}/index.md`, message: `owner directory ${ownerRootRel} contains ${fileCount} asset(s) without index.md` });
+    }
+  }
+
   for (const owner of owners) {
     for (const iss of owner.parsed.issues) findings.push({ code: `index.${iss.code}`, severity: "warning", path: `${owner.indexRel}:${iss.line}`, message: iss.message });
     for (const row of owner.parsed.current) {
@@ -225,13 +418,158 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
         else {
           const chk = verifyBundleAgainstRoot(rootReal, bm.metadata.bundleManifest, invalidResourcesRoot, bm.metadata.bundleSha256, bm.metadata.bundleManifestSha256);
           if (!chk.ok) findings.push({ code: "bundle.verify_failed", severity: "error", slug: row.slug, message: chk.detail });
-          else { verifiedBundles++; for (const mp of chk.memberPaths) indexedPaths.add(mp); }
+          else {
+            verifiedBundles++;
+            verifiedBundleRoots.add(bm.metadata.bundleRoot);
+            verifiedBundleAggregates.set(row.slug, bm.metadata.bundleSha256);
+            for (const mp of chk.memberPaths) indexedPaths.add(mp);
+          }
         }
-      } else if (diskCheck.ok && parsed.fields.source_sha256 && sha256File(diskCheck.abs) !== parsed.fields.source_sha256) {
-        findings.push({ code: "asset.sha256_mismatch", severity: "warning", path: rel, slug: row.slug, message: `source_sha256 mismatch for ${rel}` });
+      } else if (diskCheck.ok) {
+        const diskSha = sha256File(diskCheck.abs);
+        if (parsed.fields.source_sha256 && diskSha !== parsed.fields.source_sha256) {
+          findings.push({ code: "asset.sha256_mismatch", severity: "warning", path: rel, slug: row.slug, message: `source_sha256 mismatch for ${rel}` });
+        }
+        const ownerTag = ownerTagFromRootRel(owner.ownerRootRel);
+        const entries = currentContentHashes.get(diskSha) ?? [];
+        if (!entries.some((e) => e.rel === rel)) entries.push({ rel, slug: row.slug, ownerTag });
+        currentContentHashes.set(diskSha, entries);
       }
     }
     for (const h of owner.parsed.history) indexedPaths.add(resolveOwnerIndexPath(owner.ownerRootRel, h.path));
+    for (const ref of owner.parsed.references) {
+      if (ref.kind !== "relative") continue;
+      const targetNoAnchor = ref.target.split("#")[0] ?? "";
+      const refRel = posix.normalize(posix.join(owner.ownerRootRel, targetNoAnchor));
+      const diskCheck = invalidResourcesRoot && isResourcesPath(refRel)
+        ? { ok: false as const, reason: "resources root is invalid" }
+        : safeConfinedFile(rootReal, refRel);
+      if (!diskCheck.ok) {
+        findings.push({
+          code: "asset.reference_broken",
+          severity: "warning",
+          path: refRel,
+          ...(ref.slug ? { slug: ref.slug } : {}),
+          message: `reference in ${owner.indexRel}:${ref.line} target missing/invalid (${diskCheck.reason})`,
+        });
+        continue;
+      }
+      if (ref.digest) {
+        if (ref.digest.algorithm === "sha256") {
+          if (sha256File(diskCheck.abs) !== ref.digest.value) {
+            findings.push({
+              code: "asset.reference_digest_mismatch",
+              severity: "warning",
+              path: refRel,
+              ...(ref.slug ? { slug: ref.slug } : {}),
+              message: `reference sha256 mismatch for ${refRel} in ${owner.indexRel}:${ref.line}`,
+            });
+          }
+        } else if (ref.slug) {
+          const agg = verifiedBundleAggregates.get(ref.slug);
+          if (agg && agg !== ref.digest.value) {
+            findings.push({
+              code: "asset.reference_digest_mismatch",
+              severity: "warning",
+              path: refRel,
+              slug: ref.slug,
+              message: `reference bundle-sha256 mismatch for ${refRel} in ${owner.indexRel}:${ref.line}`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const policyVal = policy.status === "ok" ? policy.value : null;
+  for (const [, entries] of currentContentHashes) {
+    if (entries.length < 2) continue;
+    const primary = entries[0]!;
+    for (const dup of entries.slice(1)) {
+      const sameOwner = primary.ownerTag !== null && primary.ownerTag === dup.ownerTag;
+      const canShare =
+        primary.ownerTag !== null &&
+        dup.ownerTag !== null &&
+        canShareAcrossOwners(policyVal, primary.ownerTag, dup.ownerTag);
+      if (!sameOwner && !canShare) continue;
+      findings.push({
+        code: "filehub.structure.duplicate_content",
+        severity: "warning",
+        path: dup.rel,
+        slug: dup.slug,
+        message: `duplicate canonical asset bytes matching ${primary.rel} (${primary.slug}); consider reference reuse`,
+      });
+    }
+  }
+
+  const depthSoftLimit = opts.depthSoftLimit ?? DEFAULT_DEPTH_SOFT_LIMIT;
+  const widthSoftLimit = opts.widthSoftLimit ?? DEFAULT_WIDTH_SOFT_LIMIT;
+  for (const dir of subdirs) {
+    const insideBundle = [...verifiedBundleRoots].some((br) => dir.rel === br || dir.rel.startsWith(`${br}/`));
+    if (insideBundle) continue;
+    const ownerTag = ownerTagFromRootRel(dir.ownerRootRel);
+    const exempt =
+      policyVal !== null &&
+      ownerTag !== null &&
+      dir.relFromOwner !== "" &&
+      (isExceptionPath(policyVal, ownerTag, dir.relFromOwner) ||
+        policyVal.exceptions.some(
+          (ex) =>
+            ex.owner === ownerTag &&
+            ex.path !== undefined &&
+            ex.path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").startsWith(`${dir.relFromOwner}/`),
+        ));
+    if (exempt) continue;
+    if (dir.childDirCount > widthSoftLimit) {
+      findings.push({
+        code: "filehub.structure.width_hint",
+        severity: "warning",
+        path: dir.rel,
+        message: `directory ${dir.rel} has ${dir.childDirCount} child directories (soft limit ${widthSoftLimit})`,
+      });
+    }
+    if (!dir.relFromOwner) continue;
+    if (dir.isEmpty) {
+      findings.push({
+        code: "filehub.structure.empty_dir",
+        severity: "warning",
+        path: dir.rel,
+        message: `empty subdirectory under owner root: ${dir.rel}`,
+      });
+    }
+    if (dir.depth > depthSoftLimit) {
+      findings.push({
+        code: "filehub.structure.depth_hint",
+        severity: "warning",
+        path: dir.rel,
+        message: `directory ${dir.rel} is ${dir.depth} levels below owner root (soft limit ${depthSoftLimit})`,
+      });
+    }
+    if (policy.status === "ok" && ownerTag !== null) {
+      const cls = classifyDirAgainstPolicy(policy.value, ownerTag, dir.relFromOwner);
+      if (cls.kind === "deprecated") {
+        findings.push({
+          code: "filehub.structure.deprecated_concept",
+          severity: "warning",
+          path: dir.rel,
+          message: `directory ${dir.rel} matches deprecated policy concept "${cls.conceptId}"${cls.replacementId ? ` (replacement: "${cls.replacementId}")` : ""}`,
+        });
+      } else if (cls.kind === "synonym") {
+        findings.push({
+          code: "filehub.structure.synonym_dir",
+          severity: "warning",
+          path: dir.rel,
+          message: `directory ${dir.rel} matches alias/label of concept "${cls.conceptId}" (canonical segment "${cls.canonicalSegment}")`,
+        });
+      } else if (cls.kind === "unapproved") {
+        findings.push({
+          code: "filehub.structure.unapproved_dir",
+          severity: "warning",
+          path: dir.rel,
+          message: `directory ${dir.rel} is not declared as a concept or exception in .jspace/policy.json`,
+        });
+      }
+    }
   }
 
   for (const [slug, page] of activeAssetPages) {
@@ -243,13 +581,27 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
     if (!indexedPaths.has(rel)) findings.push({ code: "asset.unindexed", severity: "warning", path: rel, message: `filehub asset not indexed in owner index.md: ${rel}` });
   }
 
-  const complete = inv.error === undefined && inv.complete && !pageReadFailed && unreadable.length === 0 && !invalidResourcesRoot;
+  const complete = inv.error === undefined && inv.complete && !pageReadFailed && unreadable.length === 0 && !invalidResourcesRoot && !invalidArchiveRoot && !invalidInboxRoot && !truncatedFiles;
   return {
     schema_version: 1, status: checkStatus(findings, complete),
     coverage: {
-      files: { state: unreadable.length === 0 && !invalidResourcesRoot ? "complete" : "partial", scanned_objects: scannedObjects, asset_files: diskFiles.size, indexes: owners.length, verified_bundles: verifiedBundles },
+      files: {
+        state: unreadable.length === 0 && !invalidResourcesRoot && !invalidArchiveRoot && !invalidInboxRoot && !truncatedFiles ? "complete" : "partial",
+        scanned_objects: scannedObjects,
+        asset_files: diskFiles.size,
+        indexes: owners.length,
+        verified_bundles: verifiedBundles,
+        ...(truncatedFiles ? { truncated: true } : {}),
+      },
       registry: registryState,
-      memory: { state: inv.error ? "unknown" : inv.complete && !pageReadFailed ? "complete" : "partial", ...(inv.error ? { detail: inv.error } : {}), scanned_rows: inv.rows.length, active_asset_pages: activeAssetPages.size },
+      memory: {
+        state: inv.error ? "unknown" : inv.complete && !pageReadFailed ? "complete" : "partial",
+        ...(inv.error ? { detail: inv.error } : {}),
+        scanned_rows: inv.rows.length,
+        active_asset_pages: activeAssetPages.size,
+        ...(inv.nextCursor !== undefined ? { nextCursor: inv.nextCursor } : {}),
+      },
+      domains: domainState,
     },
     counts: { index_rows: indexRowCount, findings: countFindings(findings) },
     findings,

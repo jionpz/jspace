@@ -114,6 +114,14 @@ test("retired top-level commands fail with migration hints", () => {
   expect(args.topics).toEqual(["architecture", "v9"]);
   expect(args.candidates).toEqual(["设计"]);
   expect(args.noReuse).toBe(true);
+
+  const parsedPlan = parse(["project", "filehub", "plan", "--scope", "project:acme", "--save", "--max-rows", "100", "--json"], ROOT);
+  if (parsedPlan.kind !== "run") throw new Error("expected run");
+  const planArgs = (parsedPlan as { args: Record<string, unknown> }).args;
+  expect(planArgs.scope).toBe("project:acme");
+  expect(planArgs.save).toBe(true);
+  expect(planArgs.maxRows).toBe("100");
+  expect(planArgs.json).toBe(true);
 });
 
 test("cron failures via the parser: needs attention -> exitCode 1 + data", () => {
