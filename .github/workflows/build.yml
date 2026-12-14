@@ -69,7 +69,7 @@ jobs:
           # runtime download is consistently blocked on GitHub Windows runners.
           # AVX-less (baseline) windows binary is built locally via `bun run build:all`.
           for i in 1 2 3; do
-            bun build --compile cli/main.ts --minify --target=${{ matrix.target }} --outfile ${{ matrix.artifact }} && break
+            bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig cli/main.ts --minify --target=${{ matrix.target }} --outfile ${{ matrix.artifact }} && break
             echo "compile attempt $i failed; clearing bun runtime cache and retrying..."
             rm -rf "$HOME/.bun/install/cache" 2>/dev/null || true
             sleep 5

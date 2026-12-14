@@ -1,3 +1,4 @@
+import { parseJsonWithoutDuplicateKeys } from "../../core/shared/strict-json.ts";
 import { spawnProcess, type SpawnOpts, type SpawnResult } from "../process/spawn.ts";
 import type {
   GbrainDeps, GbrainBacklinksResult, GbrainErrorCode, GbrainFailure,
@@ -51,9 +52,19 @@ function normalizeError(stdout: string, stderr: string): GbrainFailure {
   return failure("process_error", message, rawCode);
 }
 
-function parsePage(raw: unknown, expectedSlug: string): GbrainPageResult {
+function parsePage(raw: unknown, expectedSlug: string, strict = false): GbrainPageResult {
   const c = isRecord(raw) && isRecord(raw.page) ? raw.page : raw;
   if (!isRecord(c)) return failure("schema_error", "get_page returned a non-object payload");
+  const project = strict ? /^project\/([^/]+)\/state$/.exec(expectedSlug)?.[1] : undefined;
+  if (strict && ((isRecord(raw) && "page" in raw && (!isRecord(raw.page) ||
+      ["slug", "tags", "project", "status", "type"].some((key) => Object.hasOwn(raw, key)))) ||
+      c.slug !== expectedSlug || (Object.hasOwn(c, "project") && c.project !== project) ||
+      (Object.hasOwn(c, "status") && c.status !== "active") ||
+      (Object.hasOwn(c, "type") && (typeof c.type !== "string" || !["project-state", "project", "note"].includes(c.type))) ||
+      !Array.isArray(c.tags) || c.tags.length > 256 ||
+      c.tags.some((t) => typeof t !== "string" || !t.trim() || t.length > 256 || t.trim() !== t))) {
+    return failure("schema_error", "get_page lacks exact startup identity or lifecycle tags");
+  }
   const revision = str(c, "revision"), contentHash = str(c, "content_hash") ?? str(c, "contentHash"), content = str(c, "content");
   if (content === undefined && (c.outline !== undefined || c.window !== undefined)) {
     return failure("schema_error", "get_page returned outline/window for a large page (page exceeds inline threshold); use a windowed read or reduce page size");
@@ -173,7 +184,9 @@ function parseLearned(raw: unknown, sourceId: string, limit: number): GbrainLear
   return { ok: true, since: raw.window.since, coverage: partial ? "partial" : "complete", questions };
 }
 
-export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GBRAIN_TIMEOUT_MS, bin: string = resolveGbrainCliBin()): GbrainDeps & GbrainMorningNote {
+export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GBRAIN_TIMEOUT_MS, bin: string = resolveGbrainCliBin(),
+  options: { strictGetPage?: boolean } = {},
+): GbrainDeps & GbrainMorningNote {
   const base: SpawnOpts = { cwd: process.cwd(), platform: process.platform, timeoutMs };
   async function call(method: string, args: Record<string, unknown>, callTimeoutMs?: number, sourceId?: string): Promise<{ ok: true; value: unknown } | GbrainFailure> {
     const effectiveTimeoutMs = callTimeoutMs ?? timeoutMs;
@@ -181,6 +194,10 @@ export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GB
     const r = await run([bin, "call", ...sourceArgs, method, JSON.stringify(args)], { ...base, timeoutMs: effectiveTimeoutMs });
     if (r.timedOut) return failure("timeout", `gbrain ${method} timed out after ${effectiveTimeoutMs}ms`);
     if (r.exit !== 0) return normalizeError(r.stdout, r.stderr);
+    if (method === "get_page" && options.strictGetPage) {
+      try { return { ok: true, value: parseJsonWithoutDuplicateKeys(r.stdout) }; }
+      catch { return failure("schema_error", "gbrain get_page returned invalid or ambiguous JSON"); }
+    }
     const parsed = parseJson(r.stdout);
     return parsed === undefined ? failure("schema_error", `gbrain ${method} returned non-JSON stdout`) : { ok: true, value: parsed };
   }
@@ -192,7 +209,7 @@ export function realGbrain(run: GbrainRun = spawnProcess, timeoutMs: number = GB
     },
     async getPage(slug, opts = {}) {
       const r = await call("get_page", { slug, include_content: true }, opts.timeoutMs);
-      return r.ok ? parsePage(r.value, slug) : r;
+      return r.ok ? parsePage(r.value, slug, options.strictGetPage === true) : r;
     },
     async listPages(opts = {}) {
       const limit = opts.limit ?? 100, sort = opts.sort ?? "updated_asc";

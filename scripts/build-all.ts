@@ -46,6 +46,8 @@ for (const [target, out] of MATRIX) {
     [
       "build",
       "--compile",
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
       resolve(repoRoot, "cli/main.ts"),
       "--minify",
       `--target=${target}`,

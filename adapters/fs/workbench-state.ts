@@ -52,6 +52,14 @@ export function readAttentionRegistry(root: string): Pick<WorkbenchStateReads, "
   };
 }
 
+/** External hooks require an unambiguous marker in addition to the strict registry. */
+export function readStrictWorkbenchState(root: string): WorkbenchStateReads {
+  return {
+    root, ...readAttentionRegistry(root),
+    marker: readContract(root, MARKER_FILE, "marker.json.parse", "marker", decodeMarker, true),
+  };
+}
+
 export const formatJson = (value: unknown): string => JSON.stringify(value, null, 2) + "\n";
 
 let tmpCounter = 0;
