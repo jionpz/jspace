@@ -240,13 +240,29 @@ test("brief and remember specs parse positionals, options, and validation errors
   expect(briefParsed.args.handoff).toBe(true);
   expect(briefParsed.args.json).toBe(true);
 
-  const remParsed = parse(["remember", "decision", "--project", "acme", "--body", "hello", "--cron"], ROOT);
+  const args = ["remember", "decision", "--project", "acme", "--body", "hello", "--cron"];
+  expect(() => parse(args, ROOT)).toThrow(/required: --origin/);
+  expect(() => parse([...args, "--origin", "user_confirmed"], ROOT)).toThrow(/--origin/);
+  expect(() => parse([...args, "--origin", "tool_output", "--origin", "user_said"], ROOT)).toThrow(/--origin: provide only once/);
+
+  const remParsed = parse([...args, "--origin", "tool_output"], ROOT);
   if (remParsed.kind !== "run") throw new Error("expected run");
   expect(remParsed.args.kind).toBe("decision");
   expect(remParsed.args.project).toBe("acme");
   expect(remParsed.args.cron).toBe(true);
+  expect(remParsed.args.origin).toBe("tool_output");
 
-  expect(() => parse(["remember", "bogus", "--body", "x"], ROOT)).toThrow(/kind must be one of/);
+  expect(() => parse(["remember", "bogus", "--body", "x", "--origin", "inferred"], ROOT)).toThrow(/kind must be one of/);
+});
+
+test("remember CLI reports a missing origin before opening a body file", () => {
+  const result = Bun.spawnSync([
+    process.execPath, "run", join(import.meta.dir, "main.ts"), "remember", "knowledge",
+    "--body", "@missing.md", "--source-harness", "codex", "--cron", "--json",
+  ], { cwd: wb, env: { ...process.env, GBRAIN_BIN: join(wb, "must-not-run") } });
+  expect(result.exitCode).toBe(2);
+  expect(result.stderr.toString()).toContain("required: --origin");
+  expect(result.stdout.toString()).toBe("");
 });
 
 function tokenizeExample(line: string): string[] {

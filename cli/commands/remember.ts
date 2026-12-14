@@ -8,14 +8,15 @@ import {
   type RememberKind,
 } from "../../application/memory/remember.ts";
 import type { GbrainContentOrigin } from "../../core/contracts/gbrain.ts";
+import { CONTENT_ORIGINS } from "../../core/contracts/pending.ts";
 import { b, optS, s } from "./helpers.ts";
 
 export const rememberSpec: CommandSpec = {
   name: "remember",
   summary: "write curated memory (state, decision, lesson, record, knowledge, profile) to gbrain with compliant metadata",
   examples: [
-    'jspace remember decision --project alpha --body "Keep the CLI as the automation interface" --rationale "Scripts can consume JSON output"',
-    "jspace remember record --project alpha --body @./checkpoint.md --json",
+    'jspace remember decision --project alpha --origin user_said --body "Keep the CLI as the automation interface" --rationale "Scripts can consume JSON output"',
+    "jspace remember record --project alpha --origin tool_output --body @./checkpoint.md --json",
   ],
   features: { dir: true, json: true },
   positionals: [
@@ -57,13 +58,15 @@ export const rememberSpec: CommandSpec = {
     { name: "--cron", takesValue: false, help: "tag write as source:cron instead of source:session" },
     {
       name: "--origin",
+      required: true,
+      singleUse: true,
       takesValue: true,
       metavar: "ORIGIN",
       validate: (v) =>
-        v === "user_said" || v === "tool_output" || v === "inferred"
+        (CONTENT_ORIGINS as readonly string[]).includes(v)
           ? null
-          : "--origin must be user_said, tool_output, or inferred",
-      help: "gbrain content origin: user_said | tool_output | inferred (default: user_said)",
+          : `--origin must be one of ${CONTENT_ORIGINS.join(" | ")}`,
+      help: `required content origin: ${CONTENT_ORIGINS.join(" | ")} (provenance, not write permission)`,
     },
   ],
   handler: (ctx, args) =>
@@ -87,7 +90,7 @@ export const rememberSpec: CommandSpec = {
         allowReplace: b(args.allowReplace),
         ...(optS(args.expectedRevision) !== undefined ? { expectedRevision: optS(args.expectedRevision) } : {}),
         cron: b(args.cron),
-        origin: (optS(args.origin) ?? "user_said") as GbrainContentOrigin,
+        origin: s(args.origin) as GbrainContentOrigin,
         json: b(args.json),
       },
       { cwd: ctx.cwd },

@@ -19,7 +19,7 @@
 jspace status --dir .                    # 日常状态看板（inbox/pending/cron/告警）
 jspace brief --dir .                     # 聚焦项目上下文简报
 jspace add <file> --to <owner>           # 归档或复用资产，验证 index 与 GBrain 指针
-jspace remember <kind> --body "<fact>" --project <id>  # 快速写入/更新项目状态或事实到 gbrain
+jspace remember state --body @state.md --project alpha --origin tool_output  # 示例：工具实测的项目状态
 jspace doctor --deep --dir .             # 只读健康检查与跨库审计
 jspace project filehub init <root> --register  # 初始化并注册外部重资产中心
 ```

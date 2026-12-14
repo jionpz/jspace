@@ -275,7 +275,7 @@ function renderTerminal(d: ProjectBriefData): string[] {
     );
     if (d.stateCard.execution) lines.push(`Exec: ${d.stateCard.execution}`);
   } else if (d.stateCard.status === "absent") {
-    lines.push(`State: absent (write with: jspace remember state --project ${d.projectId} --body @state.md)`);
+    lines.push(`State: absent (write with: jspace remember state --project ${d.projectId} --body @state.md --origin <user_said|tool_output|inferred>)`);
   } else {
     lines.push(`State: unavailable (${d.stateCard.detail ?? "gbrain error"})`);
   }

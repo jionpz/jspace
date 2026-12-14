@@ -210,7 +210,7 @@ export function evaluateHarnessTrust(root: string, deps: HarnessStatusDeps = {})
     trust_state: "manual_handoff",
     last_verified_at: null,
     receipt_count: 0,
-    detail: "remote bot channel: use `jspace brief <project> --handoff <file>` + `--verify-handoff` and `jspace remember --source-harness remote_bot`",
+    detail: "remote bot channel: use `jspace brief <project> --handoff > handoff.md` and `jspace brief --verify-handoff handoff.md`; authorized writeback must set `--origin` and `--source-harness remote_bot`",
   });
 
   return rows;

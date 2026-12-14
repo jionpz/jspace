@@ -1,6 +1,6 @@
 ---
 name: memory-writeback
-description: "在获准保存时，把一次会话的新决定、进展、教训或长期偏好写进 JSpace 并读回。只说收工、结束 hook、临时安排或查旧记录不授权写入。"
+description: "在获准保存时，把一次会话的新决定、进展、教训、可复用方法或长期偏好写进 JSpace 并读回。只说收工、结束 hook、临时安排或查旧记录不授权写入。"
 triggers:
   - "写回项目记忆"
   - "收工并保存进展"
@@ -22,7 +22,7 @@ triggers:
 
 ## 权威引用
 
-页型、四段状态卡和覆盖条件见 `references/writeback.md`；来源、读回与恢复见 `../jspace-use/references/gbrain.md` §2–4。
+写前先按下次用途分流，见 `references/writeback.md`；来源、读回与恢复见 `../jspace-use/references/gbrain.md` §2–4。
 
 ## 写集
 

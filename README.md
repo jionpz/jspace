@@ -30,7 +30,7 @@ jspace doctor --dir ~/jworkspace
 | `jspace status --attention [--json]` | [哪些事在等我决定？](./docs/attention.md) 只读汇总活跃项目已登记的任务文档，分开列出待决事项、到点复查、冲突和未核实项目 |
 | `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--json`） |
 | `jspace add <src> --to <owner>` | 资料入库：归档文件或包、验证索引与 GBrain 指针；也可复用已存在的原件 |
-| `jspace remember <kind> --body "<text>" --project <id>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 GBrain（需要恢复时看实际 pending 回执） |
+| `jspace remember <kind> --body "<text>" --project <id> --origin <source>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 GBrain。每次显式选择 `user_said`、`tool_output` 或 `inferred`；来源不是写入授权。恢复时看实际 pending 回执。 |
 | `jspace memory-review --source <id> \| <queue\|answer\|reopen\|config\|report>` | 预览 Morning Note，或运行低注意力 Active Memory Review（发现/预算、回答写回与读回校验、指标报告） |
 | `jspace project <list\|add\|set-status\|domain\|resource\|filehub\|inbox>` | 项目、域、资源、filehub（`plan`/`apply`/`govern`/`feedback`）与 `_inbox` 阻塞/重试治理 |
 | `jspace cron <add\|list\|remove\|enable\|disable\|install\|uninstall\|run\|status\|failures\|ack>` | 跨平台系统定时（macOS launchd / Linux crontab / Windows schtasks）与 incident 追踪 |

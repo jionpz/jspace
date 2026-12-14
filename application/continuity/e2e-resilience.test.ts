@@ -231,6 +231,7 @@ test("Scenario A + D: 2 non-JSpace projects, 5 handoffs across CLI/IDE/BOT, per-
     wb,
     {
       kind: "state",
+      origin: "tool_output",
       project: "alpha",
       body: "## 这个项目是什么·解决什么\nAlpha API service\n\n## 现在到哪了\nHandoff 1 complete\n\n## 下一步\nEvaluate storage backend\n\n## 执行层\nclaude CLI\n",
       epistemic: "verified",
@@ -245,6 +246,7 @@ test("Scenario A + D: 2 non-JSpace projects, 5 handoffs across CLI/IDE/BOT, per-
     wb,
     {
       kind: "decision",
+      origin: "user_said",
       project: "alpha",
       slug: "project/alpha/decisions/2026-12-08-storage-v1",
       body: "Use SQLite initially for local single-node throughput.",
@@ -266,6 +268,7 @@ test("Scenario A + D: 2 non-JSpace projects, 5 handoffs across CLI/IDE/BOT, per-
     wb,
     {
       kind: "decision",
+      origin: "user_said",
       project: "alpha",
       slug: "project/alpha/decisions/2026-12-08-storage-v2",
       body: "Switch to PostgreSQL with partitioned tables.",
@@ -306,6 +309,7 @@ test("Scenario A + D: 2 non-JSpace projects, 5 handoffs across CLI/IDE/BOT, per-
     wb,
     {
       kind: "state",
+      origin: "tool_output",
       project: "beta",
       body: "## 这个项目是什么·解决什么\nBeta CLI tooling\n\n## 现在到哪了\nHandoff 3 initialized\n\n## 下一步\nVerify parser\n\n## 执行层\nremote_bot\n",
       sourceHarness: "remote_bot",
@@ -374,7 +378,7 @@ test("Scenario B + C: degraded pending reconciliation, append-only conflict refu
   gb.setMode("lock");
   const failedMem = await rememberMemory(
     wb,
-    { kind: "lesson", project: "alpha", slug: "project/alpha/lessons/2026-12-08-l1", body: "Never ignore locks", json: true },
+    { kind: "lesson", origin: "inferred", project: "alpha", slug: "project/alpha/lessons/2026-12-08-l1", body: "Never ignore locks", json: true },
     { gbrain: gb.deps, sleepMs: async () => {} },
   );
   expect(failedMem.exitCode).toBe(1);
@@ -401,12 +405,12 @@ test("Scenario B + C: degraded pending reconciliation, append-only conflict refu
   // 3. Append-only conflict refusal without --allow-replace
   await rememberMemory(
     wb,
-    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/immutable", body: "Original decision", json: true },
+    { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/immutable", body: "Original decision", json: true },
     { gbrain: gb.deps, sleepMs: async () => {} },
   );
   const conflictWrite = await rememberMemory(
     wb,
-    { kind: "decision", project: "alpha", slug: "project/alpha/decisions/immutable", body: "Overwritten decision", json: true },
+    { kind: "decision", origin: "user_said", project: "alpha", slug: "project/alpha/decisions/immutable", body: "Overwritten decision", json: true },
     { gbrain: gb.deps, sleepMs: async () => {} },
   );
   expect(conflictWrite.exitCode).toBe(1);
