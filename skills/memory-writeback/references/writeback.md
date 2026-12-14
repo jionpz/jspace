@@ -45,4 +45,4 @@
 | 跨项目方法 | `knowledge/<domain>/<leaf>` | 适用范围、例外和出处 |
 
 - 默认新增。按需用 `--rationale`、`--evidence`、`--constraints`、`--alternatives`、`--reevaluate`；`--epistemic` 可取 `verified`、`decision`、`recommendation`、`assumption`、`hypothesis`，不要把未实测的建议标为已验证。
-- 已存在相同结论就跳过。正式纠错先读旧页，核对对象和时间适用范围，再用不同的新 slug 加 `--supersedes <old-slug>`；勿给历史追加页传 `--allow-replace`。读回新页 `Supersedes: [[old]]` 和旧页 `status:superseded`，旧页缺失或标记失败仍属未闭环。
+- 已存在相同结论就跳过。正式纠错先读旧页，核对对象和时间适用范围，再用不同的新 slug 加 `--supersedes <old-slug>`；勿给历史追加页传 `--allow-replace`。 标记旧页退场时保留旧来源；旧来源缺失或矛盾先查证，不借用新页的来源。读回新页 `Supersedes: [[old]]` 和旧页 `status:superseded`，旧页缺失或标记失败仍属未闭环。
