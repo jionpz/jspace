@@ -683,3 +683,22 @@ test("explicit project spelling cannot redirect a generated memory destination",
   }
   expect(putCalls).toHaveLength(0);
 });
+
+test("ambiguous write responses retain the request ID without retry or pending replay", async () => {
+  for (const direct of [true, false]) {
+    const { deps, putCalls } = statefulGbrain({
+      putErrors: [{ code: direct ? "schema_error" : "timeout", message: "uncertain response" }],
+      getWriteRequestOverride: async () => ({ ok: false, code: "schema_error", message: "ambiguous receipt" }),
+    });
+    const result = await rememberMemory(wb, {
+      kind: "knowledge", origin: "inferred", body: "temporary test", json: true,
+    }, { gbrain: deps, sleepMs: async () => {} });
+    expect(result.exitCode).toBe(1);
+    expect(result.data).toMatchObject({
+      status: "partial", reason: expect.stringContaining("may have committed"),
+      receipt: { requestId: putCalls[0]?.requestId },
+    });
+    expect(putCalls).toHaveLength(1);
+    expect(readEnvelopes(wb).records).toHaveLength(0);
+  }
+});

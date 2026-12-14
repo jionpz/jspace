@@ -384,10 +384,21 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   let lastCode: GbrainErrorCode = "unknown", lastError = "";
   let receipt: GbrainWriteReceipt | undefined;
 
+  const unverifiableReceipt = (detail: string): CmdResult => {
+    const reason = `write may have committed; cannot verify receipt: ${detail}`;
+    return {
+      exitCode: 1,
+      errors: [`remember partial: ${resolved.slug} (${requestId}): ${reason}`],
+      lines: [],
+      ...(json ? { data: { outcome: "partial", status: "partial", kind: args.kind, slug: resolved.slug, reason, receipt: { requestId } } } : {}),
+    };
+  };
+
   for (let i = 0; i <= RETRY_DELAYS_MS.length; i++) {
     if (i > 0) {
       await sleepMs(RETRY_DELAYS_MS[i - 1]!);
       const rec = await gbrain.getWriteRequest(requestId);
+      if (!rec.ok && rec.code === "schema_error") return unverifiableReceipt(rec.message);
       if (rec.ok && rec.receipt.state === "committed") {
         receipt = rec.receipt;
         break;
@@ -401,6 +412,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
       receipt = res;
       break;
     }
+    if (res.code === "schema_error") return unverifiableReceipt(res.message);
     lastCode = res.code; lastError = res.message;
     if (res.code === "revision_conflict") {
       const data = { outcome: "conflict", status: "conflict", code: res.code, slug: resolved.slug, reason: res.message, receipt: { requestId, ...(expectedRevision ? { expectedRevision } : {}) } };
@@ -426,6 +438,7 @@ export async function rememberMemory(root: string, args: RememberArgs, deps: Rem
   if (!receipt && (TRANSIENT_CODES.has(lastCode) || lastError !== "")) {
     // Check receipt once more before staging pending in case the last attempt committed.
     const rec = await gbrain.getWriteRequest(requestId);
+    if (!rec.ok && rec.code === "schema_error") return unverifiableReceipt(rec.message);
     if (rec.ok && rec.receipt.state === "committed") {
       receipt = rec.receipt;
     } else if (TRANSIENT_CODES.has(lastCode) && (intent === "create" || expectedRevision !== undefined)) {
