@@ -8,6 +8,8 @@ Start every engineering task in this repository with the `route` skill and follo
 
 # JSpace - 工作台开发仓库
 
+首次克隆或新建 worktree 后，先在仓库根运行 `python3 scripts/hydrate-jstack.py`，再加载项目的 `route` 技能。详见 [开发环境](CONTRIBUTING.md#恢复项目工作流)。
+
 ## Core Positioning
 
 `JSpace` 是用户本地工作底座的**开发仓库**，负责 CLI、模板与官方技能源码（日常真实工作从 `jspace init` 生成的独立工作台开始；本仓库根目录不维护日常 `hub.json` / `workspace/`）。愿景与历史见 **`GOAL.md`**（最高对齐物）与 `docs/GOAL-HISTORY.md` / `docs/GOAL-REVIEW-2026-10.md`。
