@@ -39,6 +39,8 @@ jspace doctor --dir ~/jworkspace
 
 `jspace memory-review --source default` 使用本机 GBrain 的 Morning Note 进行非变更预览（最多读取 5 条原生记录，保留原生 ID、证据和覆盖度）；`jspace memory-review queue / answer / reopen / config / report` 在此基础上提供显式 opt-in 的每日 0–5 题主动记忆审查闭环（默认关闭定时推送，不伪造未验证 BOT 推送；无高价值候选不提问；写回强制 CAS、禁止未授权删除与伪造 `user_confirmed`，写后必做 `get_page` 读回核验并用 `jspace` pending 信封兜底；`report` 在不足 14 天真实样本时诚实标注 `inconclusive`）。
 
+> **FileHub V9 与灾备边界**：`project filehub upgrade` 不自动迁移存量；所有资产保留普通文件管理器可读性；`workspace export` 默认不含外部 GBrain 数据（`memory_status: external_not_included`），单机锁不防跨机并发写入，非 Markdown 外链不纳入自动引用重写。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md) 与工作中心 `README.md` 契约块。
+
 ## Harness 与 Skills 布局
 
 - **Harness 单一事实源**：`adapters/harness/capabilities.yaml` 驱动 **Claude Code / Grok Build / OpenCode / Pi / Cursor / Codex**（前五者支持会话 hook 与 `workspace harness wire`，Codex 兼容 headless cron）。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md)。
