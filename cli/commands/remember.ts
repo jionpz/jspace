@@ -13,6 +13,10 @@ import { b, optS, s } from "./helpers.ts";
 export const rememberSpec: CommandSpec = {
   name: "remember",
   summary: "write curated memory (state, decision, lesson, record, knowledge, profile) to gbrain with compliant metadata",
+  examples: [
+    'jspace remember decision --project alpha --body "Keep the CLI as the automation interface" --rationale "Scripts can consume JSON output"',
+    "jspace remember record --project alpha --body @./checkpoint.md --json",
+  ],
   features: { dir: true, json: true },
   positionals: [
     {

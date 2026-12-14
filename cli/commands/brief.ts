@@ -6,6 +6,10 @@ import { b, optS } from "./helpers.ts";
 export const briefSpec: CommandSpec = {
   name: "brief",
   summary: "show a one-screen project continuity brief (auto-detects project from cwd)",
+  examples: [
+    "jspace brief alpha --json",
+    "jspace brief alpha --task release --handoff > handoff.md",
+  ],
   features: { dir: true, json: true },
   positionals: [
     {

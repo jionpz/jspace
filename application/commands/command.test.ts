@@ -101,6 +101,19 @@ test("`help` inserts --help before a `--` separator so the target never runs", (
   expect(run(["help", "hello", "--", "x"]).kind).toBe("help");
 });
 
+test("both help entry points append examples registered on the command", () => {
+  const exampleRoot: CommandSpec = {
+    ...root,
+    children: [{ ...helloSpec, examples: ["jspace hello Ada", "jspace hello Ada --json"] }, cronSpec],
+  };
+  const help = parse(["help", "hello"], exampleRoot);
+  expect(help).toEqual(parse(["hello", "--help"], exampleRoot));
+  if (help.kind !== "help") throw new Error("expected help");
+  expect(help.text.endsWith("\n\nexamples:\n  jspace hello Ada\n  jspace hello Ada --json")).toBe(true);
+  expect(buildHelp(cronSpec, "jspace cron", false)).not.toContain("examples:");
+  expect(buildHelp({ ...cronSpec, examples: [] }, "jspace cron", false)).not.toContain("examples:");
+});
+
 test("`help help` is an invalid choice (intentional)", () => {
   const e = errText(() => run(["help", "help"]));
   expect(e.message.startsWith("argument command: invalid choice: 'help'")).toBe(true);

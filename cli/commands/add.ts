@@ -8,6 +8,10 @@ import { b, optS, s } from "./helpers.ts";
 export const addSpec: CommandSpec = {
   name: "add",
   summary: "archive a file or directory into filehub + index.md + gbrain in one step",
+  examples: [
+    "jspace add ./report.pdf --to project:alpha --dry-run",
+    "jspace add ./research --to project:alpha --entry README.md --dry-run",
+  ],
   features: { dir: true, json: true, dryRun: true },
   positionals: [{ name: "source", required: true, help: "file or directory to archive" }],
   options: [
