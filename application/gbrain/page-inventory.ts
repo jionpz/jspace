@@ -12,6 +12,7 @@ export interface PageInventoryOptions {
   limit?: number;
   maxPages?: number;
   maxRows?: number;
+  cursor?: GbrainListOptions["cursor"];
 }
 
 export interface PageInventory {
@@ -21,6 +22,7 @@ export interface PageInventory {
   scanned: number;
   error?: string;
   budgetExhausted: boolean;
+  nextCursor?: GbrainListOptions["cursor"];
 }
 
 export async function listPageInventory(
@@ -32,7 +34,7 @@ export async function listPageInventory(
   const maxRows = opts.maxRows ?? 5000;
   const rows = new Map<string, GbrainListRow>();
   const seenCursors = new Set<string>();
-  let cursor: GbrainListOptions["cursor"];
+  let cursor: GbrainListOptions["cursor"] = opts.cursor;
   let pages = 0;
   let scanned = 0;
 
@@ -80,6 +82,7 @@ export async function listPageInventory(
         pages,
         scanned,
         budgetExhausted: true,
+        nextCursor: result.nextCursor,
       };
     }
     cursor = result.nextCursor;

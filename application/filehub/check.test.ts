@@ -190,3 +190,131 @@ test.skipIf(process.platform === "win32")("symlinked resources root is partial a
   expect(report.findings.map((finding) => finding.code)).toContain("filehub.resources_root_invalid");
   expect(report.findings.some((finding) => finding.path === "resources/manuals/manual.txt")).toBe(false);
 });
+
+test("FH-03 audits archive, broken/mismatched references, structural drift, exemptions, and bounded truncation", async () => {
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(fh, ".jspace", "policy.json"),
+    JSON.stringify({
+      schema_version: 1,
+      revision: 1,
+      scope: "filehub",
+      defaults: { governance: "manual" },
+      authorization: { governance_writer: "curator", allow_new_subcategories: false },
+      exceptions: [{ owner: "project:acme", path: "exempt-deep/a/b/c/d", reason: "Allowed deep legacy dir" }],
+      concepts: [
+        {
+          id: "specs",
+          owner: "project:acme",
+          label: "Specs",
+          aliases: ["设计稿"],
+          purpose: "Specs",
+          parent_id: null,
+          segment: "specs",
+          child_axis: null,
+          status: "active",
+          replacement_id: null,
+        },
+        {
+          id: "old-specs",
+          owner: "project:acme",
+          label: "OldSpecs",
+          aliases: [],
+          purpose: "Deprecated",
+          parent_id: null,
+          segment: "old-specs",
+          child_axis: null,
+          status: "deprecated",
+          replacement_id: "specs",
+        },
+      ],
+    }),
+  );
+
+  // Archive files stay cold and are NOT flagged as unindexed
+  mkdirSync(join(fh, "archive", "2024"), { recursive: true });
+  writeFileSync(join(fh, "archive", "2024", "old.pdf"), "archived");
+
+  // Duplicate canonical content + broken/mismatched references + structure drift + exemptions
+  writeFileSync(join(fh, "projects", "acme", "a.txt"), "dup-bytes");
+  writeFileSync(join(fh, "projects", "acme", "b.txt"), "dup-bytes");
+  mkdirSync(join(fh, "projects", "acme", "设计稿"), { recursive: true });
+  mkdirSync(join(fh, "projects", "acme", "old-specs"), { recursive: true });
+  mkdirSync(join(fh, "projects", "acme", "random-dir"), { recursive: true });
+  mkdirSync(join(fh, "projects", "acme", "exempt-deep", "a", "b", "c", "d"), { recursive: true });
+  writeFileSync(join(fh, "projects", "acme", "exempt-deep", "a", "b", "c", "d", "note.txt"), "exempt-bytes");
+  // Extra owner without index.md
+  mkdirSync(join(fh, "areas", "orphan-area"), { recursive: true });
+  writeFileSync(join(fh, "areas", "orphan-area", "loose.txt"), "loose");
+
+  writeFileSync(
+    join(fh, "projects", "acme", "index.md"),
+    [
+      "# Acme",
+      "| a.txt | document | 2026-12-14 | `assets/acme/a` |",
+      "| b.txt | document | 2026-12-14 | `assets/acme/b` |",
+      "| exempt-deep/a/b/c/d/note.txt | document | 2026-12-14 | `assets/acme/exempt` |",
+      "<!-- JSPACE:ASSET-REFERENCES:START -->",
+      `- [a.txt](a.txt) \`assets/acme/a\` \`sha256:${"f".repeat(64)}\``,
+      "- [missing.pdf](missing.pdf) `assets/acme/missing`",
+      "<!-- JSPACE:ASSET-REFERENCES:END -->",
+      "",
+    ].join("\n"),
+  );
+
+  const gbrain = fakeGbrain({
+    "assets/acme/a": { content: `---\nproject: acme\nrel_path: projects/acme/a.txt\nsource_sha256: ${sha("dup-bytes")}\ntags: [asset, source:session]\n---\n` },
+    "assets/acme/b": { content: `---\nproject: acme\nrel_path: projects/acme/b.txt\nsource_sha256: ${sha("dup-bytes")}\ntags: [asset, source:session]\n---\n` },
+    "assets/acme/exempt": { content: `---\nproject: acme\nrel_path: projects/acme/exempt-deep/a/b/c/d/note.txt\nsource_sha256: ${sha("exempt-bytes")}\ntags: [asset, source:session]\n---\n` },
+  });
+
+  const report = await filehubCheck(gbrain, { root: fh, projects: PROJECTS });
+  const codes = report.findings.map((f) => f.code);
+  expect(codes).toContain("filehub.index_missing");
+  expect(codes).toContain("asset.reference_broken");
+  expect(codes).toContain("asset.reference_digest_mismatch");
+  expect(codes).toContain("filehub.structure.duplicate_content");
+  expect(codes).toContain("filehub.structure.synonym_dir");
+  expect(codes).toContain("filehub.structure.deprecated_concept");
+  expect(codes).toContain("filehub.structure.unapproved_dir");
+  expect(codes).toContain("filehub.structure.empty_dir");
+  expect(report.findings.some((f) => f.path === "archive/2024/old.pdf")).toBe(false);
+  expect(report.findings.some((f) => f.path?.startsWith("projects/acme/exempt-deep"))).toBe(false);
+  expect(report.coverage.domains?.archive).toBe("complete");
+
+  // Bounded maxScanObjects forces partial status
+  const bounded = await filehubCheck(gbrain, { root: fh, projects: PROJECTS }, { maxScanObjects: 2 });
+  expect(bounded.status).toBe("partial");
+  expect(bounded.coverage.files.state).toBe("partial");
+  expect(bounded.coverage.files.truncated).toBe(true);
+  expect(bounded.findings.map((f) => f.code)).toContain("filehub.files.partial");
+});
+
+test("FH-03 supports resumable bounded GBrain pagination without falsely claiming complete", async () => {
+  const pages = [
+    { slug: "assets/acme/one", updatedAt: "2026-12-14T00:00:01Z" },
+    { slug: "assets/acme/two", updatedAt: "2026-12-14T00:00:02Z" },
+  ];
+  const pagedGbrain: GbrainDeps = {
+    getPage: async () => ({ ok: false, code: "not_found", message: "not_found" }),
+    listPages: async (opts) => {
+      const start = opts?.cursor?.updatedAfterSlug === "assets/acme/one" ? 1 : 0;
+      const row = pages[start];
+      return start === 0
+        ? { ok: true, rows: [row!], nextCursor: { updatedAfter: row!.updatedAt, updatedAfterSlug: row!.slug } }
+        : { ok: true, rows: [row!] };
+    },
+    putPage: async () => ({ ok: false, code: "process_error", message: "read-only" }),
+    getWriteRequest: async () => ({ ok: false, code: "not_found", message: "not_found" }),
+    getBacklinks: async () => ({ ok: true, rows: [], total: 0, truncated: false, coverage: { state: "complete", degraded: false } }),
+  };
+
+  const first = await filehubCheck(pagedGbrain, { root: fh, projects: PROJECTS }, { maxListPages: 1 });
+  expect(first.status).toBe("partial");
+  expect(first.coverage.memory.state).toBe("partial");
+  expect(first.coverage.memory.nextCursor).toEqual({ updatedAfter: "2026-12-14T00:00:01Z", updatedAfterSlug: "assets/acme/one" });
+
+  const resumed = await filehubCheck(pagedGbrain, { root: fh, projects: PROJECTS }, { cursor: first.coverage.memory.nextCursor });
+  expect(resumed.coverage.memory.state).toBe("complete");
+  expect(resumed.coverage.memory.nextCursor).toBeUndefined();
+});

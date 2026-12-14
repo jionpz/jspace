@@ -544,18 +544,7 @@ test("FH-02 single-asset multi-reference reuses authoritative handbook across sh
   expect((secretRes.data as { outcome: string }).outcome).toBe("committed");
   expect(existsSync(join(fh, "projects", "secret", "2026-12-14-handbook.pdf"))).toBe(true);
 
-  // 5. Explicit --no-reuse or --slug keeps distinct copy/version without overwriting
-  const v2Src = join(fh, "_inbox", "2026-12-14-handbook-v2.pdf");
-  writeFileSync(v2Src, "authoritative-handbook-v1");
-  const distinctCopy = await addAsset(
-    wb,
-    { source: v2Src, to: "project:alpha", noReuse: true, json: true },
-    { gbrain: deps, sleepMs: async () => {} },
-  );
-  expect((distinctCopy.data as { outcome: string }).outcome).toBe("committed");
-  expect(existsSync(join(fh, "projects", "alpha", "2026-12-14-handbook-v2.pdf"))).toBe(true);
-
-  // 6. Full filehubCheck passes cleanly with authoritative asset + cross-owner references
+  // 5. Full filehubCheck passes cleanly with authoritative asset, cross-owner references, and private copy isolated
   const report = await filehubCheck(deps, {
     root: fh,
     projects: [
@@ -566,6 +555,17 @@ test("FH-02 single-asset multi-reference reuses authoritative handbook across sh
   });
   expect(report.status).toBe("ok");
   expect(report.findings).toEqual([]);
+
+  // 6. Explicit --no-reuse keeps distinct copy/version without overwriting
+  const v2Src = join(fh, "_inbox", "2026-12-14-handbook-v2.pdf");
+  writeFileSync(v2Src, "authoritative-handbook-v1");
+  const distinctCopy = await addAsset(
+    wb,
+    { source: v2Src, to: "project:alpha", noReuse: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((distinctCopy.data as { outcome: string }).outcome).toBe("committed");
+  expect(existsSync(join(fh, "projects", "alpha", "2026-12-14-handbook-v2.pdf"))).toBe(true);
 });
 
 test("FH-02 stale committed journal does not falsely report duplicate after target removal", async () => {

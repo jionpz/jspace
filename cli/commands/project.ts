@@ -3,6 +3,7 @@ import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { readWorkbenchState, type WorkbenchStateReads } from "../../adapters/fs/workbench-state.ts";
 import { PROJECT_COLLECT_TIMEOUT_MS } from "../../application/context/project-states.ts";
 import { filehubCheck, renderFilehubCheck, type FilehubRegistryProject } from "../../application/filehub/check.ts";
+import { buildFilehubPlan, renderFilehubPlan, saveFilehubPlan } from "../../application/filehub/plan.ts";
 import { readJournals } from "../../application/ingest/journal.ts";
 import { domainAdd, domainList, domainRemove } from "../../application/registry/domain.ts";
 import { filehubInit, filehubUpgrade } from "../../application/registry/filehub.ts";
@@ -89,6 +90,33 @@ const filehubSpec: CommandSpec = {
         if (ctx.json) return { lines: [], data: report, ...(report.status === "ok" ? {} : { exitCode: 1 }) };
         const rendered = renderFilehubCheck(report);
         return { lines: rendered.lines, data: report, ...(rendered.exitCode !== undefined ? { exitCode: rendered.exitCode } : {}) };
+      },
+    },
+    {
+      name: "plan",
+      summary: "generate a read-only FileHub governance candidate plan with preconditions and coverage",
+      features: { dir: true, json: true },
+      options: [
+        { name: "--scope", takesValue: true, metavar: "OWNER", help: "optional owner scope (e.g. project:alpha, area:research, resource:handbooks)" },
+        { name: "--save", takesValue: false, help: "explicitly persist the plan snapshot under workbench .jspace/state/filehub-plans/" },
+        { name: "--max-rows", dest: "maxRows", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-rows: invalid integer"), help: "bounded GBrain page row limit" },
+        { name: "--max-pages", dest: "maxPages", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-pages: invalid integer"), help: "bounded GBrain page pagination limit" },
+      ],
+      handler: async (ctx, args) => {
+        const reg = registrySnapshot(readWorkbenchState(ctx.root));
+        const plan = await buildFilehubPlan(
+          realGbrain(),
+          { root: resolveFilehubRoot(ctx.root), projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) },
+          {
+            ...(optS(args.scope) !== undefined ? { scope: optS(args.scope) } : {}),
+            ...(optS(args.maxRows) !== undefined ? { maxListRows: Number(s(args.maxRows)) } : {}),
+            ...(optS(args.maxPages) !== undefined ? { maxListPages: Number(s(args.maxPages)) } : {}),
+          },
+        );
+        const savedPath = b(args.save) ? saveFilehubPlan(ctx.root, plan) : undefined;
+        const payload = savedPath ? { ...plan, savedPath } : plan;
+        if (ctx.json) return { lines: [], data: payload };
+        return { ...renderFilehubPlan(plan, savedPath), data: payload };
       },
     },
   ],
