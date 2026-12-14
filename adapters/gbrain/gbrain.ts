@@ -55,8 +55,13 @@ function normalizeError(stdout: string, stderr: string): GbrainFailure {
 function parsePage(raw: unknown, expectedSlug: string, strict = false): GbrainPageResult {
   const c = isRecord(raw) && isRecord(raw.page) ? raw.page : raw;
   if (!isRecord(c)) return failure("schema_error", "get_page returned a non-object payload");
-  if (strict && ((isRecord(raw) && "page" in raw && (!isRecord(raw.page) || "slug" in raw || "tags" in raw)) ||
-      c.slug !== expectedSlug || !Array.isArray(c.tags) || c.tags.length > 256 ||
+  const project = strict ? /^project\/([^/]+)\/state$/.exec(expectedSlug)?.[1] : undefined;
+  if (strict && ((isRecord(raw) && "page" in raw && (!isRecord(raw.page) ||
+      ["slug", "tags", "project", "status", "type"].some((key) => Object.hasOwn(raw, key)))) ||
+      c.slug !== expectedSlug || (Object.hasOwn(c, "project") && c.project !== project) ||
+      (Object.hasOwn(c, "status") && c.status !== "active") ||
+      (Object.hasOwn(c, "type") && (typeof c.type !== "string" || !["project-state", "project", "note"].includes(c.type))) ||
+      !Array.isArray(c.tags) || c.tags.length > 256 ||
       c.tags.some((t) => typeof t !== "string" || !t.trim() || t.length > 256 || t.trim() !== t))) {
     return failure("schema_error", "get_page lacks exact startup identity or lifecycle tags");
   }
