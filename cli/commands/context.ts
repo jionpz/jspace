@@ -17,6 +17,7 @@ import { renderSessionStart, renderTurn, renderPreCompact, renderSessionEnd } fr
 import { sessionStartEnvelope, turnEnvelope, preCompactEnvelope, sessionEndEnvelope, cursorSessionStartEnvelope } from "../../application/context/envelope.ts";
 import { readHookPrompt } from "../../application/context/hook-input.ts";
 import { claimWritebackNudge, touchBriefing } from "../../application/context/briefing.ts";
+import { projectStartSpec } from "./project-start.ts";
 
 const failLines = (e: unknown): { lines: string[]; warnings: string[] } =>
   ({ lines: [], warnings: [`context: ${e instanceof Error ? e.message : String(e)}`] });
@@ -159,6 +160,7 @@ export const contextSpec: CommandSpec = {
   features: { dir: true },
   children: [
     sessionStartSpec,
+    projectStartSpec,
     turnSpec,
     sessionReminderSpec("pre-compact", "emit the pre-compaction passive reminder (state + explicit write-back nudge; never auto-writes gbrain)", renderPreCompact, preCompactEnvelope),
     sessionReminderSpec("session-end", "emit the session-end settlement reminder (state + explicit write-back nudge; never auto-writes gbrain)", renderSessionEnd, sessionEndEnvelope),

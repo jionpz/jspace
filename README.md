@@ -36,6 +36,7 @@ jspace doctor --dir ~/jworkspace
 | `jspace cron <add\|list\|remove\|enable\|disable\|install\|uninstall\|run\|status\|failures\|ack>` | 跨平台系统定时（macOS launchd / Linux crontab / Windows schtasks）与 incident 追踪 |
 | `jspace doctor [--deep] [--fix]` | 静态与跨库（filehub/gbrain/mileage）健康审计，及安全机械漂移一键修复 |
 | `jspace workspace <diff\|upgrade\|bind\|export\|verify-backup\|restore\|pending\|update\|harness\|skills>` | 模板安全升级/回滚、local binding 维护、可移植备份校验恢复、pending 治理、自更新、harness 状态/接线与 global skill 安装 |
+| `jspace context project-start` | [原仓只读上下文预览](./docs/integrations/project-start.md)，仅显式授权给 Claude Code、Pi、OMP 或 Codex 的项目 |
 | `jspace context` / `jspace update` | 协议层：各 harness 会话 hook 上下文注入（`session-start`/`turn`/`pre-compact`/`session-end`）与自更新别名 |
 
 `jspace memory-review --source default` 使用本机 GBrain 的 Morning Note 进行非变更预览（最多读取 5 条原生记录，保留原生 ID、证据和覆盖度）；`jspace memory-review queue / answer / reopen / config / report` 在此基础上提供显式 opt-in 的每日 0–5 题主动记忆审查闭环（默认关闭定时推送，不伪造未验证 BOT 推送；无高价值候选不提问；写回强制 CAS、禁止未授权删除与伪造 `user_confirmed`，写后必做 `get_page` 读回核验并用 `jspace` pending 信封兜底）。

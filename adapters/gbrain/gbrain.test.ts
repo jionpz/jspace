@@ -526,3 +526,18 @@ test("getPage refuses an outline/window payload instead of returning empty conte
     expect(r.message).toContain("exceeds inline threshold");
   }
 });
+
+test("external startup can require trustworthy slug and lifecycle tags without changing ordinary reads", async () => {
+  const read = (payload: unknown, strict = true) => realGbrain(fakeRun(() => okRes(payload)).run, 1000, "fake", { strictGetPage: strict }).getPage(PAGE.slug);
+  expect(await read(PAGE)).toMatchObject({ ok: true, page: { slug: PAGE.slug, tags: PAGE.tags } });
+  expect(await read({ page: PAGE })).toMatchObject({ ok: true, page: { slug: PAGE.slug, tags: PAGE.tags } });
+  const serialized = JSON.stringify(PAGE);
+  for (const payload of [
+    { ...PAGE, slug: null }, { ...PAGE, slug: undefined }, { ...PAGE, slug: "project/beta/state" },
+    { ...PAGE, tags: "status:archived" }, { ...PAGE, tags: undefined }, { ...PAGE, tags: ["project", false] },
+    { ...PAGE, tags: ["status:archived "] }, { slug: "project/beta/state", page: PAGE },
+    serialized.replace('"slug":', '"sl\\u0075g":"project/beta/state","slug":'),
+    serialized.replace('"tags":', '"tags":["status:archived"],"tags":'),
+  ]) expect(await read(payload)).toMatchObject({ ok: false, code: "schema_error" });
+  expect(await read({ ...PAGE, slug: undefined, tags: undefined }, false)).toMatchObject({ ok: true, page: { slug: PAGE.slug, tags: [] } });
+});
