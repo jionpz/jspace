@@ -270,3 +270,86 @@ export function ensureCurrentIndexRow(rawContent: string, indexLine: string, exp
   }
   return { content: next, changed: true };
 }
+
+export interface ExpectedReferenceRow {
+  target: string;
+  slug: string;
+  digest: { algorithm: "sha256" | "bundle-sha256"; value: string };
+}
+
+function findReferenceBlockEndLine(lines: string[]): number | null {
+  let fence: { char: string; len: number } | null = null, inComment = false, region: Region = null;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? "", lineNo = i + 1, t = raw.trim();
+    if (!fence && !inComment) {
+      const m = markerFor(t);
+      if (m) {
+        if (m.open) region = m.kind;
+        else if (region === m.kind) {
+          if (m.kind === "references") return lineNo;
+          region = null;
+        }
+        continue;
+      }
+    }
+    if (fence) { const m = FENCE_RE.exec(raw); if (m && m[2][0] === fence.char && m[2].length >= fence.len && m[3].trim() === "") fence = null; continue; }
+    if (inComment) { if (raw.includes("-->")) inComment = false; continue; }
+    const open = fenceOpens(raw);
+    if (open) { fence = open; continue; }
+    const cAt = raw.indexOf("<!--");
+    if (cAt >= 0 && !raw.slice(cAt).includes("-->")) inComment = true;
+  }
+  return null;
+}
+
+export function ensureReferenceIndexRow(
+  rawContent: string,
+  refLine: string,
+  expected: ExpectedReferenceRow,
+): { content: string; changed: boolean } {
+  if (/[\r\n]/.test(refLine) || !refLine.trim()) throw new Error("reference line must be one non-empty physical line");
+  const probe = parseOwnerIndex(`${ASSET_REFERENCES_START}\n${refLine}\n${ASSET_REFERENCES_END}\n`);
+  if (probe.issues.length || probe.references.length !== 1) {
+    throw new Error(`reference line invalid: ${probe.issues.map((i) => i.message).join("; ") || "expected one reference"}`);
+  }
+  const ref = probe.references[0]!;
+  if (
+    normalizeIndexRelPath(ref.target) !== normalizeIndexRelPath(expected.target) ||
+    ref.slug !== expected.slug ||
+    ref.digest?.algorithm !== expected.digest.algorithm ||
+    ref.digest?.value !== expected.digest.value
+  ) {
+    throw new Error("reference line does not match expected target, slug, and digest");
+  }
+
+  const parsed = parseOwnerIndex(rawContent);
+  if (parsed.issues.length) {
+    throw new Error(`refusing to update index with structural issue(s): ${parsed.issues.map((i) => i.message).join("; ")}`);
+  }
+  const hasMatch = (rows: readonly ReferenceRow[]): boolean =>
+    rows.some(
+      (r) =>
+        normalizeIndexRelPath(r.target) === normalizeIndexRelPath(expected.target) &&
+        r.slug === expected.slug &&
+        r.digest?.algorithm === expected.digest.algorithm &&
+        r.digest?.value === expected.digest.value,
+    );
+  if (hasMatch(parsed.references)) return { content: rawContent, changed: false };
+
+  const eol = rawContent.includes("\r\n") ? "\r\n" : "\n";
+  const stripped = rawContent.endsWith("\r\n") ? rawContent.slice(0, -2) : rawContent.endsWith("\n") ? rawContent.slice(0, -1) : rawContent;
+  const lines = rawContent === "" ? [] : stripped.split(/\r?\n/);
+  const endLine = findReferenceBlockEndLine(lines);
+  if (endLine !== null) {
+    lines.splice(endLine - 1, 0, refLine);
+  } else {
+    if (lines.length && lines[lines.length - 1] !== "") lines.push("");
+    lines.push("## References", "", ASSET_REFERENCES_START, refLine, ASSET_REFERENCES_END);
+  }
+  const next = lines.join(eol) + eol;
+  const reparsed = parseOwnerIndex(next);
+  if (reparsed.issues.length || !hasMatch(reparsed.references)) {
+    throw new Error("failed to splice a valid reference row into owner index");
+  }
+  return { content: next, changed: true };
+}

@@ -93,6 +93,15 @@ test("retired top-level commands fail with migration hints", () => {
       "projects/acme/bundle",
       "--slug",
       "assets/acme/bundle",
+      "--category",
+      "specs",
+      "--topic",
+      "architecture",
+      "--topic",
+      "v9",
+      "--candidate",
+      "设计",
+      "--no-reuse",
     ],
     ROOT,
   );
@@ -101,6 +110,10 @@ test("retired top-level commands fail with migration hints", () => {
   expect(args.to).toBe("acme");
   expect(args.entry).toBe("README.md");
   expect(args.slug).toBe("assets/acme/bundle");
+  expect(args.category).toBe("specs");
+  expect(args.topics).toEqual(["architecture", "v9"]);
+  expect(args.candidates).toEqual(["设计"]);
+  expect(args.noReuse).toBe(true);
 });
 
 test("cron failures via the parser: needs attention -> exitCode 1 + data", () => {

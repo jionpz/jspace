@@ -5,6 +5,7 @@ import {
   ASSET_REFERENCES_END,
   ASSET_REFERENCES_START,
   ensureCurrentIndexRow,
+  ensureReferenceIndexRow,
   isCurrentOwnershipLine,
   ownerRootFromIndexPath,
   ownershipRowMatchIssue,
@@ -344,5 +345,41 @@ describe("ensureCurrentIndexRow", () => {
 
     const damaged = `# Acme\n${ASSET_HISTORY_START}\n`;
     expect(() => ensureCurrentIndexRow(damaged, rowLine, expected)).toThrow(/structural issue/);
+  });
+});
+
+describe("ensureReferenceIndexRow", () => {
+  const hex = "b".repeat(64);
+  const expected = {
+    target: "../../resources/handbooks/guide.pdf",
+    slug: "assets/handbooks/guide",
+    digest: { algorithm: "sha256" as const, value: hex },
+  };
+  const refLine = `- [guide.pdf](${expected.target}) \`${expected.slug}\` \`sha256:${hex}\``;
+
+  test("appends references section when absent and inserts idempotently when present", () => {
+    const initial = "# Beta\n\n| 文件 | 类型 | 日期 | gbrain slug |\n| --- | --- | --- | --- |\n";
+    const first = ensureReferenceIndexRow(initial, refLine, expected);
+    expect(first.changed).toBe(true);
+    const parsed = parseOwnerIndex(first.content);
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.references).toHaveLength(1);
+    expect(parsed.references[0]?.slug).toBe(expected.slug);
+
+    const repeat = ensureReferenceIndexRow(first.content, refLine, expected);
+    expect(repeat.changed).toBe(false);
+    expect(repeat.content).toBe(first.content);
+  });
+
+  test("preserves CRLF and rejects mismatched digest or structural corruption", () => {
+    const crlf = `# Beta\r\n${ASSET_REFERENCES_START}\r\n${ASSET_REFERENCES_END}\r\n`;
+    const added = ensureReferenceIndexRow(crlf, refLine, expected);
+    expect(added.changed).toBe(true);
+    expect(added.content).toContain("\r\n");
+
+    expect(() =>
+      ensureReferenceIndexRow(crlf, `- [guide.pdf](${expected.target}) \`${expected.slug}\` \`sha256:${"c".repeat(64)}\``, expected),
+    ).toThrow(/does not match/);
+    expect(() => ensureReferenceIndexRow(`# Beta\n${ASSET_REFERENCES_START}\n`, refLine, expected)).toThrow(/structural issue/);
   });
 });

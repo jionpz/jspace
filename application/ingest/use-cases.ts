@@ -12,6 +12,7 @@ import { findFrontmatterRange, parseMarkdown } from "../../core/markdown/frontma
 import { fail } from "../../core/shared/errors.ts";
 import type { CmdResult } from "../commands/command.ts";
 import { ensureCurrentIndexRow, isCurrentOwnershipLine, ownerRootFromIndexPath, ownershipRowMatchIssue, parseCurrentOwnershipLine, type ExpectedOwnershipRow } from "../filehub/index-parse.ts";
+import { validateTargetAgainstPolicy } from "../filehub/classify.ts";
 import { isBundleMetadataPath, isRestrictedPath } from "../filehub/path-policy.ts";
 import { withIngestMutationLock, withPendingMutationLock } from "../lock.ts";
 import { applyPending } from "../pending/apply.ts";
@@ -23,7 +24,7 @@ import { sha256Of } from "../workspace/manifest.ts";
 import { beginBundleIngest, completeBundleIngest, prepareBundlePlan, recordBundleGbrainCheckpoint, recordBundleIndexCheckpoint, runCreatedBundleCopy } from "./bundle.ts";
 import { advanceIngest, beginIngest, completeIngest, completeRetryCommand, isCleanupPending, readJournal, readJournals, writeJournal, type IngestFileOps } from "./journal.ts";
 import { resolveAssetOwner } from "./owner.ts";
-import { requireReadableFilehubPolicy } from "../filehub/policy.ts";
+import { readFilehubPolicy, requireReadableFilehubPolicy } from "../filehub/policy.ts";
 
 export interface IngestBeginArgs {
   file: string; target: string; slug: string; ownerKind: IngestOwnerKind; ownerId: string;
@@ -320,9 +321,13 @@ async function ensureGbrainStep(
 
 export async function ingestRun(root: string, args: IngestRunArgs, deps: IngestRunDeps = {}): Promise<CmdResult> {
   const gbrain = deps.gbrain ?? realGbrain(), sleepMs = deps.sleepMs ?? defaultSleep, fh = filehubRoot(root);
-  requireReadableFilehubPolicy(fh);
+  const policyRead = requireReadableFilehubPolicy(fh);
   const allowExternal = args.allowExternalSource === true, json = args.json === true;
   const plan = prepareValidatedPlan(root, fh, args, allowExternal);
+  if (policyRead.status === "ok") {
+    const policyIssue = validateTargetAgainstPolicy(policyRead.value, `${args.ownerKind}:${args.ownerId}`, plan.owner.ownerRootRel, plan.relPath);
+    if (policyIssue) fail(policyIssue);
+  }
   const inbox = confinedWithin(join(fh, "_inbox"), fh);
   const sourceInsideInbox = inbox !== null && confinedWithin(plan.source, inbox) !== null;
   const ops = filehubOps(root, allowExternal && !sourceInsideInbox);
@@ -416,6 +421,10 @@ export async function reconcileIngestBySlug(
   const fh = resolveFilehubRoot(root);
   if (!fh || !existsSync(fh)) return { reconciled: 0, warnings: [] };
   const fhReal = resolveRealPath(fh);
+  const policyRead = readFilehubPolicy(fhReal);
+  if (policyRead.status === "invalid") {
+    return { reconciled: 0, warnings: [`filehub policy invalid: ${policyRead.issues.map((i) => `${i.path}: ${i.message}`).join("; ")}`] };
+  }
   const inbox = confinedWithin(join(fhReal, "_inbox"), fhReal);
   const matching = readJournals(root).records.filter(
     (j) => j.slug === slug && (j.status === "staged" || j.status === "gbrain" || j.status === "index" || isCleanupPending(j)),

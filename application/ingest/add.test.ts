@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GbrainDeps, GbrainPage } from "../../core/contracts/gbrain.ts";
@@ -14,6 +14,8 @@ import { sha256Of } from "../workspace/manifest.ts";
 import { addAsset } from "./add.ts";
 import { filehubCheck } from "../filehub/check.ts";
 import { readJournals, writeJournal } from "./journal.ts";
+import { parseOwnerIndex } from "../filehub/index-parse.ts";
+import { INGEST_RECEIPTS_DIR } from "./receipt.ts";
 
 let root: string;
 let wb: string;
@@ -351,4 +353,231 @@ test("jspace add recovers a cleanup-pending journal when _inbox source is alread
   expect(recovered.exitCode).toBeUndefined();
   expect((recovered.data as { outcome: string }).outcome).toBe("committed");
   expect(readJournals(wb).records[0]!.status).toBe("committed");
+});
+
+test("FH-02 policy-driven classification supports rules, synonyms, receipts, and zero empty-dir side effects on block", async () => {
+  mkdirSync(join(fh, "areas", "research"), { recursive: true });
+  writeFileSync(join(fh, "areas", "research", "index.md"), "# Research\n");
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(fh, ".jspace", "policy.json"),
+    JSON.stringify({
+      schema_version: 1,
+      revision: 5,
+      scope: "filehub",
+      defaults: { governance: "manual", dedupe: "reference" },
+      authorization: { governance_writer: "curator", allow_new_subcategories: false },
+      exceptions: [],
+      concepts: [
+        {
+          id: "papers",
+          owner: "area:research",
+          label: "论文",
+          aliases: ["papers", "调研"],
+          purpose: "Research papers",
+          parent_id: null,
+          segment: "论文",
+          child_axis: null,
+          status: "active",
+          replacement_id: null,
+        },
+        {
+          id: "invoices",
+          owner: "area:research",
+          label: "发票",
+          aliases: ["invoice"],
+          purpose: "Invoices",
+          parent_id: null,
+          segment: "发票",
+          child_axis: null,
+          status: "active",
+          replacement_id: null,
+        },
+      ],
+      rules: [
+        {
+          id: "rule-invoice",
+          owner: "area:research",
+          concept_id: "invoices",
+          priority: 1,
+          confirmed: true,
+          match: { topics: ["invoice"] },
+        },
+      ],
+    }),
+  );
+
+  const src1 = join(fh, "_inbox", "2026-12-14-paper.pdf");
+  writeFileSync(src1, "paper-bytes");
+  const { deps } = fakeGbrain();
+
+  // Dry-run and live agree on rule-driven destination (topic beats extension/name)
+  const dry = await addAsset(
+    wb,
+    { source: src1, to: "area:research", topics: ["invoice"], dryRun: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((dry.data as { target: string; classification: { decisionSource: string; dirRel: string } }).target).toBe(
+    "areas/research/发票/2026-12-14-paper.pdf",
+  );
+  expect((dry.data as { classification: { decisionSource: string } }).classification.decisionSource).toBe("confirmed_rule");
+  expect(existsSync(join(fh, "areas", "research", "发票"))).toBe(false);
+
+  const live = await addAsset(
+    wb,
+    { source: src1, to: "area:research", topics: ["invoice"], json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((live.data as { outcome: string; target: string }).outcome).toBe("committed");
+  expect(existsSync(join(fh, "areas", "research", "发票", "2026-12-14-paper.pdf"))).toBe(true);
+  const receipts = readdirSync(join(wb, INGEST_RECEIPTS_DIR)).filter((f) => f.endsWith(".json"));
+  expect(receipts).toHaveLength(1);
+  const rec = JSON.parse(readFileSync(join(wb, INGEST_RECEIPTS_DIR, receipts[0]!), "utf-8"));
+  expect(rec.policyRevision).toBe(5);
+  expect(rec.decisionSource).toBe("confirmed_rule");
+  expect(rec.ruleIds).toEqual(["rule-invoice"]);
+
+  // Blocked classification & malicious --target create zero directories
+  const src2 = join(fh, "_inbox", "2026-12-14-ambig.md");
+  writeFileSync(src2, "ambig-bytes");
+  const blocked = await addAsset(
+    wb,
+    { source: src2, to: "area:research", candidates: ["调研", "invoice"], json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(blocked.exitCode).toBe(1);
+  expect((blocked.data as { outcome: string; reason: string }).reason).toBe("candidate_ambiguous");
+  expect(existsSync(src2)).toBe(true);
+
+  const unapproved = await addAsset(
+    wb,
+    { source: src2, to: "area:research", target: "random-dir/doc.md", json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(unapproved.exitCode).toBe(1);
+  expect(existsSync(join(fh, "areas", "research", "random-dir"))).toBe(false);
+
+  await expect(addAsset(wb, { source: src2, to: "area:research", target: "../escape.md", dryRun: true })).rejects.toThrow(
+    /must live inside|escapes/,
+  );
+});
+
+test("FH-02 single-asset multi-reference reuses authoritative handbook across shared owners and isolates private owners", async () => {
+  projectAdd(wb, "beta", undefined, undefined, false);
+  projectAdd(wb, "secret", undefined, undefined, false);
+  mkdirSync(join(fh, "resources", "handbooks"), { recursive: true });
+  writeFileSync(join(fh, "resources", "handbooks", "index.md"), "---\ntype: resource-index\nowner: handbooks\n---\n\n# Handbooks\n");
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(fh, ".jspace", "policy.json"),
+    JSON.stringify({
+      schema_version: 1,
+      revision: 2,
+      scope: "filehub",
+      defaults: { governance: "manual", dedupe: "reference" },
+      authorization: {
+        governance_writer: "curator",
+        owner_visibility: {
+          "resource:handbooks": "shared",
+          "project:alpha": "shared",
+          "project:beta": "shared",
+          "project:secret": "private",
+        },
+      },
+      exceptions: [],
+      concepts: [],
+    }),
+  );
+
+  const handbookSrc = join(fh, "_inbox", "2026-12-14-handbook.pdf");
+  writeFileSync(handbookSrc, "authoritative-handbook-v1");
+  const { deps, pages } = fakeGbrain();
+
+  // 1. Commit authoritative handbook under resource:handbooks (retain inbox copy for multi-owner ingest test)
+  const authRes = await addAsset(
+    wb,
+    { source: handbookSrc, to: "resource:handbooks", retainSource: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((authRes.data as { outcome: string }).outcome).toBe("committed");
+
+  // 2. Dry-run into project:alpha previews reference without touching index.md
+  const dryRef = await addAsset(
+    wb,
+    { source: handbookSrc, to: "project:alpha", dryRun: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((dryRef.data as { outcome: string; authoritativeSlug: string }).outcome).toBe("dry_run_reference");
+  expect((dryRef.data as { authoritativeSlug: string }).authoritativeSlug).toBe("assets/handbooks/handbook");
+  expect(existsSync(join(fh, "projects", "alpha", "index.md"))).toBe(false);
+
+  // 3. Live reference in project:alpha & project:beta: zero extra physical files, zero extra GBrain pages
+  const refAlpha = await addAsset(
+    wb,
+    { source: handbookSrc, to: "project:alpha", retainSource: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((refAlpha.data as { outcome: string; authoritativeOwner: string }).outcome).toBe("referenced");
+  expect((refAlpha.data as { authoritativeOwner: string }).authoritativeOwner).toBe("resource:handbooks");
+  expect(existsSync(join(fh, "projects", "alpha", "2026-12-14-handbook.pdf"))).toBe(false);
+
+  const refBeta = await addAsset(
+    wb,
+    { source: handbookSrc, to: "project:beta", retainSource: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((refBeta.data as { outcome: string }).outcome).toBe("referenced");
+  expect(pages.size).toBe(1);
+
+  // Re-running reference for project:alpha is idempotent
+  await addAsset(wb, { source: handbookSrc, to: "project:alpha", retainSource: true, json: true }, { gbrain: deps, sleepMs: async () => {} });
+  const alphaParsed = parseOwnerIndex(readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8"));
+  expect(alphaParsed.references).toHaveLength(1);
+  expect(alphaParsed.current).toHaveLength(0);
+
+  // 4. Private project:secret must NOT share cross-boundary; gets its own physical copy
+  const secretRes = await addAsset(
+    wb,
+    { source: handbookSrc, to: "project:secret", retainSource: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((secretRes.data as { outcome: string }).outcome).toBe("committed");
+  expect(existsSync(join(fh, "projects", "secret", "2026-12-14-handbook.pdf"))).toBe(true);
+
+  // 5. Explicit --no-reuse or --slug keeps distinct copy/version without overwriting
+  const v2Src = join(fh, "_inbox", "2026-12-14-handbook-v2.pdf");
+  writeFileSync(v2Src, "authoritative-handbook-v1");
+  const distinctCopy = await addAsset(
+    wb,
+    { source: v2Src, to: "project:alpha", noReuse: true, json: true },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((distinctCopy.data as { outcome: string }).outcome).toBe("committed");
+  expect(existsSync(join(fh, "projects", "alpha", "2026-12-14-handbook-v2.pdf"))).toBe(true);
+
+  // 6. Full filehubCheck passes cleanly with authoritative asset + cross-owner references
+  const report = await filehubCheck(deps, {
+    root: fh,
+    projects: [
+      { id: "alpha", asset_rel_path: "projects/alpha", status: "active" },
+      { id: "beta", asset_rel_path: "projects/beta", status: "active" },
+      { id: "secret", asset_rel_path: "projects/secret", status: "active" },
+    ],
+  });
+  expect(report.status).toBe("ok");
+  expect(report.findings).toEqual([]);
+});
+
+test("FH-02 stale committed journal does not falsely report duplicate after target removal", async () => {
+  const src = join(fh, "_inbox", "2026-12-14-stale.txt");
+  writeFileSync(src, "stale-check-bytes");
+  const { deps } = fakeGbrain();
+  const first = await addAsset(wb, { source: src, to: "alpha", retainSource: true, json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((first.data as { outcome: string }).outcome).toBe("committed");
+
+  // Simulate manual target removal while journal still exists; re-ingest must re-archive rather than claim duplicate
+  rmSync(join(fh, "projects", "alpha", "2026-12-14-stale.txt"));
+  const second = await addAsset(wb, { source: src, to: "alpha", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect((second.data as { outcome: string }).outcome).toBe("committed");
+  expect(existsSync(join(fh, "projects", "alpha", "2026-12-14-stale.txt"))).toBe(true);
 });

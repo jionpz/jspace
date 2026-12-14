@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { decodeFilehubPolicy, resolveFilehubConcept, type FilehubPolicy } from "./filehub-policy.ts";
+import {
+  canShareAcrossOwners,
+  conceptPathSegments,
+  decodeFilehubPolicy,
+  isExceptionPath,
+  ownerVisibility,
+  resolveConceptByDirPath,
+  resolveConceptChain,
+  resolveFilehubConcept,
+  type FilehubPolicy,
+} from "./filehub-policy.ts";
 
 const concept = (overrides: Record<string, unknown> = {}) => ({
   id: "engineering", owner: "project:alpha", label: "Engineering", aliases: ["Build"], purpose: "Software work", parent_id: null,
@@ -81,4 +91,90 @@ test("resolveFilehubConcept uses the same folded aliases and preserves deprecati
   expect(resolveFilehubConcept(policy, "project:alpha", null, "  ｂＵＩＬＤ ")?.status).toBe("deprecated");
   expect(resolveFilehubConcept(policy, "area:旧中文区域", null, "Build")).toBeUndefined();
   expect(resolveFilehubConcept(policy, "project:alpha", "other", "Build")).toBeUndefined();
+});
+
+describe("FH-02 policy rules, visibility, and concept chain helpers", () => {
+  test("validates rules, defaults.dedupe, allow_new_subcategories, and owner_visibility", () => {
+    const raw = {
+      ...valid([
+        concept({ id: "research", owner: "area:research", label: "研究", aliases: ["调研", "research"], segment: "研究", child_axis: "topic" }),
+        concept({ id: "papers", owner: "area:research", parent_id: "research", label: "论文", aliases: ["papers"], segment: "论文", child_axis: null }),
+        concept({ id: "old-notes", owner: "area:research", label: "旧笔记", aliases: [], segment: "old-notes", status: "deprecated", replacement_id: "research" }),
+      ]),
+      defaults: { governance: "manual", dedupe: "reference" },
+      authorization: {
+        governance_writer: "curator",
+        allow_new_subcategories: false,
+        owner_visibility: {
+          "resource:handbooks": "shared",
+          "project:alpha": "shared",
+          "project:secret": "private",
+        },
+      },
+      rules: [
+        {
+          id: "rule-papers",
+          owner: "area:research",
+          concept_id: "papers",
+          priority: 1,
+          confirmed: true,
+          match: { filename_contains: ["paper", "论文"], extensions: [".pdf"] },
+        },
+      ],
+    };
+    const decoded = decodeFilehubPolicy(raw);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.value.defaults.dedupe).toBe("reference");
+    expect(decoded.value.authorization.allow_new_subcategories).toBe(false);
+    expect(decoded.value.rules).toHaveLength(1);
+
+    expect(conceptPathSegments(decoded.value, "papers")).toEqual(["研究", "论文"]);
+    const resolvedAlias = resolveConceptChain(decoded.value, "area:research", "调研");
+    expect(resolvedAlias.kind).toBe("resolved");
+    if (resolvedAlias.kind === "resolved") expect(resolvedAlias.pathSegments).toEqual(["研究"]);
+
+    const resolvedDeprecated = resolveConceptChain(decoded.value, "area:research", "old-notes");
+    expect(resolvedDeprecated.kind).toBe("resolved");
+    if (resolvedDeprecated.kind === "resolved") {
+      expect(resolvedDeprecated.concept.id).toBe("research");
+      expect(resolvedDeprecated.replacedFrom).toBe("old-notes");
+    }
+
+    const nested = resolveConceptChain(decoded.value, "area:research", "研究/papers");
+    expect(nested.kind).toBe("resolved");
+    if (nested.kind === "resolved") expect(nested.concept.id).toBe("papers");
+
+    expect(resolveConceptByDirPath(decoded.value, "area:research", "研究/论文")?.id).toBe("papers");
+    expect(ownerVisibility(decoded.value, "project:secret")).toBe("private");
+    expect(canShareAcrossOwners(decoded.value, "resource:handbooks", "project:alpha")).toBe(true);
+    expect(canShareAcrossOwners(decoded.value, "resource:handbooks", "project:secret")).toBe(false);
+    expect(isExceptionPath(decoded.value, "area:旧中文区域", "legacy/docs/file.pdf")).toBe(true);
+    expect(isExceptionPath(decoded.value, "area:旧中文区域", "other/file.pdf")).toBe(false);
+  });
+
+  test("rejects invalid rules, cross-owner concepts, deprecated targets, and bad visibility", () => {
+    const basePolicy = valid([
+      concept({ id: "active-a", owner: "project:alpha", segment: "a" }),
+      concept({ id: "dep-a", owner: "project:alpha", segment: "dep", status: "deprecated", replacement_id: null }),
+    ]);
+    expect(codes({ ...basePolicy, defaults: { governance: "manual", dedupe: "magic" } })).toContain("filehub.policy.defaults.dedupe.invalid");
+    expect(codes({ ...basePolicy, authorization: { governance_writer: null, allow_new_subcategories: "yes", owner_visibility: { "project:alpha": "topsecret" } } }))
+      .toEqual(expect.arrayContaining(["filehub.policy.authorization.allow-new.invalid", "filehub.policy.authorization.visibility.invalid"]));
+    expect(codes({
+      ...basePolicy,
+      rules: [
+        { id: "r1", owner: "project:alpha", concept_id: "dep-a", priority: 0, confirmed: "yes", match: {} },
+        { id: "r1", owner: "project:beta", concept_id: "active-a", priority: 1, confirmed: true, match: { extensions: ["pdf"] } },
+      ],
+    })).toEqual(expect.arrayContaining([
+      "filehub.policy.rule.concept.deprecated",
+      "filehub.policy.rule.priority.invalid",
+      "filehub.policy.rule.confirmed.invalid",
+      "filehub.policy.rule.match.empty",
+      "filehub.policy.rule.id.duplicate",
+      "filehub.policy.rule.concept.owner",
+      "filehub.policy.rule.match.invalid",
+    ]));
+  });
 });
