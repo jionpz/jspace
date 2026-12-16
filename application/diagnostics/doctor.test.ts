@@ -4,9 +4,10 @@
 // is stubbed (the real one spawns the platform scheduler — never in tests).
 // Run: bun test application/workspace/doctor.test.ts
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ACTIVITY_SCAN_BUDGET } from "./checks/shared.ts";
 import { doctorCommandRun, doctorWorkbench, type CronHealthDeps, type CronLike } from "./doctor.ts";
 import { writeJournal } from "../ingest/journal.ts";
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
@@ -35,7 +36,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
-  // Explicit cap: the budget test below creates ~36k files, and the default 5s
+  // Explicit cap: the budget test creates ~20k files, and the default 5s
   // hook timeout is too tight to delete that tree on a loaded/shared runner
   // (observed one flake on Linux; Windows FS is slower still). Still fails if
   // cleanup genuinely hangs — this only raises the ceiling.
@@ -1008,25 +1009,37 @@ test("many format-named directories stay silent (no name-based taxonomy)", () =>
 });
 
 test("an exhausted scan budget is reported instead of guessing at staleness", () => {
-  const fh = withFilehub([]);
-  const t = new Date(Date.now() - 200 * 86_400_000);
-  // each project is genuinely stale, so every walk runs to the end and drains
-  // the shared budget — the run must stop and say so, not fabricate verdicts.
-  for (let i = 0; i < 6; i++) {
-    const p = join(fh, "projects", `big${i}`);
-    for (let j = 0; j < 6000; j++) {
-      const d = join(p, `s${j % 3}`);
-      mkdirSync(d, { recursive: true });
-      const f = join(d, `f${j}.md`);
-      writeFileSync(f, "x");
-      utimesSync(f, t, t);
+  const projectsDir = join(withFilehub([]), "projects");
+  for (const name of ["alpha", "beta", "gamma", "delta"]) {
+    mkdirSync(join(projectsDir, name, "docs"), { recursive: true });
+  }
+  // Use the filesystem's enumeration order instead of assuming it sorts names.
+  const order = readdirSync(projectsDir);
+  expect(order).toHaveLength(4);
+  // The first two projects leave two entries: enough for the third "docs"
+  // directory and one old file, not enough to finish it or visit project four.
+  const firstEntries = Math.floor((ACTIVITY_SCAN_BUDGET - 2) / 2);
+  const filesPerProject = [firstEntries - 1, ACTIVITY_SCAN_BUDGET - firstEntries - 3, 2, 3];
+  const oldTime = new Date(Date.now() - 200 * 86_400_000);
+  for (const [i, name] of order.entries()) {
+    const dir = join(projectsDir, name, "docs");
+    for (let j = 0; j < filesPerProject[i]!; j++) {
+      const file = join(dir, `f${j}.md`);
+      writeFileSync(file, "x");
+      utimesSync(file, oldTime, oldTime);
     }
   }
-  const diags = (doctorWorkbench(root, stubDeps()).data as { diagnostics: { code: string; message: string }[] }).diagnostics;
-  const trunc = diags.find((d) => d.code === "filehub.scan_truncated");
-  expect(trunc).toBeDefined();
-  expect(trunc!.message).toContain("budget");
-  expect(trunc!.message).toContain("not checked");
+
+  const result = doctorWorkbench(root, stubDeps());
+  const { diagnostics } = result.data as { diagnostics: { code: string; path: string; message: string; severity: string }[] };
+  const trunc = diagnostics.find((d) => d.code === "filehub.scan_truncated");
+  expect(trunc?.severity).toBe("info");
+  expect(trunc?.message).toContain(`${ACTIVITY_SCAN_BUDGET}-entry budget`);
+  expect(trunc?.message).toContain("3/4 checked; remaining were not checked");
+  expect(diagnostics.filter((d) => d.code === "filehub.project_stale").map((d) => d.path)).toEqual(
+    order.slice(0, 2).map((name) => `filehub.projects.${name}`),
+  );
+  expect(result.exitCode ?? 0).toBe(0);
 }, 120_000);
 
 // ---- agentsmd.stale_outside_block: pre-block-era template residue ----------
