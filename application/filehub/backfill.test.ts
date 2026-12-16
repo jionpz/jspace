@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ASSET_NAV_START, parseOwnerIndex } from "./index-parse.ts";
+import { ASSET_NAV_END, ASSET_NAV_START, parseOwnerIndex } from "./index-parse.ts";
 import {
   authorizeFilehubPlan,
   buildFilehubBackfillPlan,
@@ -364,7 +364,7 @@ test("FH-C03 end-to-end mixed history: read-only recovery -> preview -> scoped a
   // Zero GBrain log pages created for the 5 periodic daily logs!
   expect([...gb.pages.keys()].some((k) => k.includes("daily-logs") || k.includes("2026-12-0"))).toBe(false);
 
-  // Recover GBrain timeout and re-run idempotently: spec enriches + refreshes ASSET-NAV; bundle/support_paths replay without side effects
+  // Recover GBrain timeout and re-run idempotently: spec enriches; bundle/support_paths replay without side effects.
   gb.setTransientFailSlug(null);
   const run2 = await applyFilehubPlan(wb, authorizedPlan.planId, gb.deps);
   const rMap2 = new Map(run2.results.map((r) => [r.itemId, r]));
@@ -372,15 +372,14 @@ test("FH-C03 end-to-end mixed history: read-only recovery -> preview -> scoped a
   expect(rMap2.get(toolkitItem.id)?.message).toContain("already committed");
   expect(rMap2.get(dailyLogItems[0]!.id)?.message).toContain("already committed");
 
-  // Verify spec physical file was NOT moved, GBrain metadata updated, and derived ASSET-NAV updated!
+  // Restricted batch updates the authoritative page without building an owner-wide projection.
   expect(existsSync(join(fh, "projects", "alpha", "2026-09-15-spec.pdf"))).toBe(true);
   const specPage = parseMarkdown(gb.pages.get("assets/alpha/spec")!.content);
   expect(specPage.fields.purpose).toBe("Core hardware & software architecture specification");
   expect(specPage.fields.produced_at).toBe("2026-09-15");
   expect(specPage.fields.evidence_status).toBe("user_stated");
   const alphaIdxText = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
-  expect(alphaIdxText).toContain(ASSET_NAV_START);
-  expect(alphaIdxText).toContain("Alpha Architecture Spec");
+  expect(alphaIdxText).not.toContain(ASSET_NAV_START);
   expect(parseOwnerIndex(readFileSync(join(fh, "areas", "ops", "index.md"), "utf-8")).supportPaths).toEqual(["daily-logs"]);
 
   // Full post-backfill audit check
@@ -405,4 +404,166 @@ test("FH-C03 end-to-end mixed history: read-only recovery -> preview -> scoped a
   expect(summary.excluded).toBeGreaterThanOrEqual(1); // PrivateVault
   expect(summary.needs_context).toBeGreaterThanOrEqual(1); // kickoff
   expect(summary.ambiguous_or_skipped).toBe(report.isolatedItemIds.length);
+});
+
+test("backfill exclusions govern reads and approval, not just displayed coverage", async () => {
+  const excludedOwner = "projects/secret";
+  const excludedAsset = "projects/alpha/sibling.pdf";
+  const excludedChild = "projects/alpha/toolkit/private/canary.txt";
+  const allowedAsset = "projects/alpha/good.md";
+  const index = (owner: string, rows: string[]) =>
+    writeFileSync(join(fh, owner, "index.md"), rows.join("\n") + "\n");
+  index(excludedOwner, ["| note.md | document | 2026-12-15 | `assets/secret/note` |"]);
+  index("projects/alpha", [
+    "| sibling.pdf | document | 2026-12-15 | `assets/alpha/sibling` |",
+    "| good.md | document | 2026-12-15 | `assets/alpha/good` |",
+    "",
+    ASSET_NAV_START,
+    "Externally reviewed navigation stays as-is.",
+    ASSET_NAV_END,
+  ]);
+  writeFileSync(join(fh, excludedOwner, "note.md"), "outside the approved owner set");
+  writeFileSync(join(fh, excludedAsset), "excluded indexed asset");
+  writeFileSync(join(fh, allowedAsset), "included indexed asset");
+  const toolkit = join(fh, "projects", "alpha", "toolkit");
+  mkdirSync(join(toolkit, "private"), { recursive: true });
+  writeFileSync(join(toolkit, "README.md"), "# Toolkit");
+  writeFileSync(join(toolkit, "tool.ts"), "export const tool = 1;");
+  writeFileSync(join(fh, excludedChild), "first excluded file content");
+
+  // Use both explicit and policy exclusions. None may be weakened by an
+  // annotation or by scanning an included parent directory as a bundle.
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(join(fh, ".jspace", "policy.json"), JSON.stringify({
+    schema_version: 1,
+    revision: 1,
+    scope: "filehub",
+    defaults: { governance: "manual", dedupe: "reference" },
+    authorization: { governance_writer: "test", allow_new_subcategories: false, owner_visibility: {} },
+    exceptions: [],
+    excluded_paths: [{ path: excludedChild, reason: "fixture exclusion", sensitive: true }],
+    concepts: [],
+  }));
+  const gb = makeFakeGbrain({
+    "assets/secret/note": { content: "---\nrel_path: projects/secret/note.md\n---\n", tags: ["asset"] },
+    "assets/alpha/sibling": { content: "---\nrel_path: projects/alpha/sibling.pdf\n---\n", tags: ["asset"] },
+    "assets/alpha/good": { content: "---\nrel_path: projects/alpha/good.md\n---\n", tags: ["asset"] },
+  });
+  const reads: string[] = [];
+  const deps = { ...gb.deps, getPage: async (slug: string) => {
+    reads.push(slug);
+    return gb.deps.getPage(slug);
+  } };
+  const run = () => buildFilehubBackfillPlan(deps, { root: fh, projects: [] }, {
+    excludedPaths: [excludedOwner, excludedAsset],
+    annotations: [excludedOwner + "/note.md", excludedAsset, allowedAsset].map((sourcePath) => ({
+      sourcePath,
+      context: { purpose: "A documented use", evidenceStatus: "user_stated" as const },
+    })),
+  });
+  const first = await run();
+  const approved = authorizeFilehubPlan(first.plan, { itemIds: first.lowRiskItemIds, approvedBy: "test" });
+  expect(approved.items.map((item) => item.sourcePath)).toEqual([allowedAsset]);
+  expect(first.excludedPaths.map((entry) => entry.path).sort()).toEqual([excludedOwner, excludedAsset, excludedChild].sort());
+  expect(first.plan.items.some((item) => item.sourcePath === "projects/alpha/toolkit" && item.action === "register_bundle")).toBe(false);
+  writeFileSync(join(fh, excludedChild), "only the excluded bytes have changed");
+  const second = await run();
+  expect(second.plan.items).toEqual(first.plan.items);
+  expect(new Set(reads)).toEqual(new Set(["assets/alpha/good"]));
+  expect(gb.putCount).toBe(0);
+
+  // Keep owner nav as-is on apply; a partial page set must neither reveal
+  // the excluded sibling nor overwrite the pre-existing full projection.
+  const ownerIndex = join(fh, "projects", "alpha", "index.md");
+  const before = readFileSync(ownerIndex, "utf-8");
+  reads.length = 0;
+  const tampered = { ...approved, kind: "backfill" as const };
+  saveFilehubPlan(wb, tampered);
+  const denied = await applyFilehubPlan(wb, tampered.planId, deps);
+  expect(denied.outcome).toBe("conflict");
+  expect(denied.staleReasons?.join(" ")).toContain("digest mismatch");
+  expect(reads).toEqual([]);
+
+  saveFilehubPlan(wb, approved);
+  const applied = await applyFilehubPlan(wb, approved.planId, deps);
+  expect(applied.outcome).toBe("committed");
+  expect(new Set(reads)).toEqual(new Set(["assets/alpha/good"]));
+  expect(readFileSync(ownerIndex, "utf-8")).toBe(before);
+  expect(gb.putCount).toBe(1);
+});
+
+test("narrow backfill uses the containing index without reading sibling or other owner pages", async () => {
+  const chosen = "projects/alpha/docs/good.md";
+  const sibling = "projects/alpha/docs-other/sibling.md";
+  for (const path of [chosen, sibling]) {
+    mkdirSync(join(fh, path, ".."), { recursive: true });
+    writeFileSync(join(fh, path), "synthetic content");
+  }
+  writeFileSync(join(fh, "projects", "alpha", "index.md"), [
+    "| docs/good.md | document | 2026-12-15 | `assets/alpha/good` |",
+    "| docs-other/sibling.md | document | 2026-12-15 | `assets/alpha/sibling` |",
+  ].join("\n"));
+  writeFileSync(join(fh, "projects", "secret", "private.md"), "synthetic");
+  writeFileSync(join(fh, "projects", "secret", "index.md"), "| private.md | document | 2026-12-15 | `assets/secret/outside` |\n");
+  const gb = makeFakeGbrain({
+    "assets/alpha/good": { content: "---\nrel_path: projects/alpha/docs/good.md\n---\n", tags: ["asset"] },
+    "assets/alpha/sibling": { content: "---\nrel_path: projects/alpha/docs-other/sibling.md\n---\n", tags: ["asset"] },
+    "assets/secret/outside": { content: "---\nrel_path: projects/secret/private.md\n---\n", tags: ["asset"] },
+  });
+  const reads: string[] = [];
+  const report = await buildFilehubBackfillPlan({
+    ...gb.deps,
+    getPage: async (slug) => { reads.push(slug); return gb.deps.getPage(slug); },
+  }, { root: fh, projects: [] }, {
+    scope: "projects/alpha/docs",
+    annotations: [chosen, sibling].map((sourcePath) => ({
+      sourcePath, context: { purpose: "Scope sanity check", evidenceStatus: "recorded_evidence" as const },
+    })),
+  });
+  expect(report.plan.items.map((item) => item.sourcePath)).toEqual([chosen]);
+  expect(report.lowRiskItemIds).toEqual([report.plan.items[0]!.id]);
+  expect(new Set(reads)).toEqual(new Set(["assets/alpha/good"]));
+  expect(report.coverage.memory.state).toBe("partial");
+  expect(gb.putCount).toBe(0);
+
+  const dst = "projects/alpha/docs/renamed.md";
+  const relocation = await buildFilehubBackfillPlan(gb.deps, { root: fh, projects: [] }, {
+    scope: "projects/alpha/docs",
+    annotations: [{ action: "relocate_asset", sourcePath: chosen, targetPath: dst }],
+  });
+  const item = relocation.plan.items.find((candidate) => candidate.action === "relocate_asset")!;
+  expect(item).toBeDefined();
+  saveFilehubPlan(wb, relocation.plan);
+  const result = await applyFilehubPlan(wb, relocation.plan.planId, gb.deps, { itemId: item.id });
+  expect(result.results[0]?.outcome).toBe("conflict");
+  expect(result.results[0]?.message).toContain("separate reviewed migration");
+  expect(existsSync(join(fh, chosen))).toBe(true);
+  expect(existsSync(join(fh, dst))).toBe(false);
+  expect(gb.putCount).toBe(0);
+});
+
+
+test("saved backfill previews require scoped batch approval or a deliberate single-item apply", async () => {
+  const path = "projects/alpha/unclassified.md";
+  const asset = join(fh, path);
+  writeFileSync(asset, "synthetic historical file");
+  const gb = makeFakeGbrain();
+  const report = await buildFilehubBackfillPlan(gb.deps, { root: fh, projects: [] });
+  const item = report.plan.items.find((candidate) => candidate.sourcePath === path)!;
+  expect(report.isolatedItemIds).toContain(item.id);
+  saveFilehubPlan(wb, report.plan);
+  const preview = await applyFilehubPlan(wb, report.plan.planId, gb.deps, { dryRun: true });
+  expect(preview.outcome).toBe("dry_run");
+  expect(gb.putCount).toBe(0);
+
+  const refused = await applyFilehubPlan(wb, report.plan.planId, gb.deps);
+  expect(refused.outcome).toBe("conflict");
+  expect(refused.staleReasons?.join(" ")).toContain("--item");
+  expect(gb.putCount).toBe(0);
+  expect(readFileSync(asset, "utf-8")).toBe("synthetic historical file");
+
+  const deliberate = await applyFilehubPlan(wb, report.plan.planId, gb.deps, { itemId: item.id });
+  expect(deliberate.outcome).toBe("committed");
+  expect(gb.putCount).toBe(1);
+  expect(readFileSync(asset, "utf-8")).toBe("synthetic historical file");
 });

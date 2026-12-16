@@ -26,6 +26,7 @@ import { stageEnvelope } from "../pending/envelope.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { localDate } from "../time.ts";
 import { applyFilehubPlan } from "./migrate.ts";
+import { filehubScopePrefix } from "./path-policy.ts";
 import { buildFilehubPlan, saveFilehubPlan } from "./plan.ts";
 import { readFilehubPolicy, writeFilehubPolicyCas } from "./policy.ts";
 import { filehubRefresh, filehubRefreshAll } from "./refresh.ts";
@@ -291,12 +292,14 @@ export async function runFilehubGovernanceCycle(
   }
 
   const reg = registrySnapshotFromWorkbench(wbRoot);
+  const readScopePrefix = filehubScopePrefix(opts.scope);
   const plan = await buildFilehubPlan(
     gbrain,
     { root: filehubRoot, projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) },
     {
       includeGovernanceRules: true,
       ...(opts.scope ? { scope: opts.scope } : {}),
+      ...(readScopePrefix ? { readScopePrefix } : {}),
       ...(opts.maxListRows !== undefined ? { maxListRows: opts.maxListRows } : {}),
       ...(opts.maxListPages !== undefined ? { maxListPages: opts.maxListPages } : {}),
       ...(opts.maxScanObjects !== undefined ? { maxScanObjects: opts.maxScanObjects } : {}),

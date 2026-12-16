@@ -108,6 +108,11 @@ export interface RelocateAssetOptions {
   hooks?: MigrationHooks;
 }
 
+interface InPlaceOptions {
+  dryRun?: boolean;
+  preserveOwnerNav?: boolean;
+}
+
 export interface RegisterInPlaceInput {
   sourceRelPath: string;
   slug?: string;
@@ -1099,7 +1104,7 @@ export async function registerUnindexedInPlace(
   fhRoot: string,
   gbrain: GbrainDeps,
   input: RegisterInPlaceInput,
-  opts: { dryRun?: boolean } = {},
+  opts: InPlaceOptions = {},
 ): Promise<MigrationOutcome> {
   return withIngestMutationLockAsync(wbRoot, async () => {
     const fhReal = resolveRealPath(fhRoot);
@@ -1198,7 +1203,9 @@ export async function registerUnindexedInPlace(
     const updatedIdx = ensureCurrentIndexRow(readFileSync(idxAbs, "utf-8"), rowLine, expectedRow);
     if (updatedIdx.changed) writeBytesAtomic(idxAbs, updatedIdx.content);
 
-    await safeRefreshOwnerNavForMigration(fhReal, [ownerInfo.ownerRootRel], gbrain);
+    if (!opts.preserveOwnerNav) {
+      await safeRefreshOwnerNavForMigration(fhReal, [ownerInfo.ownerRootRel], gbrain);
+    }
     const updatedIndexShas = collectTouchedIndexShas(fhReal, [idxRel]);
 
     const now = nextJournalTimestamp();
@@ -1244,7 +1251,7 @@ export async function enrichAssetContextInPlace(
   fhRoot: string,
   gbrain: GbrainDeps,
   input: EnrichContextInput,
-  opts: { dryRun?: boolean } = {},
+  opts: InPlaceOptions = {},
 ): Promise<MigrationOutcome> {
   return withIngestMutationLockAsync(wbRoot, async () => {
     const fhReal = resolveRealPath(fhRoot);
@@ -1341,7 +1348,9 @@ export async function enrichAssetContextInPlace(
       return { outcome: "partial", message: `gbrain readback failed after enrich for ${slug}` };
     }
 
-    await safeRefreshOwnerNavForMigration(fhReal, [ownerInfo.ownerRootRel], gbrain);
+    if (!opts.preserveOwnerNav) {
+      await safeRefreshOwnerNavForMigration(fhReal, [ownerInfo.ownerRootRel], gbrain);
+    }
     const updatedIndexShas = collectTouchedIndexShas(fhReal, [idxRel]);
 
     const now = nextJournalTimestamp();
@@ -1384,7 +1393,7 @@ export async function registerBundleInPlace(
   fhRoot: string,
   gbrain: GbrainDeps,
   input: RegisterBundleInPlaceInput,
-  opts: { dryRun?: boolean } = {},
+  opts: InPlaceOptions = {},
 ): Promise<MigrationOutcome> {
   return withIngestMutationLockAsync(wbRoot, async () => {
     const fhReal = resolveRealPath(fhRoot);
@@ -1543,7 +1552,9 @@ export async function registerBundleInPlace(
     });
     if (updatedIdx.changed) writeBytesAtomic(idxAbs, updatedIdx.content);
 
-    await safeRefreshOwnerNavForMigration(fhReal, [ownerInfo.ownerRootRel], gbrain);
+    if (!opts.preserveOwnerNav) {
+      await safeRefreshOwnerNavForMigration(fhReal, [ownerInfo.ownerRootRel], gbrain);
+    }
     const updatedIndexShas = collectTouchedIndexShas(fhReal, [idxRel]);
 
     const now = nextJournalTimestamp();
@@ -1799,6 +1810,16 @@ export async function applyFilehubPlan(
   const plan: FilehubGovernancePlanV1 = decoded.value;
 
   const backupCheck = checkBackupPreflight(opts);
+  if (plan.kind !== undefined && !plan.authorization && !opts.itemId && !opts.dryRun) {
+    return {
+      outcome: "conflict",
+      planId: plan.planId,
+      results: [],
+      staleReasons: ["backfill preview is not batch authorization; use a saved scoped approval or explicitly select one reviewed --item"],
+      backupStatus: backupCheck.status,
+      unverifiedBoundaries: [...UNVERIFIED_BOUNDARIES],
+    };
+  }
   if (!backupCheck.okForApply && !opts.dryRun) {
     return {
       outcome: "conflict",
@@ -1853,6 +1874,8 @@ export async function applyFilehubPlan(
   };
   const items = [...selected].sort((a, b) => actionRank(a.action) - actionRank(b.action));
   const backupRef = backupCheck.status.backupDir;
+  const preserveOwnerNav = plan.kind === "bounded_backfill";
+  const inPlaceOpts = { dryRun: opts.dryRun, preserveOwnerNav };
 
   const results: Array<{ itemId: string; action: FilehubPlanItem["action"]; outcome: string; message: string; journalId?: string }> = [];
   const pushOutcome = (
@@ -1871,6 +1894,15 @@ export async function applyFilehubPlan(
 
   for (const item of items) {
     try {
+      if (preserveOwnerNav && (item.action === "relocate_asset" || item.action === "merge_synonym_dir" || item.action === "relocate_concept")) {
+        results.push({
+          itemId: item.id,
+          action: item.action,
+          outcome: "conflict",
+          message: "bounded backfill cannot scan or rewrite references outside its inventory; use a separate reviewed migration",
+        });
+        continue;
+      }
       const authErr = validateItemAgainstPlanAuthorization(plan, item, {
         cleanupSource: opts.cleanupSource,
         allowCrossVisibility: opts.allowCrossVisibility,
@@ -1963,7 +1995,7 @@ export async function applyFilehubPlan(
             planId: plan.planId,
             itemId: item.id,
           },
-          { dryRun: opts.dryRun },
+          inPlaceOpts,
         );
         pushOutcome(item, res);
       } else if (item.action === "enrich_context") {
@@ -1988,7 +2020,7 @@ export async function applyFilehubPlan(
             planId: plan.planId,
             itemId: item.id,
           },
-          { dryRun: opts.dryRun },
+          inPlaceOpts,
         );
         pushOutcome(item, res);
       } else if (item.action === "register_bundle") {
@@ -2007,7 +2039,7 @@ export async function applyFilehubPlan(
             planId: plan.planId,
             itemId: item.id,
           },
-          { dryRun: opts.dryRun },
+          inPlaceOpts,
         );
         pushOutcome(item, res);
       } else if (item.action === "declare_support_path") {
@@ -2174,7 +2206,10 @@ export async function applyFilehubPlan(
     planId: plan.planId,
     results,
     backupStatus: backupCheck.status,
-    unverifiedBoundaries: [...UNVERIFIED_BOUNDARIES],
+    unverifiedBoundaries: [
+      ...UNVERIFIED_BOUNDARIES,
+      ...(preserveOwnerNav ? ["bounded recovery preserves existing owner navigation"] : []),
+    ],
   };
 }
 

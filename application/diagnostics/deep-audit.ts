@@ -10,7 +10,6 @@ import {
   canShareAcrossOwners,
   foldFilehubName,
   isExceptionPath,
-  matchExcludedPath,
   resolveFilehubConcept,
   type FilehubOwner,
   type FilehubPolicy,
@@ -29,7 +28,10 @@ import {
 import { mapLimit } from "../concurrency.ts";
 import { bundleMetadataFromFields, compareBundleTree, readBundleManifest, scanBundleTree } from "../filehub/bundle.ts";
 import { ASSET_NAV_START, isSupportPath, normalizeIndexRelPath, parseOwnerIndex, resolveOwnerIndexPath, type ParsedOwnerIndex } from "../filehub/index-parse.ts";
-import { isBundleMetadataPath, isRestrictedDir, isRestrictedPath } from "../filehub/path-policy.ts";
+import {
+  checkPathExcluded, filehubPathInScope, filehubPathIntersectsScope, filehubPlainPath, filehubTreeTouchesExcluded,
+  isBundleMetadataPath,
+} from "../filehub/path-policy.ts";
 import { refreshOwnerAssetNav } from "../filehub/refresh.ts";
 import { listPageInventory } from "../gbrain/page-inventory.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
@@ -58,6 +60,8 @@ export interface FilehubCheckOptions {
   includeGovernanceRules?: boolean;
   /** Minimum uncategorized files in owner root before `filehub.owner_root_pileup` is emitted (default 5). */
   ownerRootPileupThreshold?: number;
+  /** Limit backing reads, not just the findings shown, for historical recovery. */
+  readScopePrefix?: string;
 }
 export interface FilehubCheckReport {
   schema_version: 1; status: CheckStatus;
@@ -192,37 +196,6 @@ function classifyDirAgainstPolicy(
 
 const STANDARD_TOP_DIRS = new Set(["projects", "areas", "resources", "archive", "_inbox"]);
 
-function checkPathExcluded(
-  policy: FilehubPolicy | null,
-  opts: FilehubCheckOptions,
-  relPath: string,
-  isDir: boolean,
-): { kind: FilehubExcludedEntry["kind"]; reason: string } | null {
-  const norm = relPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (!norm) return null;
-  if (isDir ? isRestrictedDir(norm) : isRestrictedPath(norm)) {
-    return { kind: "sensitive", reason: "matches restricted/sensitive path policy" };
-  }
-  const byPolicy = matchExcludedPath(policy, norm);
-  if (byPolicy) {
-    return {
-      kind: byPolicy.sensitive ? "sensitive" : "policy_excluded",
-      reason: byPolicy.reason,
-    };
-  }
-  if (opts.excludedPaths?.length) {
-    const folded = foldFilehubName(norm);
-    const matched = opts.excludedPaths.find((raw) => {
-      const ex = foldFilehubName(raw.replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""));
-      return ex !== "" && (folded === ex || folded.startsWith(`${ex}/`));
-    });
-    if (matched !== undefined) {
-      return { kind: "policy_excluded", reason: `excluded via audit options (${matched})` };
-    }
-  }
-  return null;
-}
-
 function collectDiskAssets(
   rootReal: string,
   projects: readonly FilehubRegistryProject[] | null,
@@ -230,6 +203,8 @@ function collectDiskAssets(
   opts: FilehubCheckOptions,
 ) {
   const maxScanObjects = opts.maxScanObjects;
+  const inScope = (rel: string) => filehubPathInScope(rel, opts.readScopePrefix);
+  const intersectsScope = (rel: string) => filehubPathIntersectsScope(rel, opts.readScopePrefix);
   const ownerRoots = new Set<string>(projects?.map((p) => p.asset_rel_path.replace(/\\/g, "/").replace(/\/+$/, "")) ?? []);
   const diskFiles = new Set<string>(), unreadable: string[] = [];
   const ownerAssetFiles = new Map<string, number>();
@@ -255,12 +230,19 @@ function collectDiskAssets(
   };
   const validRoots = new Set<string>();
   for (const prefix of ["projects", "areas", "resources"] as const) {
+    if (!intersectsScope(prefix)) continue;
+    const excluded = checkPathExcluded(policy, opts, prefix, true);
+    if (excluded) {
+      if (existsSync(join(rootReal, prefix))) addExcluded({ path: prefix, coverage: "excluded", ...excluded });
+      domainState[prefix] = "excluded";
+      continue;
+    }
     const abs = join(rootReal, prefix);
     let rootStat: ReturnType<typeof lstatSync>;
     try { rootStat = lstatSync(abs); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && prefix === "resources") invalidResourcesRoot = true; continue; }
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
       if (prefix === "resources") { invalidResourcesRoot = true; domainState.resources = "partial"; }
-      else { validRoots.add(prefix); domainState[prefix] = "complete"; }
+      else domainState[prefix] = "partial";
       continue;
     }
     validRoots.add(prefix);
@@ -269,7 +251,7 @@ function collectDiskAssets(
       for (const n of readdirSync(abs)) {
         if (n.startsWith(".")) continue;
         const relOwner = `${prefix}/${n}`;
-        if (checkPathExcluded(policy, opts, relOwner, true)) continue;
+        if (!intersectsScope(relOwner) || checkPathExcluded(policy, opts, relOwner, true)) continue;
         try { const st = lstatSync(join(abs, n)); if (!st.isSymbolicLink() && st.isDirectory()) ownerRoots.add(relOwner); } catch { /* skip */ }
       }
     } catch { domainState[prefix] = "partial"; }
@@ -295,7 +277,7 @@ function collectDiskAssets(
       if (maxScanObjects !== undefined && scannedObjects >= maxScanObjects) { truncatedFiles = true; domainState[domainKey] = "partial"; break; }
       if (name.startsWith(".")) continue;
       const abs = join(absDir, name), rel = relative(rootReal, abs).replace(/\\/g, "/");
-      if (isBundleMetadataPath(rel)) continue;
+      if (!intersectsScope(rel) || isBundleMetadataPath(rel)) continue;
       visibleCount++;
       scannedObjects++;
       let st: ReturnType<typeof lstatSync>;
@@ -314,7 +296,7 @@ function collectDiskAssets(
         const nextOwner = ownerRootRel ?? (depth === 0 && domainKey !== "archive" ? rel : null);
         const nextDepth = ownerRootRel ? depth + 1 : 0;
         walkOwnerTree(abs, nextOwner, nextDepth, domainKey);
-      } else if (st.isFile() && name !== "index.md" && name !== "README.md" && !name.endsWith(".extract.md")) {
+      } else if (st.isFile() && inScope(rel) && name !== "index.md" && name !== "README.md" && !name.endsWith(".extract.md")) {
         if (domainKey === "archive") {
           archiveFiles++;
         } else {
@@ -351,7 +333,7 @@ function collectDiskAssets(
     unreadable.push(".");
   }
   for (const name of topEntries) {
-    if (name.startsWith(".")) continue;
+    if (name.startsWith(".") || !intersectsScope(name)) continue;
     scannedObjects++;
     if (STANDARD_TOP_DIRS.has(name) || name === "README.md") continue;
     const abs = join(rootReal, name);
@@ -408,7 +390,12 @@ function collectDiskAssets(
     walkOwnerTree(join(rootReal, dir), null, 0, dir);
   }
   const archiveAbs = join(rootReal, "archive");
-  try {
+  const archiveExcl = checkPathExcluded(policy, opts, "archive", true);
+  if (archiveExcl && intersectsScope("archive") && existsSync(archiveAbs)) {
+    addExcluded({ path: "archive", coverage: "excluded", ...archiveExcl });
+    domainState.archive = "excluded";
+  }
+  if (intersectsScope("archive") && !archiveExcl) try {
     const archiveSt = lstatSync(archiveAbs);
     if (archiveSt.isSymbolicLink() || !archiveSt.isDirectory()) {
       invalidArchiveRoot = true;
@@ -421,7 +408,12 @@ function collectDiskAssets(
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") { invalidArchiveRoot = true; domainState.archive = "partial"; }
   }
   const inboxAbs = join(rootReal, "_inbox");
-  try {
+  const inboxExcl = checkPathExcluded(policy, opts, "_inbox", true);
+  if (inboxExcl && intersectsScope("_inbox") && existsSync(inboxAbs)) {
+    addExcluded({ path: "_inbox", coverage: "excluded", ...inboxExcl });
+    domainState.inbox = "excluded";
+  }
+  if (intersectsScope("_inbox") && !inboxExcl) try {
     const inboxSt = lstatSync(inboxAbs);
     if (inboxSt.isSymbolicLink() || !inboxSt.isDirectory()) {
       invalidInboxRoot = true;
@@ -431,6 +423,10 @@ function collectDiskAssets(
       try {
         for (const name of readdirSync(inboxAbs)) {
           if (name.startsWith(".") || name === "README.md") continue;
+          const rel = `_inbox/${name}`;
+          if (!intersectsScope(rel)) continue;
+          const excluded = checkPathExcluded(policy, opts, rel, false);
+          if (excluded) { addExcluded({ path: rel, coverage: "excluded", ...excluded }); continue; }
           const abs = join(inboxAbs, name);
           let st: ReturnType<typeof lstatSync>;
           try { st = lstatSync(abs); } catch { unreadable.push(`_inbox/${name}`); domainState.inbox = "partial"; continue; }
@@ -445,8 +441,10 @@ function collectDiskAssets(
 
   for (const ownerRootRel of [...ownerRoots].sort()) {
     if (invalidResourcesRoot && isResourcesPath(ownerRootRel)) continue;
-    if (checkPathExcluded(policy, opts, ownerRootRel, true)) continue;
-    const indexRel = `${ownerRootRel}/index.md`, check = safeConfinedFile(rootReal, indexRel);
+    if (!intersectsScope(ownerRootRel) || checkPathExcluded(policy, opts, ownerRootRel, true)) continue;
+    const indexRel = `${ownerRootRel}/index.md`;
+    if (checkPathExcluded(policy, opts, indexRel, false) || !filehubPlainPath(rootReal, indexRel)) continue;
+    const check = safeConfinedFile(rootReal, indexRel);
     if (!check.ok) continue;
     try {
       const rawContent = readFileSync(check.abs, "utf-8");
@@ -474,14 +472,26 @@ function collectDiskAssets(
   };
 }
 
-function verifyBundleAgainstRoot(rootReal: string, manifestRel: string, invalidResourcesRoot: boolean, expAgg?: string, expManSha?: string): { ok: true; memberPaths: string[] } | { ok: false; detail: string } {
+function verifyBundleAgainstRoot(
+  rootReal: string,
+  manifestRel: string,
+  invalidResourcesRoot: boolean,
+  expAgg: string,
+  expManSha: string,
+  canRead: (rel: string, tree: boolean) => boolean,
+): { ok: true; memberPaths: string[] } | { ok: false; detail: string; excluded?: true } {
+  if (!canRead(manifestRel, false)) return { ok: false, excluded: true, detail: "manifest outside audit read boundary" };
+  if (!filehubPlainPath(rootReal, manifestRel)) return { ok: false, detail: "bundle manifest is missing or linked" };
   if (invalidResourcesRoot && isResourcesPath(manifestRel)) return { ok: false, detail: `bundle manifest ${manifestRel}: resources root is invalid` };
   const read = readBundleManifest(rootReal, manifestRel);
   if (read.state !== "ok" || !read.manifest) return { ok: false, detail: `bundle manifest ${manifestRel}: ${read.detail ?? read.state}` };
   if (invalidResourcesRoot && isResourcesPath(read.manifest.rootRelPath)) return { ok: false, detail: `bundle tree ${read.manifest.rootRelPath}: resources root is invalid` };
   if (expManSha && read.manifestSha256 !== expManSha) return { ok: false, detail: `bundle manifest sha256 mismatch for ${manifestRel}` };
   if (expAgg && read.manifest.aggregateSha256 !== expAgg) return { ok: false, detail: `bundle aggregate sha256 mismatch for ${manifestRel}` };
-  const scan = scanBundleTree(resolve(rootReal, read.manifest.rootRelPath));
+  if (!canRead(read.manifest.rootRelPath, true)) return { ok: false, excluded: true, detail: "bundle outside audit read boundary" };
+  const rootAbs = filehubPlainPath(rootReal, read.manifest.rootRelPath);
+  if (!rootAbs) return { ok: false, detail: "bundle root is missing or linked" };
+  const scan = scanBundleTree(rootAbs);
   if (scan.state !== "ok") return { ok: false, detail: `bundle tree ${read.manifest.rootRelPath}: ${scan.detail ?? scan.code ?? "error"}` };
   if (expAgg && (scan.aggregateSha256 ?? read.manifest.aggregateSha256) !== expAgg) return { ok: false, detail: `bundle member sha256 mismatch for ${read.manifest.rootRelPath}` };
   const diff = compareBundleTree(read.manifest, scan);
@@ -543,19 +553,38 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
     }
   }
 
-  const inv = await listPageInventory(gbrain, {
-    limit: opts.pageLimit ?? PAGE_LIMIT,
-    maxPages: opts.maxListPages ?? MAX_PAGES,
-    maxRows: opts.maxListRows ?? MAX_ROWS,
-    ...(opts.cursor !== undefined ? { cursor: opts.cursor } : {}),
-  });
-  if (inv.error !== undefined || !inv.complete) findings.push({ code: "memory.pages.partial", severity: "unknown", message: inv.error ?? "gbrain page inventory incomplete" });
+  const canRead = (rel: string, isDir = false): boolean =>
+    filehubPathInScope(rel, opts.readScopePrefix) && !checkPathExcluded(policyVal, opts, rel, isDir);
+  // By definition an orphan page has no trusted index path. In a bounded
+  // audit its body cannot be fetched just to guess which owner it belongs to.
+  const bounded = Boolean(opts.readScopePrefix || opts.excludedPaths?.length || policyVal?.excluded_paths?.length || excludedPaths.length);
+  const boundedSlugs = bounded
+    ? [...new Set(owners.flatMap((owner) =>
+        [...owner.parsed.current, ...owner.parsed.history]
+          .filter((row) => canRead(resolveOwnerIndexPath(owner.ownerRootRel, row.path)))
+          .map((row) => row.slug),
+      ))].slice(0, opts.maxListRows ?? MAX_ROWS)
+    : undefined;
+  const listed = boundedSlugs === undefined
+    ? await listPageInventory(gbrain, {
+        limit: opts.pageLimit ?? PAGE_LIMIT,
+        maxPages: opts.maxListPages ?? MAX_PAGES,
+        maxRows: opts.maxListRows ?? MAX_ROWS,
+        ...(opts.cursor !== undefined ? { cursor: opts.cursor } : {}),
+      })
+    : undefined;
+  const inv = listed ?? { rows: (boundedSlugs ?? []).map((slug) => ({ slug })), complete: false, error: undefined, nextCursor: undefined };
+  if (inv.error !== undefined || (!bounded && !inv.complete)) findings.push({ code: "memory.pages.partial", severity: "unknown", message: inv.error ?? "gbrain page inventory incomplete" });
 
+  const requestedSlugs = new Set(inv.rows.filter((row) => row.slug.startsWith("assets/")).map((row) => row.slug));
   const pageCache = new Map<string, GbrainPage>();
-  let pageReadFailed = false;
-  for (const { slug, res } of await mapLimit(inv.rows.filter((r) => r.slug.startsWith("assets/")), CONCURRENCY, async (r) => ({ slug: r.slug, res: await gbrain.getPage(r.slug) }))) {
-    if (res.ok) pageCache.set(slug, res.page); else if (res.code !== "not_found") pageReadFailed = true;
+  let pageReadFailed = false, pageResponded = false;
+  for (const { slug, res } of await mapLimit([...requestedSlugs], CONCURRENCY, async (slug) => ({ slug, res: await gbrain.getPage(slug) }))) {
+    if (res.ok) pageCache.set(slug, res.page);
+    if (res.ok || res.code === "not_found") pageResponded = true;
+    else pageReadFailed = true;
   }
+  const memoryUnavailable = inv.error !== undefined || (bounded && pageReadFailed && !pageResponded);
   const activeAssetPages = new Map<string, GbrainPage>();
   for (const [slug, page] of pageCache) {
     if (classifyMemoryPage(slug, uniqueTags([...page.tags, ...parseMemoryMarkdown(page.content).tags])) === "canonical") activeAssetPages.set(slug, page);
@@ -580,8 +609,9 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
   for (const owner of owners) {
     for (const iss of owner.parsed.issues) findings.push({ code: `index.${iss.code}`, severity: "warning", path: `${owner.indexRel}:${iss.line}`, message: iss.message });
     for (const row of owner.parsed.current) {
-      indexRowCount++;
       const rel = resolveOwnerIndexPath(owner.ownerRootRel, row.path);
+      if (!canRead(rel)) continue;
+      indexRowCount++;
       indexedPaths.add(rel); indexedSlugs.add(row.slug); currentSlugs.add(row.slug);
       const diskCheck = invalidResourcesRoot && isResourcesPath(rel)
         ? { ok: false as const, reason: "resources root is invalid" }
@@ -589,7 +619,8 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       if (!diskCheck.ok) findings.push({ code: "asset.file_missing", severity: "error", path: rel, slug: row.slug, message: `indexed asset ${rel} missing/invalid (${diskCheck.reason})` });
 
       let page = pageCache.get(row.slug);
-      if (!page && !inv.complete) {
+      if (bounded && !requestedSlugs.has(row.slug)) continue;
+      if (!page && !inv.complete && !bounded) {
         const direct = await gbrain.getPage(row.slug);
         if (direct.ok) { page = direct.page; pageCache.set(row.slug, page); }
       }
@@ -624,16 +655,21 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
         const bm = bundleMetadataFromFields(parsed.fields);
         if (!bm.ok) findings.push({ code: "bundle.metadata_invalid", severity: "error", slug: row.slug, message: bm.detail });
         else {
-          const chk = verifyBundleAgainstRoot(rootReal, bm.metadata.bundleManifest, invalidResourcesRoot, bm.metadata.bundleSha256, bm.metadata.bundleManifestSha256);
-          if (!chk.ok) findings.push({ code: "bundle.verify_failed", severity: "error", slug: row.slug, message: chk.detail });
-          else {
+          const chk = verifyBundleAgainstRoot(
+            rootReal, bm.metadata.bundleManifest, invalidResourcesRoot, bm.metadata.bundleSha256, bm.metadata.bundleManifestSha256,
+            (rel, tree) => canRead(rel, tree) && (!tree || !filehubTreeTouchesExcluded(policyVal, opts, rel)),
+          );
+          if (!chk.ok) {
+            if (chk.excluded) continue;
+            findings.push({ code: "bundle.verify_failed", severity: "error", slug: row.slug, message: chk.detail });
+          } else {
             verifiedBundles++;
             verifiedBundleRoots.add(bm.metadata.bundleRoot);
             verifiedBundleAggregates.set(row.slug, bm.metadata.bundleSha256);
             for (const mp of chk.memberPaths) indexedPaths.add(mp);
           }
         }
-      } else if (diskCheck.ok) {
+      } else if (diskCheck.ok && filehubPlainPath(rootReal, rel)) {
         const diskSha = sha256File(diskCheck.abs);
         if (parsed.fields.source_sha256 && diskSha !== parsed.fields.source_sha256) {
           findings.push({ code: "asset.sha256_mismatch", severity: "warning", path: rel, slug: row.slug, message: `source_sha256 mismatch for ${rel}` });
@@ -646,9 +682,10 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
     }
     for (const h of owner.parsed.history) {
       const hRel = resolveOwnerIndexPath(owner.ownerRootRel, h.path);
+      if (!canRead(hRel)) continue;
       indexedPaths.add(hRel);
       let histPage = pageCache.get(h.slug);
-      if (!histPage && !inv.complete) {
+      if (!histPage && !inv.complete && !bounded) {
         const direct = await gbrain.getPage(h.slug);
         if (direct.ok) { histPage = direct.page; pageCache.set(h.slug, histPage); }
       }
@@ -669,6 +706,7 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       if (ref.kind !== "relative") continue;
       const targetNoAnchor = ref.target.split("#")[0] ?? "";
       const refRel = posix.normalize(posix.join(owner.ownerRootRel, targetNoAnchor));
+      if (!canRead(refRel)) continue;
       const diskCheck = invalidResourcesRoot && isResourcesPath(refRel)
         ? { ok: false as const, reason: "resources root is invalid" }
         : safeConfinedFile(rootReal, refRel);
@@ -684,7 +722,7 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       }
       if (ref.digest) {
         if (ref.digest.algorithm === "sha256") {
-          if (sha256File(diskCheck.abs) !== ref.digest.value) {
+          if (filehubPlainPath(rootReal, refRel) && sha256File(diskCheck.abs) !== ref.digest.value) {
             findings.push({
               code: "asset.reference_digest_mismatch",
               severity: "warning",
@@ -721,7 +759,7 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       continue;
     }
     let oldPage = pageCache.get(item.supersedes);
-    if (!oldPage && !inv.complete) {
+    if (!oldPage && !inv.complete && !bounded) {
       const direct = await gbrain.getPage(item.supersedes);
       if (direct.ok) {
         oldPage = direct.page;
@@ -872,7 +910,10 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
   if (opts.includeGovernanceRules) {
     if (inv.error === undefined && !pageReadFailed) {
       for (const owner of owners) {
-        if (owner.parsed.current.length + owner.parsed.history.length === 0) continue;
+        const rows = [...owner.parsed.current, ...owner.parsed.history];
+        if (rows.length === 0 || (bounded && rows.some((row) =>
+          !canRead(resolveOwnerIndexPath(owner.ownerRootRel, row.path)) || !requestedSlugs.has(row.slug),
+        ))) continue;
         const hasNavBlock = owner.rawContent.includes(ASSET_NAV_START);
         const hasContextEnrichedRow = ownerHasContextEnriched.get(owner.ownerRootRel) === true;
         if (!hasNavBlock && !hasContextEnrichedRow) continue;
@@ -900,7 +941,7 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       const prefix = `${owner.ownerRootRel}/`;
       const directRootFiles = new Set<string>();
       const considerDirect = (relPath: string) => {
-        if (!relPath.startsWith(prefix)) return;
+        if (!relPath.startsWith(prefix) || !canRead(relPath)) return;
         const withinOwner = relPath.slice(prefix.length);
         if (!withinOwner || withinOwner.includes("/")) return;
         if (withinOwner === "index.md" || withinOwner === "README.md") return;
@@ -957,8 +998,9 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       },
       registry: registryState,
       memory: {
-        state: inv.error ? "unknown" : inv.complete && !pageReadFailed ? "complete" : "partial",
-        ...(inv.error ? { detail: inv.error } : {}),
+        state: memoryUnavailable ? "unknown" : inv.complete && !pageReadFailed ? "complete" : "partial",
+        ...(inv.error ? { detail: inv.error } : memoryUnavailable ? { detail: "included index pages could not be read" }
+          : bounded ? { detail: "restricted to included index pages; orphan page audit skipped" } : {}),
         scanned_rows: inv.rows.length,
         active_asset_pages: activeAssetPages.size,
         ...(inv.nextCursor !== undefined ? { nextCursor: inv.nextCursor } : {}),

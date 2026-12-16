@@ -695,3 +695,44 @@ test("FH-C04 incremental audit detects placeholder context, version mismatch, ow
   });
   expect(readFileSync(join(fh, "projects", "acme", "index.md"), "utf-8")).toBe(idxAfterDaily1);
 });
+
+test("daily governance preserves navigation for a partially excluded owner and does not read history or pages outside scope", async () => {
+  seedPolicy({
+    excluded_paths: [{ path: "projects/acme/private", reason: "fixture boundary", sensitive: true }],
+  });
+  writeAsset("projects/acme/specs/allowed.md", "visible");
+  writeAsset("projects/acme/private/current.md", "excluded");
+  writeAsset("projects/acme/private/history.md", "excluded history");
+  writeAsset("projects/other/unrelated.md", "out of scope");
+  writeAsset("projects/other/index.md", "| unrelated.md | document | 2026-12-10 | `assets/other/unrelated` |\n");
+  const index = [
+    "# Acme",
+    "| specs/allowed.md | document | 2026-12-15 | `assets/acme/allowed` |",
+    "| private/current.md | document | 2026-12-15 | `assets/acme/excluded` |",
+    "<!-- JSPACE:ASSET-HISTORY:START -->",
+    "- [Historic](private/history.md) `assets/acme/history`",
+    "<!-- JSPACE:ASSET-HISTORY:END -->",
+    ASSET_NAV_START,
+    "> previously reviewed projection",
+    "<!-- JSPACE:ASSET-NAV:END -->",
+    "",
+  ].join("\n");
+  writeAsset("projects/acme/index.md", index);
+  const page = (path: string, extra = "") => ({
+    content: `---\nrel_path: ${path}\ntype: asset\npurpose: Read approved path only\nproduced_at: 2026-12-15\nevidence_status: user_stated\ntags: [asset]\n---\n# A fixture\n${extra}\n`,
+  });
+  const gb = makeFakeGbrain({
+    "assets/acme/allowed": page("projects/acme/specs/allowed.md", "Supersedes: [[assets/acme/history]]"),
+    "assets/acme/excluded": page("projects/acme/private/current.md"),
+    "assets/acme/history": page("projects/acme/private/history.md"),
+    "assets/other/unrelated": page("projects/other/unrelated.md"),
+  });
+  const reads: string[] = [];
+  const result = await runFilehubGovernanceCycle(wb, {
+    ...gb.deps,
+    getPage: async (slug) => { reads.push(slug); return gb.deps.getPage(slug); },
+  }, { cadence: "daily", scope: "project:acme", nowDate: "2026-12-16", nowIso: "2026-12-16T09:00:00Z" });
+  expect(result.exitCode ?? 0).toBe(0);
+  expect(new Set(reads)).toEqual(new Set(["assets/acme/allowed"]));
+  expect(readFileSync(join(fh, "projects", "acme", "index.md"), "utf-8")).toBe(index);
+});

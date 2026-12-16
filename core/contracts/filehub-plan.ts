@@ -150,6 +150,8 @@ export interface FilehubPlanAuthorization {
 
 export interface FilehubGovernancePlanV1 {
   schema_version: 1;
+  /** A historical preview is not, by itself, batch authorization. */
+  kind?: "backfill" | "bounded_backfill";
   planId: string;
   generatedAt: string;
   scope: string;
@@ -163,7 +165,7 @@ export interface FilehubGovernancePlanV1 {
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const PLAN_FIELDS = [
   "schema_version", "planId", "generatedAt", "scope", "policyRevision",
-  "status", "coverage", "items", "authorization",
+  "status", "coverage", "items", "authorization", "kind",
 ] as const;
 const ITEM_FIELDS = [
   "id", "action", "owner", "findingCode", "confidence", "risk",
@@ -467,6 +469,9 @@ export function decodeFilehubGovernancePlan(input: unknown): DecodeResult<Filehu
   const scope = readRequiredString(input, "scope", "filehub.plan", "filehub.plan.scope.invalid", issues);
   const policyRevision = readNullableRevision(input.policyRevision, "filehub.plan.policyRevision", issues);
   const status = readEnum(issues, "filehub.plan.status.invalid", "filehub.plan.status", input.status, CHECK_STATUSES);
+  const kind = input.kind === undefined
+    ? undefined
+    : readEnum(issues, "filehub.plan.kind.invalid", "filehub.plan.kind", input.kind, ["backfill", "bounded_backfill"] as const);
 
   if (!isRecord(input.coverage) || !isRecord(input.coverage.files) || !isRecord(input.coverage.registry) || !isRecord(input.coverage.memory)) {
     issues.add("filehub.plan.coverage.invalid", "filehub.plan.coverage", "coverage must contain files, registry, and memory objects");
@@ -489,6 +494,7 @@ export function decodeFilehubGovernancePlan(input: unknown): DecodeResult<Filehu
   }
   return success({
     schema_version: 1,
+    ...(kind !== undefined ? { kind } : {}),
     planId,
     generatedAt,
     scope,
@@ -527,10 +533,11 @@ function pathMatchesAllowed(relPath: string, allowedPaths: readonly string[]): b
 
 /** Deterministic SHA-256 over immutable plan content and its one-time authorization boundary. */
 export function computeFilehubPlanDigest(
-  plan: Pick<FilehubGovernancePlanV1, "planId" | "scope" | "policyRevision" | "items">,
+  plan: Pick<FilehubGovernancePlanV1, "planId" | "scope" | "policyRevision" | "items" | "kind">,
   authScope: Omit<FilehubPlanAuthorization, "planDigest" | "approvedBy" | "approvedAt">,
 ): string {
   const canonical = JSON.stringify({
+    ...(plan.kind !== undefined ? { kind: plan.kind } : {}),
     planId: plan.planId,
     scope: plan.scope,
     policyRevision: plan.policyRevision,
@@ -550,7 +557,7 @@ export function computeFilehubPlanDigest(
 
 /** Build a tamper-evident scoped authorization block for an immutable governance plan. */
 export function createFilehubPlanAuthorization(
-  plan: Pick<FilehubGovernancePlanV1, "planId" | "scope" | "policyRevision" | "items">,
+  plan: Pick<FilehubGovernancePlanV1, "planId" | "scope" | "policyRevision" | "items" | "kind">,
   spec: Omit<FilehubPlanAuthorization, "planDigest" | "policyRevision"> & { policyRevision?: number | null },
 ): FilehubPlanAuthorization {
   const authScope: Omit<FilehubPlanAuthorization, "planDigest" | "approvedBy" | "approvedAt"> = {
