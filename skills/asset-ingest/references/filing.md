@@ -19,6 +19,7 @@
 ## 3. Owner `index.md` 与历史/引用块
 
 - 当前资产登记于 `index.md` 主表（`| 文件 | 类型 | 日期 | gbrain slug |`）；支持型脚手架（不单独建 gbrain 页）可列在 `support_paths:`。
+- `index.md` 可包含只读派生的 `<!-- JSPACE:ASSET-NAV:START -->…<!-- JSPACE:ASSET-NAV:END -->` 块，按业务事项展示可读标题、用途、产出/入库日期、来源与版本关系，供 Finder/Obsidian 直接浏览；权威业务语义仍唯一存于 GBrain 资产页。`jspace add`、`jspace project filehub refresh` 与 `jspace doctor --fix` 在 GBrain 可用时同步更新该块，GBrain 离线时保留已有导航原样不清空。
 - 退场资产移入 `<!-- JSPACE:ASSET-HISTORY:START -->` 块并配 `status:superseded|deprecated|archived`；跨项目外部借鉴放入 `<!-- JSPACE:ASSET-REFERENCES:START -->`，不混入当前拥有表。
 - 阻塞或 `sourcePolicy: retain` 的源件仍留 `_inbox/`，已提交项由 `jspace project inbox status` 标记 `archived/source_retained`（不可重入 `begin/block/retry`，待用户常规清理）。
 
@@ -31,7 +32,8 @@ FileHub 可选在 `<filehub>/.jspace/policy.json` 声明治理约定。该文件
 政策驱动分类与单资产多引用（`jspace add`）：
 - 优先级：硬约束/授权 > 用户 `--target` / `--category` > `rules` 中已确认（`confirmed: true`）且同范围的最高优先级规则 > 已有概念/别名（`--candidate`）> owner 根目录。同级冲突、歧义、未批准子目录或 `defaults.governance: "paused"` 自动分类均会显式阻塞（退出码 1），不建空目录。
 - `defaults.dedupe` 为 `"reference"` 时，同内容、同授权可见性（`authorization.owner_visibility`：`private` / `work` / `shared`）的跨 owner 复用会在目标 `index.md` 的 `ASSET-REFERENCES` 块登记引用，不复制原件；传 `--slug` 或 `--no-reuse` 可显式保留独立副本。
-- 可用选项：`--category <NAME>`、`--topic <TOPIC>`（可重复）、`--candidate <NAME>`（可重复）、`--no-reuse`。
+- 可用选项：`--category <NAME>`、`--topic <TOPIC>`（可重复）、`--candidate <NAME>`（可重复）、`--workstream <NAME>`（复用匹配概念或作事项标签）、`--no-reuse`。
+- 稳定业务事项直接映射为 `.jspace/policy.json` 的 `concepts`（不另建平行政体分类层）：可用 `jspace project filehub concept list` 查现有概念，用 `jspace project filehub concept add --init-policy`（或 CAS）复用优先地引导新建；无 `policy.json` 时允许安全回退到 `owner_root` 并显式标出降级原因，缺失上下文只作为审计发现而不进入 GBrain 写失败 `pending` 队列。
 
 下面是可复制的 JSON 样例。`scope` 固定为 `filehub`；概念命名在同一 `owner` 与 `parent_id` 下唯一，`label`/`aliases` 是人读标签，`segment` 是单独指定的一个物理目录名，标签不会自动变成目录段；`child_axis` 描述允许子概念按何种维度组织。`defaults.governance: manual` 表示由人工管理治理决策。`governance_writer` 只是逻辑 writer 声明，不代表 CLI 会鉴权该身份。
 

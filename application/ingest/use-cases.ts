@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { bundleMemberPathIssue } from "../../core/contracts/asset-bundle.ts";
+import { validateAssetEvidenceStatus, validateProducedAt, validateSupersedesSlug } from "../../core/contracts/asset-context.ts";
 import type { GbrainContentOrigin, GbrainDeps, GbrainErrorCode } from "../../core/contracts/gbrain.ts";
 import type { IngestBundleGbrainEvidence, IngestGbrainEvidence, IngestIndexEvidence, IngestJournal, IngestOwnerKind } from "../../core/contracts/ingest.ts";
 import { provenanceTags } from "../../core/contracts/memory.ts";
@@ -151,6 +152,18 @@ function requireAssetMetadata(j: IngestJournal, content: string, fh: string) {
   const pageRelPath = expectedPageRelPath(j, fh);
   if (fields.rel_path !== pageRelPath) fail(`gbrain page rel_path must be ${pageRelPath}`);
   if (fields.owner_kind && fields.owner_kind !== j.ownerKind) fail(`gbrain page owner_kind must be ${j.ownerKind}`);
+  if (fields.produced_at !== undefined) {
+    const err = validateProducedAt(fields.produced_at);
+    if (err) fail(`gbrain page produced_at invalid (${fields.produced_at}): ${err}`);
+  }
+  if (fields.evidence_status !== undefined) {
+    const err = validateAssetEvidenceStatus(fields.evidence_status);
+    if (err) fail(`gbrain page evidence_status invalid (${fields.evidence_status}): ${err}`);
+  }
+  if (fields.supersedes !== undefined) {
+    const err = validateSupersedesSlug(fields.supersedes, j.slug);
+    if (err) fail(`gbrain page supersedes invalid (${fields.supersedes}): ${err}`);
+  }
   const d = fields.source_sha256;
   if (d !== undefined && (!/^[0-9a-f]{64}$/.test(d) || d !== j.targetHash)) fail("gbrain page source_sha256 invalid or mismatches targetHash");
   if (j.gbrainEvidence?.sourceSha256 && d !== j.gbrainEvidence.sourceSha256) fail("gbrain page source_sha256 changed after checkpoint");

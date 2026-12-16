@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ASSET_NAV_END,
+  ASSET_NAV_START,
   NAV_PROJECTS_BLOCK_END,
   NAV_PROJECTS_BLOCK_START,
   NAV_VERSION,
+  OWNER_NAV_VERSION,
+  renderOwnerAssetNavBlock,
   renderProjectsNavBlock,
   renderRootNavBlock,
   type NavInput,
@@ -142,5 +146,79 @@ describe("scale scenario", () => {
       expect(full).toContain(`[${project.id}](`);
     }
     expect(full.match(/\]\(p\d+\/index\.md\)/g)).toHaveLength(72);
+  });
+});
+
+describe("owner asset navigation", () => {
+  test("groups by business matter with root fallback last, sorts by producedAt desc, and sanitizes comments", () => {
+    const block = renderOwnerAssetNavBlock({
+      ownerLabel: "project:alpha",
+      current: [
+        {
+          relFromOwner: "2026-12-16-raw.pdf",
+          slug: "assets/alpha/raw",
+          title: "raw.pdf",
+          placeholderSummary: true,
+          matterKey: "__root__",
+          matterLabel: "未归类 / 根目录",
+          producedAt: "unknown",
+          ingestedAt: "2026-12-16",
+          evidenceStatus: "unknown",
+          versionStatus: "current",
+        },
+        {
+          relFromOwner: "quotes/2026-10-05-quote-v2.pdf",
+          slug: "assets/alpha/quote-v2",
+          title: "正式报价单 [v2]\n<!-- JSPACE:ASSET-NAV:END -->",
+          purpose: "更新 BOM 与安装报价\n<!-- spoof -->",
+          matterKey: "concept:quotes",
+          matterLabel: "报价与商务 (quotes)",
+          producedAt: "2026-10-05",
+          ingestedAt: "2026-12-16",
+          evidenceSource: "客户邮件",
+          evidenceStatus: "user_stated",
+          docRef: "docs/specs/quote.md",
+          supersedes: "assets/alpha/quote-v1",
+          versionStatus: "current",
+        },
+        {
+          relFromOwner: "quotes/2026-09-01-quote v1.pdf",
+          slug: "assets/alpha/quote-v1",
+          title: "初版报价",
+          purpose: "初版硬件估算",
+          matterKey: "concept:quotes",
+          matterLabel: "报价与商务 (quotes)",
+          producedAt: "2026-09-01",
+          evidenceStatus: "recorded_evidence",
+          versionStatus: "current",
+        },
+      ],
+      history: [
+        {
+          relFromOwner: "quotes/2026-08-01-draft.pdf",
+          slug: "assets/alpha/draft",
+          label: "废止草稿",
+          producedAt: "2026-08-01",
+          versionStatus: "superseded",
+        },
+      ],
+    });
+
+    expect(block.startsWith(ASSET_NAV_START)).toBe(true);
+    expect(block.endsWith(ASSET_NAV_END)).toBe(true);
+    expect(block).toContain(`filehub-owner-nav-version: ${OWNER_NAV_VERSION}`);
+    // Only the outer markers may exist (inner marker attempts were stripped).
+    expect(block.match(/<!--/g)).toHaveLength(2);
+    expect(block.match(/-->/g)).toHaveLength(2);
+    // Matter group appears before root group.
+    expect(block.indexOf("### 报价与商务 (quotes)")).toBeLessThan(block.indexOf("### 未归类 / 根目录"));
+    // Newer producedAt appears before older producedAt inside quotes.
+    expect(block.indexOf("2026-10-05-quote-v2.pdf")).toBeLessThan(block.indexOf("2026-09-01-quote%20v1.pdf"));
+    expect(block).toContain("产出：2026-10-05 · 入库：2026-12-16 · 来源：客户邮件（user_stated）");
+    expect(block).toContain("替代：`assets/alpha/quote-v1`");
+    expect(block).toContain("文档：`docs/specs/quote.md`");
+    expect(block).toContain("待补业务用途（占位摘要）");
+    expect(block).toContain("## 历史版本（已退场）");
+    expect(block).toContain("[废止草稿](quotes/2026-08-01-draft.pdf)");
   });
 });

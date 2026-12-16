@@ -15,6 +15,7 @@ import { readEnvelopes, stageEnvelope } from "../pending/envelope.ts";
 import { projectAdd } from "../registry/project.ts";
 import { addAsset } from "../ingest/add.ts";
 import { readJournals } from "../ingest/journal.ts";
+import { ASSET_NAV_START, parseOwnerIndex } from "../filehub/index-parse.ts";
 import type { CronHealthDeps } from "./deps.ts";
 import { doctorCommandRun } from "./doctor.ts";
 
@@ -184,7 +185,10 @@ test("doctor --fix reconciles asset-ingest pending writes into ingest journal + 
   expect(fixed.exitCode).toBeUndefined();
   expect(readEnvelopes(wb).records[0]!.status).toBe("applied");
   expect(readJournals(wb).records[0]!.status).toBe("committed");
-  expect(readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8")).toContain("assets/alpha/report");
+  const alphaIdx = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  expect(alphaIdx).toContain("assets/alpha/report");
+  expect(alphaIdx).toContain(ASSET_NAV_START);
+  expect(parseOwnerIndex(alphaIdx).issues).toEqual([]);
   expect(existsSync(src)).toBe(false);
 
   // Dry-run global skills with skipped=1 only must report unchanged, not would_fix.

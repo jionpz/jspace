@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   ASSET_HISTORY_END,
   ASSET_HISTORY_START,
+  ASSET_NAV_END,
+  ASSET_NAV_START,
   ASSET_REFERENCES_END,
   ASSET_REFERENCES_START,
   ensureCurrentIndexRow,
@@ -427,5 +429,55 @@ describe("relocation index helpers", () => {
         { newTarget: "../../areas/research/研究/guide.pdf", newSlug: "assets/research/guide" },
       ).changed,
     ).toBe(false);
+  });
+});
+
+describe("ASSET-NAV derived block coexistence", () => {
+  test("ignores links inside ASSET-NAV without inflating unmarkedLinks or corrupting 4-col rows", () => {
+    const content = [
+      "# Alpha",
+      "",
+      "| 文件 | 类型 | 日期 | gbrain slug |",
+      "| --- | --- | --- | --- |",
+      "| quotes/2026-10-01-quote.pdf | document | 2026-10-01 | `assets/alpha/quote` |",
+      "",
+      ASSET_NAV_START,
+      "> derived owner navigation",
+      "### 报价与商务",
+      "- [客户首轮报价单](quotes/2026-10-01-quote.pdf) — 正式硬件报价",
+      ASSET_NAV_END,
+      "",
+    ].join("\n");
+
+    const parsed = parseOwnerIndex(content);
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.unmarkedLinks).toBe(0);
+    expect(parsed.current).toHaveLength(1);
+    expect(parsed.current[0]?.slug).toBe("assets/alpha/quote");
+    expect(parsed.history).toHaveLength(0);
+    expect(parsed.references).toHaveLength(0);
+  });
+
+  test("inserts new 4-col ownership row above ASSET-NAV and reports malformed ASSET-NAV markers", () => {
+    const navOnly = [
+      "# Alpha",
+      "",
+      "| 文件 | 类型 | 日期 | gbrain slug |",
+      "| --- | --- | --- | --- |",
+      "",
+      ASSET_NAV_START,
+      "- [old](old.pdf)",
+      ASSET_NAV_END,
+      "",
+    ].join("\n");
+    const row = "| quotes/2026-10-01-quote.pdf | document | 2026-10-01 | `assets/alpha/quote` |";
+    const expected = { ownerRoot: "projects/alpha", relPath: "projects/alpha/quotes/2026-10-01-quote.pdf", slug: "assets/alpha/quote" };
+    const updated = ensureCurrentIndexRow(navOnly, row, expected);
+    expect(updated.changed).toBe(true);
+    expect(updated.content.indexOf(row)).toBeLessThan(updated.content.indexOf(ASSET_NAV_START));
+    expect(parseOwnerIndex(updated.content).issues).toEqual([]);
+
+    const unclosed = `# Alpha\n${ASSET_NAV_START}\n- [x](x.pdf)\n`;
+    expect(parseOwnerIndex(unclosed).issues.map((i) => i.code)).toContain("marker_unclosed");
   });
 });

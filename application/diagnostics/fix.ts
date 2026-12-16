@@ -9,7 +9,7 @@ import { existsSync, lstatSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 import { CONFIG_DIR } from "../../core/contracts/files.ts";
-import { filehubRefresh } from "../filehub/refresh.ts";
+import { filehubRefresh, filehubRefreshAll, type OwnerNavRefreshResult } from "../filehub/refresh.ts";
 import { applyPending } from "../pending/apply.ts";
 import { readEnvelope, readEnvelopes } from "../pending/envelope.ts";
 import { reconcileIngestBySlug } from "../ingest/use-cases.ts";
@@ -18,7 +18,7 @@ import { planProjectionLinks } from "../workspace/projections.ts";
 
 export interface FixActionRecord {
   target: string;
-  kind: "filehub_nav" | "skill_links" | "global_skills" | "pending_replay";
+  kind: "filehub_nav" | "filehub_owner_nav" | "skill_links" | "global_skills" | "pending_replay";
   status: "fixed" | "would_fix" | "unchanged" | "skipped" | "failed";
   detail: string;
 }
@@ -223,6 +223,41 @@ export async function repairWorkbench(
       status: "unchanged",
       detail: "0 retryable pending writes",
     });
+  }
+
+  // 5. Refresh derived per-owner ASSET-NAV blocks when GBrain is reachable (degrades cleanly offline).
+  if (fhRoot && existsSync(fhRoot)) {
+    try {
+      const ownerNav = await filehubRefreshAll({ wbRoot: root, gbrain: deps.gbrain(), skipRootNav: true }, dryRun, true);
+      const ownerData = (ownerNav.data ?? {}) as {
+        degraded?: boolean;
+        owners?: OwnerNavRefreshResult[];
+      };
+      const owners = ownerData.owners ?? [];
+      const changedCount = owners.filter((o) => o.changed).length;
+      const conflictCount = owners.filter((o) => o.status === "conflict").length;
+      const degradedCount = owners.filter((o) => o.status === "degraded").length;
+      for (const w of ownerNav.warnings ?? []) warnings.push(`fix: ${w}`);
+      for (const e of ownerNav.errors ?? []) warnings.push(`fix: owner nav conflict (${e})`);
+      if (owners.length > 0) {
+        actions.push({
+          target: "filehub/owners",
+          kind: "filehub_owner_nav",
+          status: conflictCount > 0 || (degradedCount > 0 && changedCount === 0)
+            ? "skipped"
+            : changedCount === 0
+              ? "unchanged"
+              : dryRun
+                ? "would_fix"
+                : "fixed",
+          detail: `owners=${owners.length} changed=${changedCount} degraded=${degradedCount} conflict=${conflictCount}`,
+        });
+      }
+    } catch (e) {
+      const msg = (e as Error).message;
+      warnings.push(`fix: owner asset navigation skipped (${msg})`);
+      actions.push({ target: "filehub/owners", kind: "filehub_owner_nav", status: "skipped", detail: msg });
+    }
   }
 
   const lines = actions.map(

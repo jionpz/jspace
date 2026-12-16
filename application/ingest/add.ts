@@ -4,9 +4,21 @@
 import { accessSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { basename, extname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
+import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
+import {
+  buildSemanticAssetFilename,
+  extractAssetContextFromPage,
+  isPlaceholderAssetSummary,
+  sanitizeSingleLineField,
+  validateAssetEvidenceStatus,
+  validateProducedAt,
+  validateSupersedesSlug,
+  type AssetEvidenceStatus,
+  type ExtractedAssetContext,
+} from "../../core/contracts/asset-context.ts";
 import type { FilehubOwner, FilehubPolicy } from "../../core/contracts/filehub-policy.ts";
 import { canShareAcrossOwners } from "../../core/contracts/filehub-policy.ts";
-import type { GbrainContentOrigin } from "../../core/contracts/gbrain.ts";
+import type { GbrainContentOrigin, GbrainPage } from "../../core/contracts/gbrain.ts";
 import { serializeFrontmatter } from "../../core/markdown/frontmatter.ts";
 import { fail } from "../../core/shared/errors.ts";
 import type { CmdResult } from "../commands/command.ts";
@@ -14,7 +26,8 @@ import { scanBundleTree } from "../filehub/bundle.ts";
 import { classifyIngestTarget, type ClassificationDecision } from "../filehub/classify.ts";
 import { ensureReferenceIndexRow, ownerRootFromIndexPath, parseOwnerIndex, type ExpectedReferenceRow } from "../filehub/index-parse.ts";
 import { requireReadableFilehubPolicy } from "../filehub/policy.ts";
-import { withIngestMutationLock } from "../lock.ts";
+import { refreshOwnerAssetNav, type OwnerNavRefreshResult } from "../filehub/refresh.ts";
+import { withIngestMutationLock, withIngestMutationLockAsync } from "../lock.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { confinedWithin, resolveRealPath } from "../registry/helpers.ts";
 import { localDate } from "../time.ts";
@@ -34,6 +47,15 @@ export interface AddAssetArgs {
   candidates?: string[];
   noReuse?: boolean;
   summary?: string;
+  title?: string;
+  purpose?: string;
+  workstream?: string;
+  producedAt?: string;
+  evidenceSource?: string;
+  evidenceStatus?: AssetEvidenceStatus;
+  docRef?: string;
+  supersedes?: string;
+  preserveName?: boolean;
   pageFile?: string;
   entry?: string;
   cron?: boolean;
@@ -248,10 +270,20 @@ type PlannedAddAsset =
       ownerRootRel: string;
       policyRead: ReturnType<typeof requireReadableFilehubPolicy>;
       decision: Extract<ClassificationDecision, { kind: "resolved" }>;
+      context: ExtractedAssetContext;
       plan: IngestRunArgs;
     };
 
 function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = localDate()): PlannedAddAsset {
+  if (args.producedAt !== undefined) {
+    const err = validateProducedAt(args.producedAt);
+    if (err) fail(`invalid --produced-at "${args.producedAt}": ${err}`);
+  }
+  if (args.evidenceStatus !== undefined) {
+    const err = validateAssetEvidenceStatus(args.evidenceStatus);
+    if (err) fail(`invalid --evidence-status "${args.evidenceStatus}": ${err}`);
+  }
+
   const policyRead = requireReadableFilehubPolicy(fh);
   const policy = policyRead.status === "ok" ? policyRead.value : null;
 
@@ -266,6 +298,27 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
   if (cleanupMatch) {
     if (args.entry !== undefined) fail("--entry is only valid when source is a directory");
     const ownerRootRel = ownerRootFromIndexPath(cleanupMatch.indexPath);
+    const cleanupPageContent = [
+      serializeFrontmatter(
+        {
+          type: "asset",
+          project: cleanupMatch.ownerId,
+          owner_kind: cleanupMatch.ownerKind,
+          rel_path: cleanupMatch.relPath,
+          source: "jspace-cli",
+          ingested_at: nowDate,
+          produced_at: "unknown",
+          evidence_status: "unknown",
+        },
+        { tags: ["asset", args.cron ? "source:cron" : "source:session"] },
+      ),
+      `# ${basename(cleanupMatch.source)}`,
+      "",
+      args.summary?.trim() || `Archived asset from ${basename(cleanupMatch.source)}.`,
+      "",
+      `- Pointer: \`${cleanupMatch.relPath}\``,
+      "",
+    ].join("\n");
     return {
       kind: "ingest",
       ownerRootRel,
@@ -279,6 +332,7 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
         policyRevision: policy?.revision ?? null,
         evidence: [`cleanup_pending=${cleanupMatch.id}`],
       },
+      context: extractAssetContextFromPage(cleanupPageContent, ["asset", args.cron ? "source:cron" : "source:session"]),
       plan: {
         file: cleanupMatch.source,
         target: cleanupMatch.target,
@@ -286,23 +340,7 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
         ownerKind: cleanupMatch.ownerKind,
         ownerId: cleanupMatch.ownerId,
         indexLine: cleanupMatch.indexEntry,
-        pageContent: [
-          serializeFrontmatter(
-            {
-              project: cleanupMatch.ownerId,
-              owner_kind: cleanupMatch.ownerKind,
-              rel_path: cleanupMatch.relPath,
-              source: "jspace-cli",
-            },
-            { tags: ["asset", args.cron ? "source:cron" : "source:session"] },
-          ),
-          `# ${basename(cleanupMatch.source)}`,
-          "",
-          args.summary?.trim() || `Archived asset from ${basename(cleanupMatch.source)}.`,
-          "",
-          `- Pointer: \`${cleanupMatch.relPath}\``,
-          "",
-        ].join("\n"),
+        pageContent: cleanupPageContent,
         allowExternalSource: true,
         bundle: false,
         retainSource: args.retainSource === true,
@@ -336,6 +374,11 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
     validateTargetPlacement(fh, ownerRootRel, candidateTarget, bundle);
   }
 
+  const effectiveCandidates = [...(args.candidates ?? [])];
+  if (args.workstream?.trim() && !args.category?.trim() && !effectiveCandidates.includes(args.workstream.trim())) {
+    effectiveCandidates.push(args.workstream.trim());
+  }
+
   const decision = classifyIngestTarget({
     policy,
     owner,
@@ -345,7 +388,7 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
     ...(rawTarget ? { explicitTarget: rawTarget } : {}),
     ...(args.category?.trim() ? { explicitCategory: args.category.trim() } : {}),
     ...(args.topics?.length ? { topics: args.topics } : {}),
-    ...(args.candidates?.length ? { candidates: args.candidates } : {}),
+    ...(effectiveCandidates.length ? { candidates: effectiveCandidates } : {}),
   });
 
   if (decision.kind === "blocked") {
@@ -369,7 +412,13 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
     };
   }
 
-  const defaultName = /^\d{4}-\d{2}-\d{2}-/.test(base) ? base : `${nowDate}-${base}`;
+  const defaultName = buildSemanticAssetFilename(base, {
+    title: args.title,
+    producedAt: args.producedAt,
+    nowDate,
+    bundle,
+    preserveOriginalName: args.preserveName,
+  });
   const targetRel = rawTarget
     ? (rawTarget.startsWith(`${ownerRootRel}/`) ? rawTarget : `${ownerRootRel}/${rawTarget}`)
     : decision.dirRel
@@ -380,7 +429,11 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
   const rawSlug = args.slug?.trim();
   const slug = rawSlug
     ? (rawSlug.startsWith("assets/") ? rawSlug : `assets/${ownerId}/${rawSlug}`)
-    : `assets/${ownerId}/${sanitizeSlugLeaf(base, bundle)}`;
+    : `assets/${ownerId}/${sanitizeSlugLeaf(args.title?.trim() && !bundle ? defaultName : base, bundle)}`;
+  if (args.supersedes !== undefined) {
+    const supErr = validateSupersedesSlug(args.supersedes, slug);
+    if (supErr) fail(`invalid --supersedes "${args.supersedes}": ${supErr}`);
+  }
   if (args.pageFile !== undefined && !existsSync(args.pageFile)) {
     fail(`page-file not found: ${args.pageFile}`);
   }
@@ -391,20 +444,70 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
   const indexLine = `| ${rowRel} | ${assetType} | ${nowDate} | \`${slug}\` |`;
   const expectedPageRelPath = bundle ? `${targetRel}/${entry}` : targetRel;
 
+  const provenanceTag = args.cron ? "source:cron" : "source:session";
   let pageContent: string | undefined;
+  let context: ExtractedAssetContext;
   if (args.pageFile === undefined) {
-    const provenanceTag = args.cron ? "source:cron" : "source:session";
-    const summaryText = args.summary?.trim() || `Archived asset from ${base}.`;
-    const fm = serializeFrontmatter(
-      {
-        project: ownerId,
-        owner_kind: ownerKind,
-        rel_path: expectedPageRelPath,
-        source: "jspace-cli",
-      },
-      { tags: ["asset", provenanceTag] },
+    const effectivePurpose = sanitizeSingleLineField(args.purpose?.trim() || args.summary?.trim() || "");
+    const producedAt = args.producedAt?.trim() || "unknown";
+    const resolvedTitle = sanitizeSingleLineField(args.title?.trim() || base, 160) || base;
+    const matchedConcept = decision.conceptId && policy
+      ? policy.concepts.find((c) => c.id === decision.conceptId)
+      : undefined;
+    const workstreamValue = sanitizeSingleLineField(
+      args.workstream?.trim() || matchedConcept?.label || decision.conceptId || "",
+      120,
     );
-    pageContent = `${fm}# ${base}\n\n${summaryText}\n\n- Pointer: \`${expectedPageRelPath}\`\n`;
+    const evidenceSource = args.evidenceSource?.trim()
+      ? sanitizeSingleLineField(args.evidenceSource.trim(), 160)
+      : undefined;
+    const hasProvidedContext = Boolean(
+      effectivePurpose || args.title?.trim() || producedAt !== "unknown" || workstreamValue,
+    );
+    const evidenceStatus: AssetEvidenceStatus = args.evidenceStatus
+      ?? (args.origin === "user_said" && hasProvidedContext ? "user_stated" : "unknown");
+    const docRef = args.docRef?.trim() ? sanitizeSingleLineField(args.docRef.trim(), 200) : undefined;
+    const supersedes = args.supersedes?.trim() || undefined;
+
+    const fmFields: Record<string, string> = {
+      type: "asset",
+      project: ownerId,
+      owner_kind: ownerKind,
+      rel_path: expectedPageRelPath,
+      source: "jspace-cli",
+      ingested_at: nowDate,
+      produced_at: producedAt,
+      evidence_status: evidenceStatus,
+    };
+    if (args.title?.trim()) fmFields.asset_title = resolvedTitle;
+    if (effectivePurpose && !isPlaceholderAssetSummary(effectivePurpose)) fmFields.purpose = effectivePurpose;
+    if (workstreamValue) fmFields.workstream = workstreamValue;
+    if (decision.conceptId) fmFields.concept_id = decision.conceptId;
+    if (evidenceSource) fmFields.evidence_source = evidenceSource;
+    if (docRef) fmFields.doc_ref = docRef;
+    if (supersedes) fmFields.supersedes = supersedes;
+
+    const summaryText = effectivePurpose || `Archived asset from ${base}.`;
+    const fm = serializeFrontmatter(fmFields, { tags: ["asset", provenanceTag] });
+    const bodyLines = [
+      `${fm}# ${resolvedTitle}`,
+      "",
+      summaryText,
+      "",
+      `- Pointer: \`${expectedPageRelPath}\``,
+    ];
+    if (docRef) bodyLines.push(`- 关联文档: \`${docRef}\``);
+    if (supersedes) bodyLines.push(`- Supersedes: [[${supersedes}]]`);
+    bodyLines.push("");
+    pageContent = bodyLines.join("\n");
+    context = extractAssetContextFromPage(pageContent, ["asset", provenanceTag]);
+  } else {
+    context = extractAssetContextFromPage(readFileSync(args.pageFile, "utf-8"), ["asset", provenanceTag]);
+  }
+
+  if (decision.decisionSource === "owner_root" && !decision.conceptId) {
+    const reason = policyRead.status === "missing" ? "no_policy_owner_root_fallback" : "owner_root_fallback";
+    if (!context.degradedReasons.includes(reason)) context.degradedReasons.push(reason);
   }
 
   return {
@@ -412,6 +515,7 @@ function planAddAsset(root: string, fh: string, args: AddAssetArgs, nowDate = lo
     ownerRootRel,
     policyRead,
     decision,
+    context,
     plan: {
       file: realSource,
       target: targetRel,
@@ -601,7 +705,7 @@ export async function addAsset(
         };
   }
 
-  const { ownerRootRel, policyRead, decision, plan } = planned;
+  const { ownerRootRel, policyRead, decision, context, plan } = planned;
   if (args.dryRun) {
     const data = {
       outcome: "dry_run",
@@ -613,6 +717,7 @@ export async function addAsset(
       retainSource: plan.retainSource === true,
       indexLine: plan.indexLine,
       classification: classificationSummary(decision),
+      context,
       policy: policyRead.status === "ok" ? { status: "valid", revision: policyRead.value.revision } : { status: "missing" },
     };
     return json
@@ -622,13 +727,15 @@ export async function addAsset(
             `jspace: dry-run: would ingest ${plan.file} -> ${plan.target} (${plan.slug})`,
             `  owner=${plan.ownerKind}:${plan.ownerId} retainSource=${plan.retainSource === true}`,
             `  classification=${decision.decisionSource}${decision.conceptId ? ` concept=${decision.conceptId}` : ""}`,
+            `  context=${context.contextState} produced_at=${context.producedAt} evidence=${context.evidenceStatus}${context.workstream ? ` workstream=${context.workstream}` : ""}`,
             `  policy=${policyRead.status === "ok" ? `valid revision=${policyRead.value.revision}` : "missing (legacy behavior)"}`,
           ],
         };
   }
 
   ensureOwnerIndexExists(fh, plan.ownerId, ownerRootRel, plan.ownerKind);
-  const res = await ingestRun(root, plan, deps);
+  const gbrain = deps.gbrain ?? realGbrain();
+  const res = await ingestRun(root, plan, { ...deps, gbrain });
   const resData = (res.data && typeof res.data === "object" ? res.data : undefined) as Record<string, unknown> | undefined;
   const rawOutcome = typeof resData?.outcome === "string" ? resData.outcome : (res.exitCode ? "failed" : "committed");
   const receiptOutcome =
@@ -648,8 +755,42 @@ export async function addAsset(
     ...(typeof resData?.reason === "string" ? { reason: resData.reason } : {}),
     evidence: decision.evidence,
   });
-  if (resData) {
-    return { ...res, data: { ...resData, classification: classificationSummary(decision) } };
+
+  let navRefresh: OwnerNavRefreshResult | undefined;
+  if (res.exitCode === undefined && (rawOutcome === "committed" || rawOutcome === "duplicate")) {
+    const policy = policyRead.status === "ok" ? policyRead.value : null;
+    const pageCache = new Map<string, GbrainPage>();
+    const justWritten = await gbrain.getPage(plan.slug).catch(() => null);
+    if (justWritten?.ok) pageCache.set(plan.slug, justWritten.page);
+    navRefresh = await withIngestMutationLockAsync(root, () =>
+      refreshOwnerAssetNav(fh, ownerRootRel, { gbrain, policy, pageCache }),
+    );
   }
-  return res;
+
+  const extraLines: string[] = [];
+  if (!json && res.exitCode === undefined) {
+    if (context.degradedReasons.length > 0) {
+      extraLines.push(
+        `  info: context=${context.contextState} (${context.degradedReasons.join(", ")}); normal delivery continues without pending queue`,
+      );
+    }
+    if (navRefresh?.status === "degraded") {
+      extraLines.push(`  warning: owner nav refresh degraded (${navRefresh.detail ?? navRefresh.reason}); existing nav preserved`);
+    } else if (navRefresh?.status === "conflict") {
+      extraLines.push(`  warning: owner nav refresh skipped due to index conflict (${navRefresh.error})`);
+    }
+  }
+
+  if (resData) {
+    return {
+      ...res,
+      data: {
+        ...resData,
+        classification: classificationSummary(decision),
+        context,
+        ...(navRefresh ? { navRefresh } : {}),
+      },
+    };
+  }
+  return extraLines.length > 0 ? { ...res, lines: [...res.lines, ...extraLines] } : res;
 }
