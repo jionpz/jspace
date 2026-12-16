@@ -28,7 +28,7 @@ import { localDate } from "../time.ts";
 import { applyFilehubPlan } from "./migrate.ts";
 import { buildFilehubPlan, saveFilehubPlan } from "./plan.ts";
 import { readFilehubPolicy, writeFilehubPolicyCas } from "./policy.ts";
-import { filehubRefresh } from "./refresh.ts";
+import { filehubRefresh, filehubRefreshAll } from "./refresh.ts";
 
 export const FILEHUB_GOVERNANCE_CADENCES = ["daily", "weekly", "monthly"] as const;
 export type FilehubGovernanceCadence = (typeof FILEHUB_GOVERNANCE_CADENCES)[number];
@@ -295,6 +295,7 @@ export async function runFilehubGovernanceCycle(
     gbrain,
     { root: filehubRoot, projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) },
     {
+      includeGovernanceRules: true,
       ...(opts.scope ? { scope: opts.scope } : {}),
       ...(opts.maxListRows !== undefined ? { maxListRows: opts.maxListRows } : {}),
       ...(opts.maxListPages !== undefined ? { maxListPages: opts.maxListPages } : {}),
@@ -304,6 +305,30 @@ export async function runFilehubGovernanceCycle(
   const coverage = planCoverage(plan);
 
   const handledItemIds = new Set<string>();
+  if (opts.cadence === "daily" && !opts.dryRun) {
+    const staleNavItems = plan.items.filter((item) => item.findingCode === "filehub.owner_nav_stale");
+    for (const item of staleNavItems) {
+      const ownerScope = item.owner !== "filehub" ? item.owner : undefined;
+      if (!ownerScope) continue;
+      try {
+        const ownerNavRes = await filehubRefreshAll(
+          { wbRoot, gbrain, scope: ownerScope, skipRootNav: true },
+          false,
+          true,
+        );
+        if (ownerNavRes.errors?.length) {
+          itemErrors.push(...ownerNavRes.errors);
+        }
+        const ownerNavData = ownerNavRes.data as { changed?: boolean } | undefined;
+        if (ownerNavData?.changed) {
+          navChanged = true;
+          handledItemIds.add(item.id);
+        }
+      } catch (err) {
+        itemErrors.push(`${item.id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
   const autoCandidates =
     opts.cadence === "daily" && opts.allowAutoRegister && !opts.dryRun
       ? plan.items.filter(

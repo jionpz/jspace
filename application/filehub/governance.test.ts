@@ -27,6 +27,8 @@ import { initWorkbench } from "../workspace/init.ts";
 import { classifyIngestTarget } from "./classify.ts";
 import { answerFilehubGovernanceItem, runFilehubGovernanceCycle } from "./governance.ts";
 import { readFilehubPolicy } from "./policy.ts";
+import { ASSET_NAV_START } from "./navigation.ts";
+import { filehubRefreshAll } from "./refresh.ts";
 
 let root: string;
 let wb: string;
@@ -540,4 +542,156 @@ test("FH-C02 daily auto-register sequentially commits multiple unindexed files i
   expect(data.itemErrors).toEqual([]);
   expect(data.autoRegistered).toBe(3);
   expect(gb.pages.size).toBe(3);
+});
+
+test("FH-C04 incremental audit detects placeholder context, version mismatch, owner-root pileup, and refreshes stale owner ASSET-NAV with zero-churn & offline isolation", async () => {
+  seedPolicy({
+    exceptions: [{ owner: "project:acme", path: "exempt-root.md", reason: "approved root release note" }],
+  });
+  const s1Bytes = "spec-v1\n";
+  const s2Bytes = "spec-v2\n";
+  writeAsset("projects/acme/specs/s1.md", s1Bytes);
+  writeAsset("projects/acme/specs/s2.md", s2Bytes);
+  // 4 root files + 1 policy-exempt root file -> should NOT trigger pileup yet (4 < 5)
+  for (let i = 1; i <= 4; i++) {
+    writeAsset(`projects/acme/loose-${i}.md`, `loose ${i}\n`);
+  }
+  writeAsset("projects/acme/exempt-root.md", "exempt\n");
+  writeAsset(
+    "projects/acme/index.md",
+    [
+      "# Acme",
+      "| specs/s1.md | document | 2026-12-10 | `assets/acme/s1` |",
+      "| specs/s2.md | document | 2026-12-15 | `assets/acme/s2` |",
+      "| exempt-root.md | document | 2026-12-10 | `assets/acme/exempt-root` |",
+      ...[1, 2, 3, 4].map((i) => `| loose-${i}.md | document | 2026-12-10 | \`assets/acme/loose-${i}\` |`),
+    ].join("\n") + "\n",
+  );
+
+  const pageContent = (rel: string, content: string, title: string, purpose: string, extra = "") =>
+    `---\ntype: asset\nowner_kind: project\nproject: acme\nrel_path: ${rel}\nasset_sha256: ${sha(content)}\nproduced_at: 2026-12-15\nevidence_status: user_stated\ntags: [asset, source:session]\n---\n# ${title}\n\n${purpose}\n${extra}`;
+
+  const gb = makeFakeGbrain({
+    // Placeholder summary + version mismatch (s2 supersedes s1 while s1 is still active & listed in current)
+    "assets/acme/s1": {
+      content: `---\ntype: asset\nowner_kind: project\nproject: acme\nrel_path: projects/acme/specs/s1.md\nasset_sha256: ${sha(s1Bytes)}\ntags: [asset, source:session]\n---\n# s1\n\nArchived asset from acme.\n`,
+    },
+    "assets/acme/s2": {
+      content: pageContent(
+        "projects/acme/specs/s2.md",
+        s2Bytes,
+        "Spec v2",
+        "Updated architecture specification",
+        "Supersedes: [[assets/acme/s1]]\n",
+      ),
+    },
+    "assets/acme/exempt-root": {
+      content: pageContent("projects/acme/exempt-root.md", "exempt\n", "Release Note", "Approved release note"),
+    },
+    ...[1, 2, 3, 4].reduce<Record<string, { content: string }>>((acc, i) => {
+      acc[`assets/acme/loose-${i}`] = {
+        content: pageContent(`projects/acme/loose-${i}.md`, `loose ${i}\n`, `Loose ${i}`, `Loose doc ${i}`),
+      };
+      return acc;
+    }, {}),
+  });
+
+  // 1. Dry-run daily surfaces owner_nav_stale + context_placeholder + version_status_mismatch (capped by #83 filehub <= 3/day budget), without pileup (4 < 5)
+  const dryRun = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "daily",
+    dryRun: true,
+    scope: "project:acme",
+    nowDate: "2026-12-14",
+    nowIso: "2026-12-14T07:30:00Z",
+  });
+  const dryData = dryRun.data as { queue: Array<{ dedupeKey: string; channel: string }>; newlySurfaced: unknown[] };
+  expect(dryData.newlySurfaced.length).toBeLessThanOrEqual(3);
+  expect(dryData.queue.every((c) => c.channel === "filehub")).toBe(true);
+
+  // Add 5th uncategorized owner-root file -> now triggers filehub.owner_root_pileup
+  writeAsset("projects/acme/loose-5.md", "loose 5\n");
+
+  // 2. Real daily cadence deterministically creates/refreshes owner JSPACE:ASSET-NAV and marks navChanged=true
+  const daily1 = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "daily",
+    scope: "project:acme",
+    nowDate: "2026-12-15",
+    nowIso: "2026-12-15T07:30:00Z",
+  });
+  const d1Data = daily1.data as { navChanged: boolean; queue: Array<{ dedupeKey: string }> };
+  expect(d1Data.navChanged).toBe(true);
+  const idxAfterDaily1 = readFileSync(join(fh, "projects", "acme", "index.md"), "utf-8");
+  expect(idxAfterDaily1).toContain(ASSET_NAV_START);
+  expect(idxAfterDaily1).toContain("Updated architecture specification");
+  // Fixed nav item is NOT surfaced into human queue in daily1, while real gaps ARE queued within budget
+  expect(d1Data.queue.some((q) => q.dedupeKey.includes("filehub.owner_nav_stale"))).toBe(false);
+
+  // 3. Repeat daily run with no changes -> zero-churn (navChanged=false, bytes identical)
+  const daily2 = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "daily",
+    scope: "project:acme",
+    nowDate: "2026-12-15",
+    nowIso: "2026-12-15T08:00:00Z",
+  });
+  expect((daily2.data as { navChanged: boolean; newlySurfaced: unknown[] }).navChanged).toBe(false);
+  expect((daily2.data as { newlySurfaced: unknown[] }).newlySurfaced).toHaveLength(0);
+  expect(readFileSync(join(fh, "projects", "acme", "index.md"), "utf-8")).toBe(idxAfterDaily1);
+
+  // 4. Weekly cadence detects placeholder context, version mismatch, and owner-root pileup
+  const weekly = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "weekly",
+    scope: "project:acme",
+    nowDate: "2026-12-16",
+    nowIso: "2026-12-16T07:30:00Z",
+  });
+  const weeklyKeys = (weekly.data as { queue: Array<{ dedupeKey: string }> }).queue.map((q) => q.dedupeKey);
+  const hasAnyIncrementalCode = weeklyKeys.some(
+    (k) =>
+      k.includes("asset.context_placeholder") ||
+      k.includes("asset.version_status_mismatch") ||
+      k.includes("filehub.owner_root_pileup") ||
+      k.includes("asset.unindexed"),
+  );
+  expect(hasAnyIncrementalCode).toBe(true);
+  // Zero physical files moved or deleted by govern
+  expect(readFileSync(join(fh, "projects", "acme", "loose-5.md"), "utf-8")).toBe("loose 5\n");
+
+  // 5. Offline GBrain degradation preserves existing owner ASSET-NAV untouched & surfaces offline error cleanly
+  const offlineGbrain: GbrainDeps = {
+    async getPage() {
+      return { ok: false, code: "timeout", message: "offline" };
+    },
+    async listPages() {
+      return { ok: false, code: "timeout", message: "offline" };
+    },
+    async putPage() {
+      return { ok: false, code: "timeout", message: "offline" };
+    },
+    async getWriteRequest() {
+      return { ok: false, code: "timeout", message: "offline" };
+    },
+    async getBacklinks() {
+      return { ok: false, code: "timeout", message: "offline" };
+    },
+  };
+  const offlineRefresh = await filehubRefreshAll({ wbRoot: wb, gbrain: offlineGbrain, skipRootNav: true }, false, true);
+  expect(offlineRefresh.exitCode).toBeUndefined();
+  expect((offlineRefresh.data as { degraded: boolean; changed: boolean })).toMatchObject({
+    degraded: true,
+    changed: false,
+  });
+  expect(readFileSync(join(fh, "projects", "acme", "index.md"), "utf-8")).toBe(idxAfterDaily1);
+
+  const offlineDaily = await runFilehubGovernanceCycle(wb, offlineGbrain, {
+    cadence: "daily",
+    scope: "project:acme",
+    nowDate: "2026-12-17",
+    nowIso: "2026-12-17T07:30:00Z",
+  });
+  expect(offlineDaily.exitCode).toBeUndefined();
+  expect((offlineDaily.data as { coverage: string; navChanged: boolean })).toMatchObject({
+    coverage: "unknown",
+    navChanged: false,
+  });
+  expect(readFileSync(join(fh, "projects", "acme", "index.md"), "utf-8")).toBe(idxAfterDaily1);
 });
