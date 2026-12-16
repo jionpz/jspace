@@ -99,13 +99,19 @@ function planCoverage(plan: FilehubGovernancePlanV1): ReviewCoverage {
 function kindForPlanItem(item: FilehubPlanItem): FilehubReviewKind {
   switch (item.action) {
     case "register_unindexed":
+    case "enrich_context":
+    case "register_bundle":
       return "filehub_classify";
     case "merge_synonym_dir":
       return "filehub_merge";
     case "relocate_concept":
+    case "relocate_asset":
     case "repair_reference":
     case "dedupe_reference":
       return "filehub_relocate";
+    case "declare_support_path":
+    case "declare_exception":
+      return "filehub_policy_rule";
     case "review_empty_dir":
     case "review_structure":
       return "filehub_topology";

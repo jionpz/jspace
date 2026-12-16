@@ -4,6 +4,7 @@ import {
   conceptPathSegments,
   decodeFilehubPolicy,
   isExceptionPath,
+  matchExcludedPath,
   ownerVisibility,
   resolveConceptByDirPath,
   resolveConceptChain,
@@ -176,5 +177,35 @@ describe("FH-02 policy rules, visibility, and concept chain helpers", () => {
       "filehub.policy.rule.concept.owner",
       "filehub.policy.rule.match.invalid",
     ]));
+  });
+
+  test("decodes and matches excluded_paths while rejecting invalid excluded path shapes", () => {
+    const withExcl = decodeFilehubPolicy({
+      ...valid([concept()]),
+      excluded_paths: [
+        { path: "PrivateVault", reason: "Personal confidential vault", sensitive: true },
+        { path: "projects/alpha/raw-dumps", reason: "High-churn cache", sensitive: false },
+      ],
+    });
+    expect(withExcl.ok).toBe(true);
+    if (!withExcl.ok) return;
+    expect(matchExcludedPath(withExcl.value, "PrivateVault")?.sensitive).toBe(true);
+    expect(matchExcludedPath(withExcl.value, "privatevault/sub/secret.txt")?.reason).toBe("Personal confidential vault");
+    expect(matchExcludedPath(withExcl.value, "projects/alpha/quotes/q.pdf")).toBeUndefined();
+
+    const invalidExcl = codes({
+      ...valid([concept()]),
+      excluded_paths: [
+        { path: "/abs/secret", reason: "bad", sensitive: "yes" },
+        { path: "a\\b", reason: "   " },
+      ],
+    });
+    expect(invalidExcl).toEqual(
+      expect.arrayContaining([
+        "filehub.policy.excluded_path.path.invalid",
+        "filehub.policy.excluded_path.sensitive.invalid",
+        "filehub.policy.excluded_path.reason.invalid",
+      ]),
+    );
   });
 });

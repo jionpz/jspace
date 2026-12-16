@@ -17,6 +17,11 @@ export type FilehubDedupeMode = "owner_only" | "reference";
 export type FilehubVisibility = "private" | "work" | "shared";
 
 export interface FilehubException { owner: FilehubOwner; path?: string; reason: string; }
+export interface FilehubExcludedPath {
+  path: string;
+  reason: string;
+  sensitive?: boolean;
+}
 export interface FilehubConcept {
   id: string;
   owner: FilehubOwner;
@@ -55,11 +60,12 @@ export interface FilehubPolicy {
     owner_visibility?: Partial<Record<FilehubOwner, FilehubVisibility>>;
   };
   exceptions: FilehubException[];
+  excluded_paths?: FilehubExcludedPath[];
   concepts: FilehubConcept[];
   rules?: FilehubClassificationRule[];
 }
 
-const POLICY_FIELDS = ["schema_version", "revision", "scope", "defaults", "authorization", "exceptions", "concepts", "rules"] as const;
+const POLICY_FIELDS = ["schema_version", "revision", "scope", "defaults", "authorization", "exceptions", "excluded_paths", "concepts", "rules"] as const;
 const CONCEPT_FIELDS = ["id", "owner", "label", "aliases", "purpose", "parent_id", "segment", "child_axis", "status", "replacement_id"] as const;
 const RULE_FIELDS = ["id", "owner", "concept_id", "priority", "confirmed", "match"] as const;
 const RULE_MATCH_FIELDS = ["filename_contains", "filename_prefix", "source_dir_contains", "topics", "extensions"] as const;
@@ -341,6 +347,50 @@ export function decodeFilehubPolicy(input: unknown): DecodeResult<FilehubPolicy>
     if (issues.issues.length === before && owner !== undefined && reason !== undefined) exceptions.push({ owner, ...(exceptionPath !== undefined ? { path: exceptionPath } : {}), reason });
   });
   const concepts = decodeConcepts(input.concepts, issues);
+  let excludedPaths: FilehubExcludedPath[] | undefined;
+  if (input.excluded_paths !== undefined) {
+    if (!Array.isArray(input.excluded_paths)) {
+      issues.add("filehub.policy.excluded_paths.type", "filehub.policy.excluded_paths", "excluded_paths must be an array");
+    } else {
+      excludedPaths = [];
+      input.excluded_paths.forEach((raw, index) => {
+        const path = `filehub.policy.excluded_paths[${index}]`;
+        if (!isRecord(raw)) {
+          issues.add("filehub.policy.excluded_path.type", path, "excluded_path must be an object");
+          return;
+        }
+        const before = issues.issues.length;
+        checkNoUnknownFields(raw, ["path", "reason", "sensitive"], path, "filehub.policy.excluded_path.unknown-field", issues);
+        const exPath = readRequiredString(raw, "path", path, "filehub.policy.excluded_path.path.invalid", issues);
+        if (exPath !== undefined) {
+          if (
+            exPath.trim() !== exPath ||
+            exPath.includes("\\") ||
+            exPath.startsWith("/") ||
+            exPath.endsWith("/") ||
+            !exPath.split("/").every((part) => part.length > 0 && segmentIssues(part).length === 0)
+          ) {
+            issues.add("filehub.policy.excluded_path.path.invalid", `${path}.path`, "path must be a portable relative path without backslashes or leading/trailing slashes");
+          }
+        }
+        const reason = readRequiredString(raw, "reason", path, "filehub.policy.excluded_path.reason.invalid", issues);
+        if (reason !== undefined && !reason.trim()) {
+          issues.add("filehub.policy.excluded_path.reason.invalid", `${path}.reason`, "reason must not be whitespace only");
+        }
+        let sensitive: boolean | undefined;
+        if (raw.sensitive !== undefined) {
+          if (typeof raw.sensitive !== "boolean") {
+            issues.add("filehub.policy.excluded_path.sensitive.invalid", `${path}.sensitive`, "sensitive must be a boolean");
+          } else {
+            sensitive = raw.sensitive;
+          }
+        }
+        if (issues.issues.length === before && exPath !== undefined && reason !== undefined) {
+          excludedPaths!.push({ path: exPath, reason, ...(sensitive !== undefined ? { sensitive } : {}) });
+        }
+      });
+    }
+  }
   checkConceptRelations(concepts, issues);
   const rules = decodeRules(input.rules, concepts, issues);
   if (!issues.ok || typeof revision !== "number" || !Number.isSafeInteger(revision) || !isRecord(input.defaults) || !isRecord(input.authorization)) return failure(issues.issues);
@@ -358,6 +408,7 @@ export function decodeFilehubPolicy(input: unknown): DecodeResult<FilehubPolicy>
       ...(ownerVis !== undefined ? { owner_visibility: ownerVis } : {}),
     },
     exceptions,
+    ...(excludedPaths !== undefined ? { excluded_paths: excludedPaths } : {}),
     concepts,
     ...(rules !== undefined ? { rules } : {}),
   });
@@ -468,5 +519,16 @@ export function isExceptionPath(policy: FilehubPolicy, owner: FilehubOwner, relP
     if (ex.path === undefined) return true;
     const exNorm = ex.path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
     return norm === exNorm || norm.startsWith(`${exNorm}/`);
+  });
+}
+
+/** Match a FileHub-relative path against policy-level excluded directories/files. */
+export function matchExcludedPath(policy: FilehubPolicy | null, relPath: string): FilehubExcludedPath | undefined {
+  if (!policy?.excluded_paths?.length) return undefined;
+  const norm = foldFilehubName(relPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""));
+  if (!norm) return undefined;
+  return policy.excluded_paths.find((ex) => {
+    const exNorm = foldFilehubName(ex.path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, ""));
+    return exNorm !== "" && (norm === exNorm || norm.startsWith(`${exNorm}/`));
   });
 }
