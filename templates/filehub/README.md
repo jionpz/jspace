@@ -25,7 +25,7 @@ filehub/
 - 每个 owner 目录须包含 `index.md`（`| 文件 | 类型 | 日期 | gbrain slug |`）。工程脚手架文件可在 frontmatter `support_paths:` 显式声明，免于单独建记忆页。
 - 历史退场条目归入 `<!-- JSPACE:ASSET-HISTORY:START -->…<!-- JSPACE:ASSET-HISTORY:END -->`（对应页须非现行状态）；外部引用归入 `<!-- JSPACE:ASSET-REFERENCES:START -->…<!-- JSPACE:ASSET-REFERENCES:END -->`。
 - 成套工程/资料集合可走资料包 (`asset_kind: bundle`) 入库，manifest 存于 `<owner>/.jspace/bundles/<sha>.json`，禁止手改。
-- 根 `README.md` 与 `projects/README.md` 中的 `JSPACE:FILEHUB:NAV:*` 为派生导航视图，由 `jspace doctor --fix` 维护；周报冲突裁决与跨库核对见 `jspace doctor --deep`。
+- 根 `README.md` 与 `projects/README.md` 中的 `JSPACE:FILEHUB:NAV:*` 为派生导航视图，由 `jspace doctor --fix` 与 `jspace project filehub refresh` 维护；各 owner `index.md` 可包含只读派生的 `JSPACE:ASSET-NAV:*` 事项导航块（GBrain 离线时保留已有导航不变）；周报冲突裁决与跨库核对见 `jspace doctor --deep`。
 - 结项优先用 `jspace project set-status <id> --status archived` 原地关闭；恢复用 `--status active`。
 - 可选治理配置由本机绑定的 FileHub 持有：`.jspace/policy.json`；升级不会生成或覆盖它，备份可携带。详见 `asset-ingest` 的 filing 参考。
 

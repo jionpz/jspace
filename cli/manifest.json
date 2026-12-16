@@ -44,7 +44,7 @@
     },
     {
       "path": "templates/workbench/AGENTS.md",
-      "sha256": "a54a9c9b79fc528cf658d99427ae375624875c4ae237114098907d1718400dc1",
+      "sha256": "2d5a8bc6d0ecb953e29e6e24fbdae8b1d12aeaf8a7f4e3a9e4548981f2a294aa",
       "ownership": "seed"
     },
     {
@@ -59,7 +59,7 @@
     },
     {
       "path": "templates/filehub/README.md",
-      "sha256": "49f325476834249784c3fef08e57ce9d969a70b108700e55cd9cafd2262796a5",
+      "sha256": "e4d6d6ead724fd72a9811a0dba0358920d2cb47301ab5332ed839edc3b1ebbaa",
       "ownership": "managed"
     },
     {
@@ -114,7 +114,7 @@
     },
     {
       "path": "skills/asset-ingest/SKILL.md",
-      "sha256": "1040cc4936bbfc3b601870522393efb46c74fd87766a4cb26acccf0e4bbb156f",
+      "sha256": "a770855fc598f45dceb15e5d34f1d8f4a2d2309c70a5c5b607a15cb376987d2f",
       "ownership": "seed"
     },
     {
@@ -129,12 +129,12 @@
     },
     {
       "path": "skills/asset-ingest/references/filing.md",
-      "sha256": "ed0d7984be6c43533545ace056e7f78d442bd0038504f315a20065e9511837e9",
+      "sha256": "c47a79b6f86f2c4344d3ddf792652324b29ad2b867936be820f133af7d585d87",
       "ownership": "seed"
     },
     {
       "path": "skills/asset-ingest/references/gbrain-write.md",
-      "sha256": "87d0917c0e9a2dcb04fafdf4e0a165a92a084392418af2c7d07c77ecafb10058",
+      "sha256": "ffb71e4afb38ffedec083959275a697c881a60361b5d6c83a5778c11a7d29fb5",
       "ownership": "seed"
     },
     {

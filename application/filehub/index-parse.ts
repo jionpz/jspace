@@ -5,6 +5,8 @@ export const ASSET_HISTORY_START = "<!-- JSPACE:ASSET-HISTORY:START -->";
 export const ASSET_HISTORY_END = "<!-- JSPACE:ASSET-HISTORY:END -->";
 export const ASSET_REFERENCES_START = "<!-- JSPACE:ASSET-REFERENCES:START -->";
 export const ASSET_REFERENCES_END = "<!-- JSPACE:ASSET-REFERENCES:END -->";
+export const ASSET_NAV_START = "<!-- JSPACE:ASSET-NAV:START -->";
+export const ASSET_NAV_END = "<!-- JSPACE:ASSET-NAV:END -->";
 
 export interface CurrentRow { path: string; type: string; date: string; slug: string; line: number; }
 export interface HistoryRow { path: string; slug: string; label: string; line: number; }
@@ -28,7 +30,7 @@ const HISTORY_LINE_RE = /^\s*[-*+]\s+(.*)$/;
 const LINK_RE = /\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))(?:\s+["'][^"']*["'])?\)/;
 const SLUG_RE = /^assets\/[^/\s]+\/[^/\s]+$/;
 const DIGEST_RE = /`((?:sha256|bundle-sha256):([^`]*))`/;
-type Region = "history" | "references" | null;
+type Region = "history" | "references" | "nav" | null;
 
 function fenceOpens(line: string): { char: string; len: number } | null {
   const m = FENCE_RE.exec(line);
@@ -85,11 +87,13 @@ function backtickedSlug(rest: string): string | null {
   return null;
 }
 
-function markerFor(trimmed: string): { kind: "history" | "references"; open: boolean } | null {
+function markerFor(trimmed: string): { kind: "history" | "references" | "nav"; open: boolean } | null {
   if (trimmed === ASSET_HISTORY_START) return { kind: "history", open: true };
   if (trimmed === ASSET_HISTORY_END) return { kind: "history", open: false };
   if (trimmed === ASSET_REFERENCES_START) return { kind: "references", open: true };
   if (trimmed === ASSET_REFERENCES_END) return { kind: "references", open: false };
+  if (trimmed === ASSET_NAV_START) return { kind: "nav", open: true };
+  if (trimmed === ASSET_NAV_END) return { kind: "nav", open: false };
   return null;
 }
 
@@ -151,6 +155,7 @@ export function parseOwnerIndex(raw: string): ParsedOwnerIndex {
       references.push({ target: b.target, kind, ...(slug ? { slug } : {}), ...(digest ? { digest } : {}), line: lineNo });
       continue;
     }
+    if (region === "nav") continue;
     const row = parseCurrentRow(rawLine, lineNo);
     if (row) current.push(row);
     else if (trimmed && HISTORY_LINE_RE.test(rawLine) && LINK_RE.test(rawLine)) unmarkedLinks++;

@@ -9,8 +9,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initWorkbench } from "../application/workspace/init.ts";
+import { filehubInit } from "../application/registry/filehub.ts";
 import { loadCrons } from "../application/automation/definitions.ts";
-import { devRoot, expandTilde, isCompiled, materializeTree } from "./embed.ts";
+import { devRoot, expandTilde, filehubReadme, isCompiled, materializeTree } from "./embed.ts";
 import { resolvePath } from "./paths.ts";
 import { BUNDLE_MANIFEST } from "./manifest.generated.ts";
 import { parse, type CmdContext, type CmdResult, type CommandSpec } from "../application/commands/command.ts";
@@ -318,4 +319,50 @@ test("help outputs for root and core commands render examples that parse cleanly
       expect(parse(tokens.slice(1), ROOT).kind).toBe("run");
     }
   }
+});
+
+test("project filehub concept add/list, refresh, and add context flags wire through the parser", () => {
+  const fh = join(wb, "fh");
+  filehubInit(fh, true, undefined, { resolvePath, expandTilde, filehubReadme, devRoot, wbRoot: wb }, false);
+
+  const initRes = run([
+    "project", "filehub", "concept", "add",
+    "--owner", "project:alpha",
+    "--id", "quotes",
+    "--label", "报价与商务",
+    "--purpose", "客户报价",
+    "--writer", "jionpz",
+    "--init-policy",
+    "--json",
+  ]);
+  expect(initRes.exitCode).toBeUndefined();
+  expect((initRes.data as { action: string }).action).toBe("init_and_created");
+
+  const listRes = run(["project", "filehub", "concept", "list", "--owner", "project:alpha", "--json"]);
+  expect(listRes.exitCode).toBeUndefined();
+  expect((listRes.data as { concepts: Array<{ id: string }> }).concepts.map((c) => c.id)).toEqual(["quotes"]);
+
+  const parsedRefresh = parse(["project", "filehub", "refresh", "--scope", "project:alpha", "--dry-run", "--json"], ROOT);
+  expect(parsedRefresh.kind).toBe("run");
+
+  const parsedAdd = parse([
+    "add", "./raw.pdf", "--to", "project:alpha",
+    "--title", "正式报价",
+    "--purpose", "硬件清单报价",
+    "--workstream", "报价与商务",
+    "--produced-at", "2026-10-05",
+    "--evidence-source", "邮件",
+    "--evidence-status", "user_stated",
+    "--doc-ref", "docs/quote.md",
+    "--supersedes", "assets/alpha/old-quote",
+    "--preserve-name",
+  ], ROOT);
+  if (parsedAdd.kind !== "run") throw new Error("expected run");
+  expect(parsedAdd.args.title).toBe("正式报价");
+  expect(parsedAdd.args.producedAt).toBe("2026-10-05");
+  expect(parsedAdd.args.evidenceStatus).toBe("user_stated");
+  expect(parsedAdd.args.preserveName).toBe(true);
+
+  expect(() => parse(["add", "./raw.pdf", "--to", "project:alpha", "--produced-at", "2026-02-31"], ROOT)).toThrow(/calendar date/);
+  expect(() => parse(["add", "./raw.pdf", "--to", "project:alpha", "--evidence-status", "bogus"], ROOT)).toThrow(/expected one of/);
 });

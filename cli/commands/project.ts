@@ -11,7 +11,11 @@ import {
 } from "../../application/filehub/governance.ts";
 import { buildFilehubPlan, renderFilehubPlan, saveFilehubPlan } from "../../application/filehub/plan.ts";
 import { runFilehubApplyCommand } from "../../application/filehub/migrate.ts";
+import { listFilehubConcepts, upsertFilehubConcept } from "../../application/filehub/policy.ts";
+import { filehubRefreshAll } from "../../application/filehub/refresh.ts";
 import type { FilehubOwner, FilehubRuleMatch } from "../../core/contracts/filehub-policy.ts";
+import { isId } from "../../core/contracts/ids.ts";
+import { fail } from "../../core/shared/errors.ts";
 import type { GbrainDeps } from "../../core/contracts/gbrain.ts";
 import { readJournals } from "../../application/ingest/journal.ts";
 import { domainAdd, domainList, domainRemove } from "../../application/registry/domain.ts";
@@ -143,6 +147,120 @@ export function runProjectFilehubFeedback(
   });
 }
 
+function validTypedOwner(value: string): string | null {
+  if (value.startsWith("project:") && isId(value.slice("project:".length))) return null;
+  if (value.startsWith("resource:") && isId(value.slice("resource:".length))) return null;
+  if (value.startsWith("area:") && value.slice("area:".length).trim().length > 0) return null;
+  return "expected project:<id>, area:<id>, or resource:<id>";
+}
+
+function runProjectFilehubConceptList(ctx: CmdContext, args: Record<string, unknown>): CmdResult {
+  const fh = resolveFilehubRoot(ctx.root);
+  if (!fh) fail(`no filehub registered for workbench ${ctx.root}; run "jspace project filehub init <path> --register" first`);
+  const owner = optS(args.owner) as FilehubOwner | undefined;
+  const res = listFilehubConcepts(fh, owner);
+  const json = b(args.json) || ctx.json;
+  if (res.status === "invalid") {
+    return {
+      exitCode: 1,
+      errors: (res.issues ?? []).map((i) => `${i.path}: ${i.message}`),
+      lines: [],
+      ...(json ? { data: res } : {}),
+    };
+  }
+  if (json) return { lines: [], data: res };
+  if (res.status === "missing") {
+    return { lines: ["filehub policy: missing (.jspace/policy.json not present; 0 concepts)"] };
+  }
+  return {
+    lines: [
+      `filehub concepts (revision=${res.revision}, count=${res.concepts.length}):`,
+      ...res.concepts.map((c) => `  ${c.owner} ${c.id} "${c.label}" -> ${c.segment}/ [${c.status}]`),
+    ],
+    data: res,
+  };
+}
+
+function runProjectFilehubConceptAdd(ctx: CmdContext, args: Record<string, unknown>): CmdResult {
+  const fh = resolveFilehubRoot(ctx.root);
+  if (!fh) fail(`no filehub registered for workbench ${ctx.root}; run "jspace project filehub init <path> --register" first`);
+  const expRevRaw = optS(args.expectedPolicyRev);
+  const res = upsertFilehubConcept(fh, {
+    owner: s(args.owner) as FilehubOwner,
+    id: s(args.id),
+    label: s(args.label),
+    purpose: s(args.purpose),
+    segment: optS(args.segment),
+    aliases: Array.isArray(args.aliases) ? (args.aliases as string[]) : undefined,
+    parentId: optS(args.parent),
+    childAxis: optS(args.childAxis),
+    writer: s(args.writer),
+    ...(expRevRaw !== undefined ? { expectedRevision: Number(expRevRaw) } : {}),
+    initIfMissing: b(args.initPolicy),
+    dryRun: b(args.dryRun) || ctx.dryRun,
+  });
+  const json = b(args.json) || ctx.json;
+  if (!res.ok) {
+    return {
+      exitCode: 1,
+      errors: [res.message],
+      lines: json ? [] : [`jspace: concept add failed (${res.code}): ${res.message}`],
+      ...(json ? { data: res } : {}),
+    };
+  }
+  return {
+    lines: json
+      ? []
+      : [
+          `jspace: ok: concept ${res.action}: ${res.concept.owner} ${res.concept.id} ("${res.concept.label}" -> ${res.concept.segment}/, policy revision=${res.policy.revision})`,
+        ],
+    ...(json ? { data: res } : {}),
+  };
+}
+
+const conceptSpec: CommandSpec = {
+  name: "concept",
+  summary: "list or reuse-first bootstrap/add V9 FileHub policy concepts",
+  commandArgName: "concept_command",
+  children: [
+    {
+      name: "list",
+      summary: "list FileHub policy concepts (read-only)",
+      features: { dir: true, json: true },
+      options: [{ name: "--owner", takesValue: true, validate: validTypedOwner, metavar: "OWNER", help: "filter by project:<id> | area:<id> | resource:<id>" }],
+      handler: (ctx, args) => runProjectFilehubConceptList(ctx, args),
+    },
+    {
+      name: "add",
+      summary: "reuse an existing matching concept or append one via CAS to .jspace/policy.json",
+      features: { dir: true, dryRun: true, json: true },
+      options: [
+        { name: "--owner", required: true, takesValue: true, validate: validTypedOwner, metavar: "OWNER", help: "project:<id> | area:<id> | resource:<id>" },
+        { name: "--id", required: true, takesValue: true, metavar: "ID", help: "portable concept identifier" },
+        { name: "--label", required: true, takesValue: true, metavar: "LABEL", help: "human-readable business matter label" },
+        { name: "--purpose", required: true, takesValue: true, metavar: "TEXT", help: "matter scope/purpose description" },
+        { name: "--segment", takesValue: true, metavar: "DIR", help: "physical subdirectory name (defaults to portable label or id)" },
+        { name: "--alias", dest: "aliases", takesValue: true, repeatable: true, metavar: "ALIAS", help: "synonym alias (repeatable)" },
+        { name: "--parent", takesValue: true, metavar: "CONCEPT_ID", help: "optional parent concept id" },
+        { name: "--child-axis", dest: "childAxis", takesValue: true, metavar: "AXIS", help: "child organization axis (e.g. topic, workstream)" },
+        { name: "--writer", required: true, takesValue: true, metavar: "WRITER", help: "governance_writer identity for CAS check" },
+        {
+          name: "--expected-policy-rev",
+          dest: "expectedPolicyRev",
+          takesValue: true,
+          metavar: "REV",
+          validate: (v) => (/^[1-9]\d*$/.test(v) ? null : "expected positive integer"),
+          help: "expected .jspace/policy.json revision for CAS",
+        },
+        { name: "--init-policy", dest: "initPolicy", takesValue: false, help: "bootstrap .jspace/policy.json if missing" },
+      ],
+      examples: [
+        "jspace project filehub concept add --owner project:alpha --id quotes --label 报价与商务 --purpose \"报价与方案\" --writer jionpz --init-policy --dry-run",
+      ],
+      handler: (ctx, args) => runProjectFilehubConceptAdd(ctx, args),
+    },
+  ],
+};
 const filehubSpec: CommandSpec = {
   name: "filehub", summary: "manage the filehub (asset layer); nav repair lives in `jspace doctor --fix`", commandArgName: "filehub_command",
   children: [
@@ -157,6 +275,19 @@ const filehubSpec: CommandSpec = {
       features: { dir: true, dryRun: true },
       handler: (ctx, args) => filehubUpgrade(optS(args.path), { resolvePath, expandTilde, filehubReadme, wbRoot: ctx.root }, b(args.dryRun)),
     },
+    {
+      name: "refresh",
+      summary: "rebuild derived root and per-owner human-readable Markdown navigation blocks",
+      features: { dir: true, dryRun: true, json: true },
+      options: [{ name: "--scope", takesValue: true, metavar: "OWNER", help: "optional single owner scope (e.g. project:alpha)" }],
+      handler: (ctx, args) =>
+        filehubRefreshAll(
+          { wbRoot: ctx.root, gbrain: realGbrain(), ...(optS(args.scope) !== undefined ? { scope: optS(args.scope) } : {}) },
+          b(args.dryRun) || ctx.dryRun,
+          b(args.json) || ctx.json,
+        ),
+    },
+    conceptSpec,
     {
       name: "check", summary: "audit filehub asset pointers and owner indexes (also available via `jspace doctor --deep`)", features: { dir: true, json: true },
       handler: async (ctx) => {

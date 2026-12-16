@@ -14,7 +14,9 @@ import { sha256Of } from "../workspace/manifest.ts";
 import { addAsset } from "./add.ts";
 import { filehubCheck } from "../filehub/check.ts";
 import { readJournals, writeJournal } from "./journal.ts";
-import { parseOwnerIndex } from "../filehub/index-parse.ts";
+import { ASSET_NAV_END, ASSET_NAV_START, parseOwnerIndex } from "../filehub/index-parse.ts";
+import { upsertFilehubConcept } from "../filehub/policy.ts";
+import { readEnvelopes } from "../pending/envelope.ts";
 import { INGEST_RECEIPTS_DIR } from "./receipt.ts";
 
 let root: string;
@@ -580,4 +582,191 @@ test("FH-02 stale committed journal does not falsely report duplicate after targ
   const second = await addAsset(wb, { source: src, to: "alpha", json: true }, { gbrain: deps, sleepMs: async () => {} });
   expect((second.data as { outcome: string }).outcome).toBe("committed");
   expect(existsSync(join(fh, "projects", "alpha", "2026-12-14-stale.txt"))).toBe(true);
+});
+
+test("FH-C01 rich business context ingest reuses policy concept, keeps 4-col index, and renders derived owner nav", async () => {
+  const boot = upsertFilehubConcept(fh, {
+    owner: "project:alpha",
+    id: "quotes",
+    label: "报价与商务",
+    aliases: ["报价"],
+    purpose: "客户商务报价与合同依据",
+    segment: "报价",
+    writer: "jionpz",
+    initIfMissing: true,
+  });
+  expect(boot.ok).toBe(true);
+
+  const src = join(fh, "_inbox", "IMG_001.pdf");
+  writeFileSync(src, "quote-v1-bytes");
+  const { deps, pages } = fakeGbrain();
+
+  const res = await addAsset(
+    wb,
+    {
+      source: src,
+      to: "project:alpha",
+      title: "客户首轮报价单",
+      purpose: "确定一期硬件 BOM 与现场调试报价 48 万",
+      workstream: "报价",
+      producedAt: "2026-10-05",
+      evidenceSource: "客户邮件附件",
+      evidenceStatus: "user_stated",
+      docRef: "docs/specs/alpha-quote.md",
+      json: true,
+    },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(res.exitCode).toBeUndefined();
+  const data = res.data as {
+    outcome: string;
+    target: string;
+    slug: string;
+    context: { contextState: string; producedAt: string; conceptId?: string; degradedReasons: string[] };
+    navRefresh: { status: string };
+  };
+  expect(data.outcome).toBe("committed");
+  expect(data.target.replace(/\\/g, "/").endsWith("projects/alpha/报价/2026-10-05-客户首轮报价单.pdf")).toBe(true);
+  expect(data.context.contextState).toBe("complete");
+  expect(data.context.producedAt).toBe("2026-10-05");
+  expect(data.context.conceptId).toBe("quotes");
+  expect(data.context.degradedReasons).toEqual([]);
+  expect(data.navRefresh.status).toBe("inserted");
+
+  // Authoritative GBrain page carries business context
+  const page = pages.get(data.slug);
+  expect(page).toBeDefined();
+  const parsedPage = parseMarkdown(page!.content);
+  expect(parsedPage.fields.asset_title).toBe("客户首轮报价单");
+  expect(parsedPage.fields.purpose).toBe("确定一期硬件 BOM 与现场调试报价 48 万");
+  expect(parsedPage.fields.workstream).toBe("报价");
+  expect(parsedPage.fields.concept_id).toBe("quotes");
+  expect(parsedPage.fields.produced_at).toBe("2026-10-05");
+  expect(parsedPage.fields.evidence_status).toBe("user_stated");
+  expect(parsedPage.fields.doc_ref).toBe("docs/specs/alpha-quote.md");
+
+  // Owner index keeps strict 4-column table AND renders derived ASSET-NAV block
+  const indexText = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  const parsedIdx = parseOwnerIndex(indexText);
+  expect(parsedIdx.issues).toEqual([]);
+  expect(parsedIdx.current).toHaveLength(1);
+  expect(parsedIdx.current[0]?.path).toBe("报价/2026-10-05-客户首轮报价单.pdf");
+  expect(indexText).toContain(ASSET_NAV_START);
+  expect(indexText).toContain("### 报价与商务 (quotes)");
+  expect(indexText).toContain("确定一期硬件 BOM 与现场调试报价 48 万");
+  expect(indexText).toContain("产出：2026-10-05");
+  expect(indexText).toContain("文档：`docs/specs/alpha-quote.md`");
+
+  // Same-name next version with --supersedes works and self-supersede is rejected
+  const srcV2 = join(fh, "_inbox", "IMG_001.pdf");
+  writeFileSync(srcV2, "quote-v2-bytes");
+  const v2 = await addAsset(
+    wb,
+    {
+      source: srcV2,
+      to: "project:alpha",
+      slug: "quote-v2",
+      title: "客户首轮报价单 v2",
+      purpose: "更新调试工时后的二轮报价 42 万",
+      workstream: "报价与商务",
+      producedAt: "2026-10-12",
+      evidenceSource: "二轮会议纪要",
+      evidenceStatus: "recorded_evidence",
+      supersedes: data.slug,
+      json: true,
+    },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(v2.exitCode).toBeUndefined();
+  const updatedIdx = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  const navStart = updatedIdx.indexOf(ASSET_NAV_START);
+  const navEnd = updatedIdx.indexOf(ASSET_NAV_END);
+  expect(navStart).toBeGreaterThanOrEqual(0);
+  expect(navEnd).toBeGreaterThan(navStart);
+  const navSection = updatedIdx.slice(navStart, navEnd + ASSET_NAV_END.length);
+  expect(navSection).toContain(`替代：\`${data.slug}\``);
+  expect(navSection.indexOf("[客户首轮报价单 v2]")).toBeGreaterThan(-1);
+  expect(navSection.indexOf("[客户首轮报价单 v2]")).toBeLessThan(
+    navSection.indexOf("[客户首轮报价单]"),
+  );
+
+  const selfSrc = join(fh, "_inbox", "self.pdf");
+  writeFileSync(selfSrc, "self-bytes");
+  await expect(
+    addAsset(
+      wb,
+      { source: selfSrc, to: "project:alpha", slug: "self-doc", supersedes: "assets/alpha/self-doc", dryRun: true },
+      { gbrain: deps },
+    ),
+  ).rejects.toThrow(/supersede itself/);
+});
+
+test("FH-C01 missing context and missing policy degrade without blocking or polluting pending queue", async () => {
+  const src = join(fh, "_inbox", "unexplained.bin");
+  writeFileSync(src, "raw-payload");
+  const { deps } = fakeGbrain();
+
+  const res = await addAsset(wb, { source: src, to: "project:alpha", json: true }, { gbrain: deps, sleepMs: async () => {} });
+  expect(res.exitCode).toBeUndefined();
+  const data = res.data as {
+    outcome: string;
+    context: { contextState: string; producedAt: string; degradedReasons: string[] };
+  };
+  expect(data.outcome).toBe("committed");
+  expect(data.context.contextState).toBe("placeholder");
+  expect(data.context.producedAt).toBe("unknown");
+  expect(data.context.degradedReasons).toContain("placeholder_summary");
+  expect(data.context.degradedReasons).toContain("no_policy_owner_root_fallback");
+
+  // D3: missing business context NEVER enters application/pending/
+  expect(readEnvelopes(wb).records).toHaveLength(0);
+  const indexText = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  expect(indexText).toContain("待补业务用途（占位摘要）");
+  expect(indexText).toContain("产出：unknown");
+});
+
+test("FH-C01 preserves native bundle folder name even when --title is provided and stays idempotent", async () => {
+  const bundleSrc = join(root, "cad-package");
+  mkdirSync(join(bundleSrc, "sub"), { recursive: true });
+  writeFileSync(join(bundleSrc, "README.md"), "# CAD Package\n");
+  writeFileSync(join(bundleSrc, "sub", "part.step"), "STEP");
+  const { deps } = fakeGbrain();
+
+  const res = await addAsset(
+    wb,
+    {
+      source: bundleSrc,
+      to: "project:alpha",
+      title: "机器人机械装配套件",
+      purpose: "整套 CAD 与 README 交付包",
+      producedAt: "2026-10-08",
+      evidenceSource: "研发归档",
+      evidenceStatus: "recorded_evidence",
+      json: true,
+    },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect(res.exitCode).toBeUndefined();
+  expect((res.data as { target: string }).target.replace(/\\/g, "/").endsWith("projects/alpha/cad-package")).toBe(true);
+  const indexText = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  expect(indexText).toContain("`(bundle)`");
+  expect(indexText).toContain("机器人机械装配套件");
+
+  // Repeat ingest reports duplicate idempotently without creating second copy
+  const repeat = await addAsset(
+    wb,
+    {
+      source: bundleSrc,
+      to: "project:alpha",
+      title: "机器人机械装配套件",
+      purpose: "整套 CAD 与 README 交付包",
+      producedAt: "2026-10-08",
+      evidenceSource: "研发归档",
+      evidenceStatus: "recorded_evidence",
+      json: true,
+    },
+    { gbrain: deps, sleepMs: async () => {} },
+  );
+  expect((repeat.data as { outcome: string }).outcome).toBe("duplicate");
+  expect(parseOwnerIndex(readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8")).current).toHaveLength(1);
 });
