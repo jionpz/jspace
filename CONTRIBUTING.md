@@ -21,13 +21,13 @@ python3 scripts/hydrate-jstack.py
 
 需要 Git、Bash、Python 3.9+ 以及支持符号链接和执行权限的文件系统。Windows 请在 WSL 的 Linux 文件系统中克隆并运行。脚本每次运行都会从公开的 [JStack 仓库](https://github.com/jionpz/jstack) 拉取固定提交。
 
-脚本按 `.jstack/lock.json` 的 `jstack.commit` 取出旧源码。该提交包含上游自己随 Git 保存的同一份工作流。脚本用固定版本的迁移工具在临时检出上运行 `migrate-cas` 生成缓存，再对 JSpace 运行 `hydrate`。`doctor` 使用临时用户配置检查本项目及同一个缓存。三个项目插件的 `LOCK` 均显示 `ok` 且命令退出 0，表示恢复成功。
+脚本按 `.jstack/lock.json` 的 `jstack.commit` 检出对应版本的 JStack，运行 `jstack hydrate --repo .`（冷缓存时从该提交内置的 `plugins/` 构建只读 CAS 缓存并水合 `.jstack/vendor/`），随后用隔离临时 `HOME` 运行 `jstack doctor --repo .` 核验同一缓存与项目接线。各端项目插件的 `LOCK` 均显示 `ok` 且命令退出 0，表示恢复成功。
 
-锁为 Claude Code 登记了 `.claude/skills/route`，为 Pi、OMP、Cursor、Codex 登记了 `.agents/skills/route`。两条路径指向同一目录。可从任一入口读取 `stages.md`。在仓库根运行 `.agents/skills/route/locate.sh`，输出的提供者路径应全部位于本仓的 `.jstack/vendor/` 下。[CI 逐端检查命令](.github/workflows/verify.yml)
+本仓采用最小入口模式（`entry_mode: minimal`）：锁为 Claude Code 登记了 `.claude/skills/route`，为 Pi、OMP、Cursor、Codex 登记了 `.agents/skills/route`。两条路径指向同一目录，其余阶段与快路径协议在 `.jstack/vendor/plugins/flow/protocols/` 下按需读取；在仓库根运行 `.agents/skills/route/locate.sh`，输出的提供者路径应全部位于本仓的 `.jstack/vendor/` 下。[CI 逐端检查命令](.github/workflows/verify.yml)
 
 从仓库根打开客户端。首次出现项目信任提示时，审阅仓库指令与钩子后再确认。用 Pi 做非交互验证时，`pi --approve --mode rpc` 允许本次进程发现项目技能。发送一行 `{"type":"get_commands"}`，响应应列出 `skill:route`。Codex 加载项目钩子时还需单独确认钩子信任。
 
-恢复的 `.jstack/vendor/` 是只读本地副本。JStack 将其加入 Git 公共目录的 `info/exclude`。缓存默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/jstack/cas`，可通过 `JSTACK_CAS_DIR` 指定空目录复验。单独运行新版 `jstack hydrate` 时，空缓存会让它从新版工具自身取工作流，与本仓旧锁的摘要不符。请使用上面的仓内命令。
+恢复的 `.jstack/vendor/` 是只读本地副本。JStack 将其加入 Git 公共目录的 `info/exclude`。缓存默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/jstack/cas`，可通过 `JSTACK_CAS_DIR` 指定空目录复验。若本机安装的 `jstack` 版本与 `.jstack/lock.json` 锁定的提交不同，空缓存下直接运行 `jstack hydrate` 会因树摘要不匹配而拒绝覆盖；请使用上面的 `python3 scripts/hydrate-jstack.py` 按锁恢复。
 
 ## 开发验证（提交前）
 
@@ -80,7 +80,7 @@ GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts
 恢复完成后，工程任务先调用 JStack `route`，按仓库级 `verify.command` 执行基础验证。
 
 - 公开任务用 GitHub Issues，开发规则见[后端开发约定](docs/agents/conventions/backend/index.md)。
-- 旧的本地任务在 `.jstack-local/tickets/` 跟踪，原资料和映射在 `.jstack-retired-trellis/` 保留。同步前在旧 checkout 预览 `jstack retire trellis --repo . --task-map <映射文件>`，消除阻塞后加 `--apply`。
+- 本地临时任务笔记（如有）放在未跟踪目录，不进入版本库。
 
 请勿把个人任务笔记或机器路径提交进仓库。
 
