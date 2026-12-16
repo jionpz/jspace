@@ -626,7 +626,7 @@ test("FH-C01 rich business context ingest reuses policy concept, keeps 4-col ind
     navRefresh: { status: string };
   };
   expect(data.outcome).toBe("committed");
-  expect(data.target.endsWith("projects/alpha/报价/2026-10-05-客户首轮报价单.pdf")).toBe(true);
+  expect(data.target.replace(/\\/g, "/").endsWith("projects/alpha/报价/2026-10-05-客户首轮报价单.pdf")).toBe(true);
   expect(data.context.contextState).toBe("complete");
   expect(data.context.producedAt).toBe("2026-10-05");
   expect(data.context.conceptId).toBe("quotes");
@@ -747,7 +747,7 @@ test("FH-C01 preserves native bundle folder name even when --title is provided a
     { gbrain: deps, sleepMs: async () => {} },
   );
   expect(res.exitCode).toBeUndefined();
-  expect((res.data as { target: string }).target.endsWith("projects/alpha/cad-package")).toBe(true);
+  expect((res.data as { target: string }).target.replace(/\\/g, "/").endsWith("projects/alpha/cad-package")).toBe(true);
   const indexText = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
   expect(indexText).toContain("`(bundle)`");
   expect(indexText).toContain("机器人机械装配套件");
