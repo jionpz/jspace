@@ -32,7 +32,7 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "skills/asset-ingest/references/deep-extract.md", sha256: "a85f566735d1fa5622216092bd747d6eb884c2e0d48e5204b89e00629b173cb8", ownership: "seed" },
   { path: "skills/asset-ingest/references/filing.md", sha256: "c47a79b6f86f2c4344d3ddf792652324b29ad2b867936be820f133af7d585d87", ownership: "seed" },
   { path: "skills/asset-ingest/references/gbrain-write.md", sha256: "ffb71e4afb38ffedec083959275a697c881a60361b5d6c83a5778c11a7d29fb5", ownership: "seed" },
-  { path: "skills/asset-ingest/references/migration.md", sha256: "b7152ec0695fc58260d896613c5945018fc67237b5380af80304384dea406d66", ownership: "seed" },
+  { path: "skills/asset-ingest/references/migration.md", sha256: "4d86a84e09ac8c8d5740274eca14a71e551c7aedac283ab7ac1a1cde954a65ed", ownership: "seed" },
   { path: "skills/asset-ingest/scripts/extract.py", sha256: "058ddee53fd9b0227e03aaa1443cca31e443aa652e51b53f3ffe3b4328dfa9e0", ownership: "seed" },
   { path: "skills/asset-ingest/scripts/office-extract.py", sha256: "d70f82ff2dd6649700d1368e3939efa43a2324bdb026105331a90f736ac17db5", ownership: "seed" },
   { path: "skills/memory-recall/SKILL.md", sha256: "69baaecfab5ee081bb78b1871f979f76f6f87d8739ade88516643e72b83198f2", ownership: "seed" },

@@ -1,7 +1,15 @@
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { CmdContext, CmdResult, CommandSpec } from "../../application/commands/command.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import { readWorkbenchState, type WorkbenchStateReads } from "../../adapters/fs/workbench-state.ts";
 import { PROJECT_COLLECT_TIMEOUT_MS } from "../../application/context/project-states.ts";
+import {
+  authorizeFilehubPlan,
+  buildFilehubBackfillPlan,
+  renderFilehubBackfillPreview,
+  type BackfillAnnotation,
+} from "../../application/filehub/backfill.ts";
 import { filehubCheck, renderFilehubCheck, type FilehubRegistryProject } from "../../application/filehub/check.ts";
 import {
   answerFilehubGovernanceItem,
@@ -315,6 +323,10 @@ const filehubSpec: CommandSpec = {
       options: [
         { name: "--scope", takesValue: true, metavar: "OWNER", help: "optional owner scope (e.g. project:alpha, area:research, resource:handbooks)" },
         { name: "--save", takesValue: false, help: "explicitly persist the plan snapshot under workbench .jspace/state/filehub-plans/" },
+        { name: "--backfill", takesValue: false, help: "run read-only historical context recovery and first-class routing (logs/scaffolding/bundles)" },
+        { name: "--annotations", takesValue: true, metavar: "FILE", help: "JSON file containing BackfillAnnotation[] evidence entries (read-only)" },
+        { name: "--approve-low-risk", dest: "approveLowRisk", takesValue: false, help: "with --backfill --save --approved-by, freeze an immutable scoped authorization over low-risk items only" },
+        { name: "--approved-by", dest: "approvedBy", takesValue: true, metavar: "WHO", help: "operator identifier approving a scoped batch plan" },
         { name: "--exclude-path", dest: "excludedPaths", takesValue: true, repeatable: true, metavar: "PATH", help: "explicitly exclude a FileHub top-level or relative path from traversal (repeatable)" },
         { name: "--max-rows", dest: "maxRows", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-rows: invalid integer"), help: "bounded GBrain page row limit" },
         { name: "--max-pages", dest: "maxPages", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-pages: invalid integer"), help: "bounded GBrain page pagination limit" },
@@ -322,6 +334,57 @@ const filehubSpec: CommandSpec = {
       handler: async (ctx, args) => {
         const reg = registrySnapshot(readWorkbenchState(ctx.root));
         const excludedPaths = args.excludedPaths as string[] | undefined;
+        const useBackfill = b(args.backfill);
+        const approveLowRisk = b(args.approveLowRisk);
+        const approvedBy = optS(args.approvedBy);
+        const annotationsFile = optS(args.annotations);
+        const save = b(args.save);
+
+        if (approveLowRisk) {
+          if (!useBackfill) fail("--approve-low-risk requires --backfill");
+          if (!save) fail("--approve-low-risk requires --save");
+          if (!approvedBy?.trim()) fail("--approve-low-risk requires --approved-by <WHO>");
+        }
+
+        let annotations: BackfillAnnotation[] | undefined;
+        if (annotationsFile) {
+          const absAnn = resolve(ctx.cwd, expandTilde(annotationsFile));
+          if (!existsSync(absAnn)) fail(`annotations file not found: ${absAnn}`);
+          const rawAnn = JSON.parse(readFileSync(absAnn, "utf-8"));
+          if (!Array.isArray(rawAnn)) fail(`annotations file must contain a JSON array: ${absAnn}`);
+          annotations = rawAnn as BackfillAnnotation[];
+        }
+
+        if (useBackfill) {
+          const report = await buildFilehubBackfillPlan(
+            realGbrain(),
+            { root: resolveFilehubRoot(ctx.root), projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) },
+            {
+              wbRoot: ctx.root,
+              ...(optS(args.scope) !== undefined ? { scope: optS(args.scope) } : {}),
+              ...(excludedPaths?.length ? { excludedPaths } : {}),
+              ...(annotations ? { annotations } : {}),
+              ...(optS(args.maxRows) !== undefined ? { maxListRows: Number(s(args.maxRows)) } : {}),
+              ...(optS(args.maxPages) !== undefined ? { maxListPages: Number(s(args.maxPages)) } : {}),
+            },
+          );
+          const planToSave = approveLowRisk
+            ? authorizeFilehubPlan(report.plan, {
+                itemIds: report.lowRiskItemIds,
+                approvedBy: approvedBy!,
+              })
+            : report.plan;
+          const savedPath = save ? saveFilehubPlan(ctx.root, planToSave) : undefined;
+          const payload = {
+            planId: planToSave.planId,
+            ...report,
+            ...(approveLowRisk ? { authorizedPlan: planToSave } : {}),
+            ...(savedPath ? { savedPath } : {}),
+          };
+          if (ctx.json) return { lines: [], data: payload };
+          return { ...renderFilehubBackfillPreview(report, savedPath), data: payload };
+        }
+
         const plan = await buildFilehubPlan(
           realGbrain(),
           { root: resolveFilehubRoot(ctx.root), projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) },
@@ -332,7 +395,7 @@ const filehubSpec: CommandSpec = {
             ...(optS(args.maxPages) !== undefined ? { maxListPages: Number(s(args.maxPages)) } : {}),
           },
         );
-        const savedPath = b(args.save) ? saveFilehubPlan(ctx.root, plan) : undefined;
+        const savedPath = save ? saveFilehubPlan(ctx.root, plan) : undefined;
         const payload = savedPath ? { ...plan, savedPath } : plan;
         if (ctx.json) return { lines: [], data: payload };
         return { ...renderFilehubPlan(plan, savedPath), data: payload };
