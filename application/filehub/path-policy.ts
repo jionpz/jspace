@@ -2,11 +2,19 @@
 // scanner, bundle preflight and bundle traversal. Keep this heuristic in one
 // place so staging cannot copy a path that check refuses to read.
 
+/** Heuristic restricted directory check (segments literally named secrets/credentials),
+ *  distinct from file-level heuristics like `isRestrictedPath` so legitimate owners
+ *  like `projects/secret` are not falsely masked. */
+export function isRestrictedDir(relPath: string): boolean {
+  const segments = relPath.replace(/\\/g, "/").toLowerCase().split("/");
+  return segments.some((segment) => segment === "secrets" || segment === "credentials");
+}
+
 /** Heuristic restricted path, not a content DLP. It names locations that bundle
  *  staging must refuse and check must never read on a page/manifest's demand. */
 export function isRestrictedPath(relPath: string): boolean {
+  if (isRestrictedDir(relPath)) return true;
   const segments = relPath.toLowerCase().split("/");
-  if (segments.some((segment) => segment === "secrets" || segment === "credentials")) return true;
   const base = segments.at(-1) ?? "";
   return (
     base === ".env" ||

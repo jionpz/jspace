@@ -17,6 +17,9 @@ export const FILEHUB_MIGRATION_KINDS = [
   "relocate_same_owner",
   "relocate_cross_owner",
   "relocate_bundle",
+  "enrich_context",
+  "register_bundle",
+  "declare_support_path",
 ] as const;
 export type FilehubMigrationKind = (typeof FILEHUB_MIGRATION_KINDS)[number];
 
@@ -60,6 +63,8 @@ export interface FilehubMigrationRecordV1 {
   unverifiedBoundaries: string[];
   retainSource: boolean;
   cleanupCompleted: boolean;
+  updatedIndexShas?: Record<string, string>;
+  backupRef?: string;
   failureReason?: string;
   createdAt: string;
   updatedAt: string;
@@ -92,6 +97,8 @@ const RECORD_FIELDS = [
   "unverifiedBoundaries",
   "retainSource",
   "cleanupCompleted",
+  "updatedIndexShas",
+  "backupRef",
   "failureReason",
   "createdAt",
   "updatedAt",
@@ -113,6 +120,34 @@ function readOptionalString(obj: Record<string, unknown>, key: string, prefix: s
     return undefined;
   }
   return val;
+}
+
+function readOptionalShaMap(
+  obj: Record<string, unknown>,
+  key: string,
+  prefix: string,
+  issues: IssueCollector,
+): Record<string, string> | undefined {
+  const val = obj[key];
+  if (val === undefined) return undefined;
+  if (!isRecord(val)) {
+    issues.add(`filehub.migration.${key}.invalid`, `${prefix}.${key}`, `${key} must be an object`);
+    return undefined;
+  }
+  const before = issues.issues.length;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(val)) {
+    if (!k.trim()) {
+      issues.add(`filehub.migration.${key}.invalid`, `${prefix}.${key}`, `${key} keys must be non-empty strings`);
+      continue;
+    }
+    if (typeof v !== "string" || !SHA256_RE.test(v)) {
+      issues.add(`filehub.migration.${key}.invalid`, `${prefix}.${key}.${k}`, `${key} values must be 64-character sha256 digests`);
+      continue;
+    }
+    out[k] = v;
+  }
+  return issues.issues.length === before ? out : undefined;
 }
 
 export function decodeFilehubMigrationRecord(input: unknown): DecodeResult<FilehubMigrationRecordV1> {
@@ -157,6 +192,8 @@ export function decodeFilehubMigrationRecord(input: unknown): DecodeResult<Fileh
   const newManifestRelPath = readOptionalString(input, "newManifestRelPath", "filehub.migration", issues);
   const expectedPageRevision = readOptionalString(input, "expectedPageRevision", "filehub.migration", issues);
   const newPageRevision = readOptionalString(input, "newPageRevision", "filehub.migration", issues);
+  const updatedIndexShas = readOptionalShaMap(input, "updatedIndexShas", "filehub.migration", issues);
+  const backupRef = readOptionalString(input, "backupRef", "filehub.migration", issues);
   const failureReason = readOptionalString(input, "failureReason", "filehub.migration", issues);
 
   const knownReferences = readStringArray(input.knownReferences, "filehub.migration.knownReferences", "filehub.migration.knownReferences.invalid", issues);
@@ -203,6 +240,8 @@ export function decodeFilehubMigrationRecord(input: unknown): DecodeResult<Fileh
     unverifiedBoundaries,
     retainSource: input.retainSource,
     cleanupCompleted: input.cleanupCompleted,
+    ...(updatedIndexShas !== undefined ? { updatedIndexShas } : {}),
+    ...(backupRef !== undefined ? { backupRef } : {}),
     ...(failureReason !== undefined ? { failureReason } : {}),
     createdAt,
     updatedAt,

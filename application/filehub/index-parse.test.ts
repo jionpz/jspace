@@ -8,7 +8,9 @@ import {
   ASSET_REFERENCES_START,
   ensureCurrentIndexRow,
   ensureReferenceIndexRow,
+  ensureSupportPathInIndex,
   isCurrentOwnershipLine,
+  isSupportPath,
   moveCurrentRowToHistory,
   ownerRootFromIndexPath,
   ownershipRowMatchIssue,
@@ -479,5 +481,41 @@ describe("ASSET-NAV derived block coexistence", () => {
 
     const unclosed = `# Alpha\n${ASSET_NAV_START}\n- [x](x.pdf)\n`;
     expect(parseOwnerIndex(unclosed).issues.map((i) => i.code)).toContain("marker_unclosed");
+  });
+});
+
+describe("support_paths frontmatter helpers", () => {
+  test("parses supportPaths, checks membership, and updates frontmatter idempotently preserving nav/body", () => {
+    const initial = [
+      "# Alpha",
+      "",
+      "| 文件 | 类型 | 日期 | gbrain slug |",
+      "| --- | --- | --- | --- |",
+      "| quote.pdf | document | 2026-10-01 | `assets/alpha/quote` |",
+      "",
+      ASSET_NAV_START,
+      "- [Quote](quote.pdf)",
+      ASSET_NAV_END,
+      "",
+    ].join("\n");
+
+    const first = ensureSupportPathInIndex(initial, "scripts/build.sh");
+    expect(first.changed).toBe(true);
+    const second = ensureSupportPathInIndex(first.content, "scripts");
+    expect(second.changed).toBe(true);
+    const repeat = ensureSupportPathInIndex(second.content, "scripts");
+    expect(repeat.changed).toBe(false);
+
+    const parsed = parseOwnerIndex(second.content);
+    expect(parsed.issues).toEqual([]);
+    expect(parsed.supportPaths).toEqual(["scripts", "scripts/build.sh"]);
+    expect(parsed.current).toHaveLength(1);
+    expect(second.content).toContain(ASSET_NAV_START);
+
+    expect(isSupportPath("projects/alpha", "projects/alpha/scripts/helper/run.ts", parsed.supportPaths)).toBe(true);
+    expect(isSupportPath("projects/alpha", "projects/alpha/quotes/q.pdf", parsed.supportPaths)).toBe(false);
+
+    const invalidParsed = parseOwnerIndex("---\nsupport_paths: [../escape]\n---\n# Alpha\n");
+    expect(invalidParsed.issues.map((i) => i.code)).toContain("support_path_invalid");
   });
 });

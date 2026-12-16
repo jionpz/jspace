@@ -54,4 +54,29 @@ describe("decodeFilehubMigrationRecord", () => {
       expect(codes).toContain("filehub.migration.unknown-field");
     }
   });
+
+  test("accepts extended migration kinds, updatedIndexShas, and backupRef; rejects invalid digests", () => {
+    for (const kind of ["enrich_context", "register_bundle", "declare_support_path"] as const) {
+      const ok = decodeFilehubMigrationRecord({
+        ...validRecord(),
+        kind,
+        updatedIndexShas: { "projects/alpha/index.md": "b".repeat(64) },
+        backupRef: "/backups/2026-12-16",
+      });
+      expect(ok.ok).toBe(true);
+      if (ok.ok) {
+        expect(ok.value.updatedIndexShas?.["projects/alpha/index.md"]).toBe("b".repeat(64));
+        expect(ok.value.backupRef).toBe("/backups/2026-12-16");
+      }
+    }
+
+    const bad = decodeFilehubMigrationRecord({
+      ...validRecord(),
+      updatedIndexShas: { "projects/alpha/index.md": "bad-sha" },
+    });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(bad.issues.map((i) => i.code)).toContain("filehub.migration.updatedIndexShas.invalid");
+    }
+  });
 });

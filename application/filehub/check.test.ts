@@ -1,7 +1,7 @@
 // application/filehub/check.test.ts — contract tests for cross-store filehub audit.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -125,7 +125,7 @@ test("verifies valid bundle manifest and flags tampered member hash", async () =
   const memberSha = sha("hello bundle\n");
   const members = [{ path: "README.md", kind: "file" as const, size: 13, sha256: memberSha, executable: false }];
   const agg = aggregateForMembers(members);
-  const manRel = bundleManifestRelPath("acme", "kit");
+  const manRel = bundleManifestRelPath("projects/acme", "assets/acme/kit");
   const manifestText = serializeAssetBundleManifest({
     schema_version: 1,
     kind: "asset-bundle",
@@ -317,4 +317,103 @@ test("FH-03 supports resumable bounded GBrain pagination without falsely claimin
   const resumed = await filehubCheck(pagedGbrain, { root: fh, projects: PROJECTS }, { cursor: first.coverage.memory.nextCursor });
   expect(resumed.coverage.memory.state).toBe("complete");
   expect(resumed.coverage.memory.nextCursor).toBeUndefined();
+});
+
+test("FH-C02 expands read-only audit coverage across top-level, archive, support_paths, and non-traversed excluded/sensitive dirs", async () => {
+  // No .jspace/policy.json at start -> must stay read-only (never create policy.json)
+  // 1. Registered current asset + support_paths script under projects/acme
+  writeFileSync(join(fh, "projects", "acme", "spec.pdf"), "spec-bytes");
+  writeFileSync(join(fh, "projects", "acme", "root-unindexed.md"), "loose-in-owner-root");
+  mkdirSync(join(fh, "projects", "acme", "scripts", "nested"), { recursive: true });
+  writeFileSync(join(fh, "projects", "acme", "scripts", "nested", "deploy.sh"), "echo hi");
+  writeFileSync(
+    join(fh, "projects", "acme", "index.md"),
+    [
+      "---",
+      "support_paths:",
+      "  - scripts",
+      "---",
+      "# Acme",
+      "| spec.pdf | document | 2026-12-16 | `assets/acme/spec` |",
+      "",
+    ].join("\n"),
+  );
+
+  // 2. Archive cold files (counted in archive_files, NOT flagged as asset.unindexed)
+  mkdirSync(join(fh, "archive", "2025"), { recursive: true });
+  writeFileSync(join(fh, "archive", "2025", "closed.pdf"), "old");
+
+  // 3. Top-level loose file, top-level empty dir, top-level non-empty dir
+  writeFileSync(join(fh, "stray-top.txt"), "top");
+  mkdirSync(join(fh, "EmptyTopDir"), { recursive: true });
+  mkdirSync(join(fh, "TempStaging"), { recursive: true });
+  writeFileSync(join(fh, "TempStaging", "draft.md"), "staging");
+
+  // 4. Explicit excluded top-level sensitive dir & restricted secrets dir with canary files inside (MUST NOT traverse or report inner names)
+  mkdirSync(join(fh, "PrivateVault", "deep"), { recursive: true });
+  writeFileSync(join(fh, "PrivateVault", "deep", "canary-private-secret.txt"), "top-secret");
+  mkdirSync(join(fh, "projects", "acme", "secrets"), { recursive: true });
+  writeFileSync(join(fh, "projects", "acme", "secrets", "canary-api-token.txt"), "tok");
+
+  let putCalled = 0;
+  const gbrain: GbrainDeps = {
+    ...fakeGbrain({
+      "assets/acme/spec": {
+        content: `---\nproject: acme\nrel_path: projects/acme/spec.pdf\nsource_sha256: ${sha("spec-bytes")}\ntags: [asset, source:session]\n---\n# spec\n`,
+      },
+    }),
+    putPage: async () => {
+      putCalled++;
+      return { ok: false, code: "process_error", message: "read-only" };
+    },
+  };
+
+  const report = await filehubCheck(
+    gbrain,
+    { root: fh, projects: PROJECTS },
+    { excludedPaths: ["PrivateVault"] },
+  );
+
+  const inv = report.coverage.files.inventory!;
+  expect(inv.registered_current_assets).toBe(1);
+  expect(inv.owner_unindexed_files).toBe(1);
+  expect(inv.owner_root_unindexed_files).toBe(1);
+  expect(inv.support_paths_declared).toBe(1);
+  expect(inv.support_path_files).toBe(1);
+  expect(inv.archive_files).toBe(1);
+  expect(inv.top_level_loose_files).toEqual(["stray-top.txt"]);
+  expect(inv.top_level_nonstandard_dirs).toEqual([
+    { path: "EmptyTopDir", kind: "empty", coverage: "complete" },
+    {
+      path: "PrivateVault",
+      kind: "excluded_policy",
+      coverage: "excluded",
+      reason: "excluded via audit options (PrivateVault)",
+    },
+    { path: "TempStaging", kind: "non_empty", coverage: "complete" },
+  ]);
+  expect(inv.excluded_paths.some((e) => e.path === "PrivateVault" && e.coverage === "excluded")).toBe(true);
+  expect(inv.excluded_paths.some((e) => e.path === "projects/acme/secrets" && e.coverage === "excluded")).toBe(true);
+  expect(report.coverage.domains?.excluded).toBe("excluded");
+  expect(report.coverage.files.archive_files).toBe(1);
+
+  // Canary files inside excluded/sensitive directories MUST NEVER appear in findings or inventory
+  const serialized = JSON.stringify(report);
+  expect(serialized).not.toContain("canary-private-secret.txt");
+  expect(serialized).not.toContain("canary-api-token.txt");
+  expect(report.findings.some((f) => f.path === "projects/acme/scripts/nested/deploy.sh")).toBe(false);
+  expect(report.findings.some((f) => f.path === "archive/2025/closed.pdf")).toBe(false);
+  expect(report.findings.map((f) => f.code)).toEqual(
+    expect.arrayContaining([
+      "filehub.top_level.loose_file",
+      "filehub.top_level.empty_dir",
+      "filehub.top_level.nonstandard_dir",
+      "asset.unindexed",
+    ]),
+  );
+
+  // Read-only guarantee: policy.json not auto-created, GBrain not written, files untouched
+  expect(existsSync(join(fh, ".jspace", "policy.json"))).toBe(false);
+  expect(putCalled).toBe(0);
+  expect(renderFilehubCheck(report).lines.some((l) => l.includes("inventory:"))).toBe(true);
 });

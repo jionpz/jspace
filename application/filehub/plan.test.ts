@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeFilehubGovernancePlan } from "../../core/contracts/filehub-plan.ts";
 import type { GbrainDeps, GbrainPageResult } from "../../core/contracts/gbrain.ts";
-import { buildFilehubPlan, checkFilehubPlanStaleness, renderFilehubPlan, saveFilehubPlan } from "./plan.ts";
+import {
+  buildFilehubPlan,
+  checkFilehubPlanItemPreconditions,
+  checkFilehubPlanLevelPreconditions,
+  checkFilehubPlanStaleness,
+  renderFilehubPlan,
+  saveFilehubPlan,
+} from "./plan.ts";
 import type { FilehubRegistryProject } from "./check.ts";
 
 let root: string;
@@ -144,4 +151,59 @@ test("buildFilehubPlan produces deterministic, read-only candidates with precond
   expect(staleness.stale).toBe(true);
   expect(staleness.reasons.some((r) => r.includes("policy revision changed"))).toBe(true);
   expect(staleness.reasons.some((r) => r.includes("source changed"))).toBe(true);
+});
+
+test("FH-C02 separates plan-level and per-item preconditions and snapshots directory expectedMemberHashes", async () => {
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(fh, ".jspace", "policy.json"),
+    JSON.stringify({
+      schema_version: 1,
+      revision: 1,
+      scope: "filehub",
+      defaults: { governance: "manual" },
+      authorization: { governance_writer: "curator", allow_new_subcategories: false },
+      exceptions: [],
+      concepts: [
+        {
+          id: "research",
+          owner: "area:research",
+          label: "研究",
+          aliases: ["调研"],
+          purpose: "Research",
+          parent_id: null,
+          segment: "研究",
+          child_axis: null,
+          status: "active",
+          replacement_id: null,
+        },
+      ],
+    }),
+  );
+  mkdirSync(join(fh, "areas", "research", "调研"), { recursive: true });
+  writeFileSync(join(fh, "areas", "research", "调研", "a.md"), "alpha-notes");
+  writeFileSync(join(fh, "areas", "research", "index.md"), "# Research\n");
+  writeFileSync(join(fh, "top-stray.txt"), "top");
+  mkdirSync(join(fh, "EmptyDir"), { recursive: true });
+
+  const plan = await buildFilehubPlan(fakeGbrain({}), { root: fh, projects: PROJECTS });
+  const synonymItem = plan.items.find((i) => i.action === "merge_synonym_dir");
+  expect(synonymItem?.preconditions.expectedMemberHashes).toEqual({
+    "areas/research/调研/a.md": sha("alpha-notes"),
+  });
+  expect(plan.items.some((i) => i.findingCode === "filehub.top_level.empty_dir")).toBe(true);
+  expect(plan.items.some((i) => i.findingCode === "filehub.top_level.loose_file")).toBe(true);
+
+  const planLevel = checkFilehubPlanLevelPreconditions(fh, plan);
+  expect(planLevel.ok).toBe(true);
+
+  // Simulated same-owner index progression keeps per-item check passing when expectedIndexShas tracks legitimate write
+  writeFileSync(join(fh, "areas", "research", "index.md"), "# Research\n| 调研/a.md | document | 2026-12-16 | `assets/research/a` |\n");
+  const updatedIdxSha = sha(readFileSync(join(fh, "areas", "research", "index.md"), "utf-8"));
+  const staleWithoutProgress = await checkFilehubPlanItemPreconditions(fh, synonymItem!);
+  expect(staleWithoutProgress.ok).toBe(false);
+  const okWithProgress = await checkFilehubPlanItemPreconditions(fh, synonymItem!, {
+    expectedIndexShas: new Map([["areas/research/index.md", updatedIdxSha]]),
+  });
+  expect(okWithProgress.ok).toBe(true);
 });
