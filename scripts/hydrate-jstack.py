@@ -8,7 +8,6 @@ import tempfile
 from pathlib import Path
 
 UPSTREAM = "https://github.com/jionpz/jstack.git"
-CAS_TOOL = "b5df3c02102b193a697544ff0a4cbbe2abf8bfd3"
 
 
 def main():
@@ -21,19 +20,13 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="jspace-jstack-") as tmp:
         tool = Path(tmp) / "tool"
-        seed = Path(tmp) / "locked-source"
         subprocess.check_call(["git", "init", "-q", tool])
         git = ["git", "-C", tool]
         subprocess.check_call([*git, "config", "core.autocrlf", "false"])
-        subprocess.check_call([*git, "fetch", "-q", "--depth=1", "--no-tags", UPSTREAM, CAS_TOOL, workflow])
-        subprocess.check_call([*git, "checkout", "-q", "--detach", CAS_TOOL])
-        subprocess.check_call([*git, "worktree", "add", "-q", "--detach", seed, workflow])
+        subprocess.check_call([*git, "fetch", "-q", "--depth=1", "--no-tags", UPSTREAM, workflow])
+        subprocess.check_call([*git, "checkout", "-q", "--detach", workflow])
 
-        # This upstream revision also committed its own installed workflow.
-        if json.loads((seed / lock_path).read_bytes())["vendor"] != lock["vendor"]:
-            sys.exit("The locked JStack checkout's vendor does not match the JSpace lock")
         jstack = tool / "jstack"
-        subprocess.check_call([jstack, "migrate-cas", "--repo", seed], stdout=subprocess.DEVNULL)
         subprocess.check_call([jstack, "hydrate", "--repo", repo])
         # doctor also scans user-level installs. Check this project against its real CAS.
         doctor_home = Path(tmp) / "home"
