@@ -2,7 +2,7 @@
 // first-class candidate routing, immutable scoped batch authorization, and outcome reporting (#133).
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { basename, extname, join, posix } from "node:path";
+import { basename, extname, posix } from "node:path";
 import {
   extractAssetContextFromPage,
   isIsoDate,
@@ -30,7 +30,9 @@ import {
 import type { GbrainDeps, GbrainPage } from "../../core/contracts/gbrain.ts";
 import { auditFilehubStore, type FilehubCheckInput } from "../diagnostics/deep-audit.ts";
 import { readJournals } from "../ingest/journal.ts";
-import { confinedWithin } from "../registry/helpers.ts";
+import {
+  checkPathExcluded, filehubPathInScope, filehubPathIntersectsScope, filehubPlainPath, filehubScopePrefix, filehubTreeTouchesExcluded,
+} from "./path-policy.ts";
 import { localStamp } from "../time.ts";
 import { scanBundleTree } from "./bundle.ts";
 import { parseOwnerIndex, resolveOwnerIndexPath } from "./index-parse.ts";
@@ -163,22 +165,6 @@ function ownerRootFromRelPath(relPath: string): string | null {
   return null;
 }
 
-function scopeMatches(relPath: string, scopePrefix: string | null): boolean {
-  if (!scopePrefix) return true;
-  const norm = normRel(relPath);
-  return norm === scopePrefix || norm.startsWith(`${scopePrefix}/`);
-}
-
-function scopeToPrefix(scope?: string): string | null {
-  if (!scope) return null;
-  const trimmed = normRel(scope);
-  if (!trimmed || trimmed === "all") return null;
-  if (trimmed.startsWith("project:")) return `projects/${trimmed.slice("project:".length)}`;
-  if (trimmed.startsWith("area:")) return `areas/${trimmed.slice("area:".length)}`;
-  if (trimmed.startsWith("resource:")) return `resources/${trimmed.slice("resource:".length)}`;
-  return trimmed;
-}
-
 /** Conservative external-dependency heuristic by extension (CAD, EDA, Adobe, MS Project, PowerBI). */
 export function hasExternalDependencyRisk(relPath: string): string | null {
   const ext = extname(normRel(relPath)).toLowerCase();
@@ -269,17 +255,23 @@ function versionStemKey(relPath: string): { dir: string; stem: string; ext: stri
   return { dir, stem: stem || noExt.toLowerCase(), ext: ext.toLowerCase() };
 }
 
-function collectOwnerIndexPaths(rootReal: string): string[] {
+function collectOwnerIndexPaths(rootReal: string, policy: FilehubPolicy | null, opts: BackfillOptions): string[] {
   const out: string[] = [];
   for (const dom of ["projects", "areas", "resources"]) {
-    const domAbs = join(rootReal, dom);
-    if (!existsSync(domAbs)) continue;
+    if (!filehubPathIntersectsScope(dom, opts.readScopePrefix) || checkPathExcluded(policy, opts, dom, true)) continue;
+    const domAbs = filehubPlainPath(rootReal, dom);
+    if (!domAbs) continue;
     let names: string[];
     try { names = readdirSync(domAbs); } catch { continue; }
     for (const n of names) {
       if (n.startsWith(".")) continue;
-      const idxRel = `${dom}/${n}/index.md`;
-      const idxAbs = join(rootReal, idxRel);
+      const ownerRel = [dom, n].join("/");
+      const idxRel = [ownerRel, "index.md"].join("/");
+      if (!filehubPathIntersectsScope(ownerRel, opts.readScopePrefix) ||
+          checkPathExcluded(policy, opts, ownerRel, true) ||
+          checkPathExcluded(policy, opts, idxRel, false)) continue;
+      const idxAbs = filehubPlainPath(rootReal, idxRel);
+      if (!idxAbs) continue;
       try {
         const st = lstatSync(idxAbs);
         if (!st.isSymbolicLink() && st.isFile()) out.push(idxRel);
@@ -303,19 +295,30 @@ export async function buildFilehubBackfillPlan(
   input: FilehubCheckInput,
   opts: BackfillOptions = {},
 ): Promise<FilehubBackfillReport> {
-  // Base mechanical plan provides coverage, audit findings, refs, and directory snapshots.
-  const basePlan = await buildFilehubPlan(gbrain, input, opts);
-  const report = await auditFilehubStore(gbrain, input, opts);
+  // Give the mechanical and semantic passes the same read scope.
+  const scopePrefix = filehubScopePrefix(opts.scope);
+  const readOpts = { ...opts, ...(scopePrefix ? { readScopePrefix: scopePrefix } : {}) };
+  const basePlan = await buildFilehubPlan(gbrain, input, readOpts);
+  const report = await auditFilehubStore(gbrain, input, readOpts);
   const rootReal = input.root && existsSync(input.root) ? realpathSync(input.root) : null;
   const policyRead = rootReal ? readFilehubPolicy(rootReal) : null;
   const policy: FilehubPolicy | null = policyRead?.status === "ok" ? policyRead.value : null;
   const policyRevision = policy?.revision ?? null;
-  const scopePrefix = scopeToPrefix(opts.scope);
+  const canRead = (rel: string, isDir = false): boolean =>
+    filehubPathInScope(rel, scopePrefix) && !checkPathExcluded(policy, opts, rel, isDir);
+  const bounded = Boolean(scopePrefix || opts.excludedPaths?.length || policy?.excluded_paths?.length || report.coverage.files.excluded?.length);
+  const indexHash = (rel: string): string | undefined => {
+    if (!rootReal || checkPathExcluded(policy, opts, rel, false)) return undefined;
+    const abs = filehubPlainPath(rootReal, rel);
+    return abs ? safeFileSha256(abs) : undefined;
+  };
 
   // Read workbench ingest journals read-only for provenance recovery (ingestedAt / sourceLabel only, NEVER producedAt).
   const ingestByRel = new Map<string, { ingestedAt?: string; sourceLabel?: string }>();
   const ingestBySlug = new Map<string, { ingestedAt?: string; sourceLabel?: string }>();
-  if (opts.wbRoot && existsSync(opts.wbRoot)) {
+  // Journals do not have owner-scoped lookup; bounded recovery sticks to
+  // its allowed indexes and GBrain pages rather than reading unrelated history.
+  if (!bounded && opts.wbRoot && existsSync(opts.wbRoot)) {
     try {
       for (const j of readJournals(opts.wbRoot).records) {
         if (j.status !== "committed") continue;
@@ -364,24 +367,22 @@ export async function buildFilehubBackfillPlan(
 
   // 1. Registered current assets: recover metadata from GBrain/index/journals + apply enrich/relocate annotations
   if (rootReal) {
-    for (const idxRel of collectOwnerIndexPaths(rootReal)) {
+    for (const idxRel of collectOwnerIndexPaths(rootReal, policy, readOpts)) {
       const ownerRootRel = idxRel.slice(0, -"/index.md".length);
-      if (!scopeMatches(ownerRootRel, scopePrefix)) continue;
       const owner = ownerFromRelPath(ownerRootRel) ?? "filehub";
-      const idxAbs = join(rootReal, idxRel);
-      const idxSha256 = safeFileSha256(idxAbs);
-      const parsedIdx = parseOwnerIndex(readFileSync(idxAbs, "utf-8"));
+      const idxAbs = filehubPlainPath(rootReal, idxRel);
+      if (!idxAbs) continue;
+      const indexBytes = readFileSync(idxAbs);
+      const idxSha256 = sha256Hex(indexBytes);
+      const parsedIdx = parseOwnerIndex(indexBytes.toString("utf-8"));
 
       for (const row of parsedIdx.current) {
         const assetRel = normRel(resolveOwnerIndexPath(ownerRootRel, row.path));
+        if (!canRead(assetRel)) continue;
+        const assetAbs = filehubPlainPath(rootReal, assetRel);
+        if (!assetAbs) continue;
         const page = await readPageCached(row.slug);
-        const isBundle = row.type === "bundle";
-        const assetAbs = confinedWithin(join(rootReal, assetRel), rootReal);
-        const assetSha256 = isBundle
-          ? undefined
-          : assetAbs
-            ? safeFileSha256(assetAbs)
-            : undefined;
+        const assetSha256 = row.type === "bundle" ? undefined : safeFileSha256(assetAbs);
         const jInfo = ingestByRel.get(assetRel) ?? ingestBySlug.get(row.slug);
         const ingestedAt = jInfo?.ingestedAt ?? (isIsoDate(row.date) ? row.date : undefined);
 
@@ -395,6 +396,7 @@ export async function buildFilehubBackfillPlan(
           const wantsRelocate = ann.action === "relocate_asset" && Boolean(ann.targetPath);
 
           if (wantsRelocate && ann.targetPath) {
+            if (!canRead(normRel(ann.targetPath))) continue;
             const dstOwner = ownerFromRelPath(ann.targetPath);
             const crossOwner = dstOwner !== null && owner !== dstOwner;
             const crossVis =
@@ -498,7 +500,7 @@ export async function buildFilehubBackfillPlan(
 
   // 2. Unindexed disk files grouped cleanly by owner subdirectory (excluding top-level or excluded/sensitive dirs)
   const unindexedPaths = report.findings
-    .filter((f) => f.code === "asset.unindexed" && f.path && scopeMatches(f.path, scopePrefix))
+    .filter((f) => f.code === "asset.unindexed" && f.path && canRead(f.path))
     .map((f) => normRel(f.path!))
     .sort();
 
@@ -530,9 +532,16 @@ export async function buildFilehubBackfillPlan(
     const ownerRoot = ownerRootFromRelPath(dirRel)!;
     const owner = ownerFromRelPath(dirRel) ?? "filehub";
     const idxRel = `${ownerRoot}/index.md`;
-    const idxSha256 = rootReal ? safeFileSha256(join(rootReal, idxRel)) : undefined;
+    const idxSha256 = indexHash(idxRel);
     const relFromOwner = dirRel.slice(ownerRoot.length + 1);
-    const dirAbs = rootReal ? join(rootReal, dirRel) : undefined;
+    const dirAbs = rootReal && canRead(dirRel, true) && !filehubTreeTouchesExcluded(policy, opts, dirRel)
+      ? filehubPlainPath(rootReal, dirRel) : undefined;
+    if (!dirAbs || checkPathExcluded(policy, opts, idxRel, false)) {
+      // A first-class directory action covers the entire subtree. A partial
+      // tree may still produce individual in-scope, in-place candidates.
+      ownerRootOrMixedFiles.push(...files);
+      continue;
+    }
     const ann = annByPath.get(dirRel);
     const bucketKind = classifyUnindexedDirectory(dirRel, files, dirAbs);
 
@@ -545,6 +554,13 @@ export async function buildFilehubBackfillPlan(
           : undefined);
 
     if (requestedAction === "declare_support_path") {
+      const supportPath = normRel(ann?.supportPath ?? relFromOwner);
+      const coveragePath = posix.normalize([ownerRoot, supportPath].join("/"));
+      if (!filehubPathInScope(coveragePath, ownerRoot) || !canRead(coveragePath, true) ||
+          filehubTreeTouchesExcluded(policy, opts, coveragePath)) {
+        ownerRootOrMixedFiles.push(...files);
+        continue;
+      }
       const supportItem = makePlanItem({
         action: "declare_support_path",
         owner,
@@ -552,7 +568,7 @@ export async function buildFilehubBackfillPlan(
         confidence: "deterministic",
         risk: "low",
         sourcePath: dirRel,
-        supportPath: ann?.supportPath ?? relFromOwner,
+        supportPath,
         ...(ann?.exceptionReason ? { exceptionReason: ann.exceptionReason } : {}),
         evidence: [
           `${bucketKind} directory (${files.length} file(s)): declare support_paths to exempt from per-file GBrain pages`,
@@ -654,8 +670,10 @@ export async function buildFilehubBackfillPlan(
     const ownerRoot = ownerRootFromRelPath(rel);
     const owner = ownerFromRelPath(rel) ?? "filehub";
     const idxRel = ownerRoot ? `${ownerRoot}/index.md` : undefined;
-    const idxSha256 = rootReal && idxRel ? safeFileSha256(join(rootReal, idxRel)) : undefined;
-    const srcSha256 = rootReal ? safeFileSha256(join(rootReal, rel)) : undefined;
+    if (idxRel && checkPathExcluded(policy, opts, idxRel, false)) continue;
+    const idxSha256 = idxRel ? indexHash(idxRel) : undefined;
+    const srcAbs = rootReal ? filehubPlainPath(rootReal, rel) : undefined;
+    const srcSha256 = srcAbs ? safeFileSha256(srcAbs) : undefined;
     const extWarn = hasExternalDependencyRisk(rel);
     if (extWarn) pushExtWarn(rel, extWarn);
 
@@ -737,6 +755,7 @@ export async function buildFilehubBackfillPlan(
 
   const plan: FilehubGovernancePlanV1 = {
     schema_version: 1,
+    kind: bounded ? "bounded_backfill" : "backfill",
     planId,
     generatedAt: localStamp(),
     scope: scopeLabel,
@@ -855,6 +874,9 @@ export function renderFilehubBackfillPreview(
     `filehub backfill preview ${plan.planId}: scope=${plan.scope} policy_revision=${report.policyRevision ?? "none"} status=${plan.status} (read-only)`,
     `  counts: total_items=${plan.items.length}, low_risk_batch=${lowItems.length}, isolated_manual=${isoItems.length}, needs_context=${report.needsManualContext.length}, excluded=${report.excludedPaths.length}`,
   ];
+  if (plan.kind === "bounded_backfill") {
+    lines.push("  bounded recovery preserves existing owner navigation; any owner-wide refresh or structural relocation needs separate review");
+  }
   if (inv) {
     lines.push(
       `  coverage: files=${report.coverage.files.state}, memory=${report.coverage.memory.state}, registry=${report.coverage.registry.state}, registered=${inv.registered_current_assets}, owner_unindexed=${inv.owner_unindexed_files}, archive=${inv.archive_files}, support_files=${inv.support_path_files}`,

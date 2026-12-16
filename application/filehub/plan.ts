@@ -22,6 +22,8 @@ import {
 import { localStamp } from "../time.ts";
 import { scanBundleTree } from "./bundle.ts";
 import { parseOwnerIndex } from "./index-parse.ts";
+import { checkPathExcluded, filehubPathInScope, filehubPathIntersectsScope, filehubPlainPath, filehubScopePrefix, filehubTreeTouchesExcluded } from "./path-policy.ts";
+import type { FilehubPolicy } from "../../core/contracts/filehub-policy.ts";
 import { readFilehubPolicy } from "./policy.ts";
 
 export interface FilehubPlanOptions extends FilehubCheckOptions {
@@ -50,15 +52,6 @@ function safeFileSha256(absPath: string): string | undefined {
   }
 }
 
-function scopeToOwnerPrefix(scope: string): string | null {
-  const trimmed = scope.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-  if (!trimmed || trimmed === "all") return null;
-  if (trimmed.startsWith("project:")) return `projects/${trimmed.slice("project:".length)}`;
-  if (trimmed.startsWith("area:")) return `areas/${trimmed.slice("area:".length)}`;
-  if (trimmed.startsWith("resource:")) return `resources/${trimmed.slice("resource:".length)}`;
-  return trimmed;
-}
-
 function ownerRootFromPath(relPath: string): string {
   const parts = relPath.replace(/\\/g, "/").split("/").filter(Boolean);
   if (parts.length >= 2 && (parts[0] === "projects" || parts[0] === "areas" || parts[0] === "resources")) {
@@ -77,7 +70,7 @@ function ownerTagFromPath(relPath: string): string {
   return "filehub";
 }
 
-function collectKnownReferences(rootReal: string): Map<string, Set<string>> {
+function collectKnownReferences(rootReal: string, policy: FilehubPolicy | null, opts: FilehubPlanOptions): Map<string, Set<string>> {
   const refsByTargetOrSlug = new Map<string, Set<string>>();
   const addRef = (key: string, refSource: string): void => {
     const set = refsByTargetOrSlug.get(key) ?? new Set<string>();
@@ -85,15 +78,20 @@ function collectKnownReferences(rootReal: string): Map<string, Set<string>> {
     refsByTargetOrSlug.set(key, set);
   };
   for (const domain of ["projects", "areas", "resources"]) {
-    const domainAbs = join(rootReal, domain);
-    if (!existsSync(domainAbs)) continue;
+    if (!filehubPathIntersectsScope(domain, opts.readScopePrefix) || checkPathExcluded(policy, opts, domain, true)) continue;
+    const domainAbs = filehubPlainPath(rootReal, domain);
+    if (!domainAbs) continue;
     let entries: string[];
     try { entries = readdirSync(domainAbs); } catch { continue; }
     for (const ownerName of entries) {
       if (ownerName.startsWith(".")) continue;
       const ownerRootRel = `${domain}/${ownerName}`;
       const indexRel = `${ownerRootRel}/index.md`;
-      const indexAbs = join(rootReal, indexRel);
+      if (!filehubPathIntersectsScope(ownerRootRel, opts.readScopePrefix) ||
+          checkPathExcluded(policy, opts, ownerRootRel, true) ||
+          checkPathExcluded(policy, opts, indexRel, false)) continue;
+      const indexAbs = filehubPlainPath(rootReal, indexRel);
+      if (!indexAbs) continue;
       try {
         const st = lstatSync(indexAbs);
         if (st.isSymbolicLink() || !st.isFile()) continue;
@@ -172,8 +170,9 @@ function mapFindingToAction(f: CheckFinding): {
   }
 }
 
-function collectDirectoryMemberHashes(rootReal: string, relDir: string): Record<string, string> | undefined {
-  const dirAbs = join(rootReal, relDir);
+function collectDirectoryMemberHashes(rootReal: string, relDir: string, policy: FilehubPolicy | null, opts: FilehubPlanOptions): Record<string, string> | undefined {
+  const dirAbs = filehubPlainPath(rootReal, relDir);
+  if (!dirAbs) return undefined;
   try {
     const st = lstatSync(dirAbs);
     if (st.isSymbolicLink() || !st.isDirectory()) return undefined;
@@ -194,7 +193,7 @@ function collectDirectoryMemberHashes(rootReal: string, relDir: string): Record<
       const childRel = `${curRel}/${name}`.replace(/\\/g, "/");
       try {
         const st = lstatSync(childAbs);
-        if (st.isSymbolicLink()) continue;
+        if (st.isSymbolicLink() || checkPathExcluded(policy, opts, childRel, st.isDirectory())) continue;
         if (st.isDirectory()) walk(childAbs, childRel);
         else if (st.isFile()) {
           const digest = safeFileSha256(childAbs);
@@ -217,22 +216,29 @@ export async function buildFilehubPlan(
   const report = await auditFilehubStore(gbrain, input, opts);
   const rootReal = input.root && existsSync(input.root) ? realpathSync(input.root) : null;
   const policyRead = rootReal ? readFilehubPolicy(rootReal) : null;
-  const policyRevision = policyRead?.status === "ok" ? policyRead.value.revision : null;
-  const scopePrefix = opts.scope ? scopeToOwnerPrefix(opts.scope) : null;
-  const refsIndex = rootReal ? collectKnownReferences(rootReal) : new Map<string, Set<string>>();
+  const policy = policyRead?.status === "ok" ? policyRead.value : null;
+  const policyRevision = policy?.revision ?? null;
+  const scopePrefix = filehubScopePrefix(opts.scope);
+  const refsIndex = rootReal ? collectKnownReferences(rootReal, policy, opts) : new Map<string, Set<string>>();
 
   const candidates: FilehubPlanItem[] = [];
   for (const finding of report.findings) {
     const mapped = mapFindingToAction(finding);
     if (!mapped) continue;
     const sourcePath = finding.path ?? finding.slug ?? ".";
-    if (scopePrefix && sourcePath !== scopePrefix && !sourcePath.startsWith(`${scopePrefix}/`)) continue;
+    if (!filehubPathInScope(sourcePath, scopePrefix) || checkPathExcluded(policy, opts, sourcePath, false)) continue;
+    if (mapped.targetPath && checkPathExcluded(policy, opts, mapped.targetPath, false)) continue;
+    const directoryAction = mapped.action === "merge_synonym_dir" || mapped.action === "relocate_concept";
+    if (directoryAction && filehubTreeTouchesExcluded(policy, opts, sourcePath)) continue;
 
     const ownerRoot = ownerRootFromPath(sourcePath);
     const owner = ownerTagFromPath(sourcePath);
     const indexRel = ownerRoot ? `${ownerRoot}/index.md` : undefined;
-    const sourceSha256 = rootReal && finding.path ? safeFileSha256(join(rootReal, finding.path)) : undefined;
-    const indexSha256 = rootReal && indexRel ? safeFileSha256(join(rootReal, indexRel)) : undefined;
+    const sourceAbs = rootReal && finding.path ? filehubPlainPath(rootReal, finding.path) : undefined;
+    const indexAbs = rootReal && indexRel && !checkPathExcluded(policy, opts, indexRel, false)
+      ? filehubPlainPath(rootReal, indexRel) : undefined;
+    const sourceSha256 = sourceAbs ? safeFileSha256(sourceAbs) : undefined;
+    const indexSha256 = indexAbs ? safeFileSha256(indexAbs) : undefined;
 
     let pageRevision: string | undefined;
     if (finding.slug) {
@@ -250,7 +256,7 @@ export async function buildFilehubPlan(
       rootReal &&
       finding.path &&
       (mapped.action === "merge_synonym_dir" || mapped.action === "relocate_concept")
-        ? collectDirectoryMemberHashes(rootReal, finding.path)
+        ? collectDirectoryMemberHashes(rootReal, finding.path, policy, opts)
         : undefined;
 
     const itemCore = {

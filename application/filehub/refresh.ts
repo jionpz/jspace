@@ -37,6 +37,7 @@ import {
   type OwnerAssetNavEntry,
   type OwnerAssetNavHistoryEntry,
 } from "./navigation.ts";
+import { checkPathExcluded, filehubPlainPath } from "./path-policy.ts";
 import { readFilehubPolicy } from "./policy.ts";
 
 export interface FilehubRefreshDeps { wbRoot: string; write?: (path: string, content: string, mode?: number) => void; }
@@ -229,6 +230,10 @@ export async function refreshOwnerAssetNav(
   const fhReal = resolveRealPath(fhRoot);
   const normOwner = normalizeIndexRelPath(ownerRootRel).replace(/\/+$/, "");
   const indexRel = `${normOwner}/index.md`;
+  const excluded = (rel: string, isDir = false) => checkPathExcluded(opts.policy ?? null, {}, rel, isDir);
+  if (excluded(normOwner, true) || excluded(indexRel)) {
+    return { ownerRootRel: normOwner, indexPath: indexRel, status: "degraded", changed: false, reason: "read_boundary" };
+  }
   const indexAbs = confinedWithin(join(fhReal, indexRel), fhReal);
   if (!indexAbs) {
     return { ownerRootRel: normOwner, indexPath: indexRel, status: "conflict", changed: false, error: `owner index escapes filehub: ${indexRel}` };
@@ -242,8 +247,8 @@ export async function refreshOwnerAssetNav(
     }
     return { ownerRootRel: normOwner, indexPath: indexRel, status: "conflict", changed: false, error: (err as Error).message };
   }
-  if (st.isSymbolicLink() || !st.isFile()) {
-    return { ownerRootRel: normOwner, indexPath: indexRel, status: "conflict", changed: false, error: `owner index must be a regular file: ${indexRel}` };
+  if (st.isSymbolicLink() || !st.isFile() || !filehubPlainPath(fhReal, indexRel)) {
+    return { ownerRootRel: normOwner, indexPath: indexRel, status: "conflict", changed: false, error: `owner index must be a regular file without linked components: ${indexRel}` };
   }
 
   const rawContent = decodeUtf8Strict(readFileSync(indexAbs));
@@ -265,6 +270,17 @@ export async function refreshOwnerAssetNav(
   }
 
   const hasExistingNav = rawContent.includes(ASSET_NAV_START);
+  if ([...parsed.current, ...parsed.history].some((row) => excluded(resolveOwnerIndexPath(normOwner, row.path)))) {
+    return {
+      ownerRootRel: normOwner,
+      indexPath: indexRel,
+      status: "degraded",
+      changed: false,
+      preservedExisting: hasExistingNav,
+      reason: "read_boundary",
+      detail: "an indexed asset is outside the read boundary; kept the previous owner navigation",
+    };
+  }
   const pages = new Map<string, GbrainPage | null>();
   const uniqueSlugs = [...new Set([...parsed.current.map((r) => r.slug), ...parsed.history.map((h) => h.slug)])];
   for (const slug of uniqueSlugs) {
@@ -511,8 +527,8 @@ export async function filehubRefreshAll(
     conflicts.length
       ? `jspace: filehub refresh encountered ${conflicts.length} owner index conflict(s)`
       : changed
-        ? `jspace: ok: filehub navigation refreshed${dryRun ? " (dry-run)" : ""}${degraded ? " (degraded: gbrain unavailable for some owners)" : ""}`
-        : `jspace: ok: no-op: filehub navigation already current${dryRun ? " (dry-run)" : ""}${degraded ? " (degraded: gbrain unavailable for some owners)" : ""}`,
+        ? `jspace: ok: filehub navigation refreshed${dryRun ? " (dry-run)" : ""}${degraded ? " (degraded: some owner navigation could not be safely refreshed)" : ""}`
+        : `jspace: ok: no-op: filehub navigation already current${dryRun ? " (dry-run)" : ""}${degraded ? " (degraded: some owner navigation could not be safely refreshed)" : ""}`,
     ...ownerResults.map((r) => `  ${r.ownerRootRel}: ${r.status}${r.detail ? ` (${r.detail})` : r.error ? ` — ${r.error}` : ""}`),
     ...warnings.map((w) => `  warning: ${w}`),
   ];

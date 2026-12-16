@@ -381,6 +381,64 @@ describe("refreshOwnerAssetNav and filehubRefreshAll", () => {
     expect(readFileSync(join(root, "projects", "acme", "index.md"), "utf-8")).toBe(existingNav);
   });
 
+  test("owner navigation refresh does not read an excluded indexed page or replace the previous projection", async () => {
+    const snapshot = [
+      "# Acme",
+      "| included.md | document | 2026-10-01 | `assets/acme/included` |",
+      "| partial/excluded.md | document | 2026-10-01 | `assets/acme/excluded` |",
+      "",
+      ASSET_NAV_START,
+      "> previously reviewed snapshot",
+      ASSET_NAV_END,
+      "",
+    ].join("\n");
+    const index = join(root, "projects", "acme", "index.md");
+    writeFileSync(index, snapshot);
+    const reads: string[] = [];
+    const gbrain = fakeGbrainPages({});
+    const deps = { ...gbrain, getPage: async (slug: string) => {
+      reads.push(slug);
+      return gbrain.getPage(slug);
+    } };
+    const opts = {
+      gbrain: deps,
+      policy: {
+        schema_version: 1 as const,
+        revision: 1,
+        scope: "filehub" as const,
+        defaults: { governance: "manual" as const, dedupe: "reference" as const },
+        authorization: { governance_writer: "test", allow_new_subcategories: false, owner_visibility: {} },
+        excluded_paths: [{ path: "projects/acme/partial", reason: "fixture boundary", sensitive: true }],
+        concepts: [],
+        exceptions: [],
+      },
+    };
+    for (const dryRun of [true, false]) {
+      const res = await refreshOwnerAssetNav(root, "projects/acme", { ...opts, dryRun });
+      expect(res).toMatchObject({ status: "degraded", reason: "read_boundary", preservedExisting: true, changed: false });
+      expect(reads).toEqual([]);
+      expect(readFileSync(index, "utf-8")).toBe(snapshot);
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("owner navigation refuses a linked index before reading excluded content", async () => {
+    const linkedTarget = join(root, "projects", "acme", "excluded-index.md");
+    const raw = "| hidden.md | document | 2026-10-01 | `assets/acme/hidden` |\n";
+    writeFileSync(linkedTarget, raw);
+    const index = join(root, "projects", "acme", "index.md");
+    if (existsSync(index)) rmSync(index);
+    symlinkSync(linkedTarget, index, "file");
+    const reads: string[] = [];
+    const gbrain = fakeGbrainPages({});
+    const res = await refreshOwnerAssetNav(root, "projects/acme", {
+      gbrain: { ...gbrain, getPage: async (slug) => { reads.push(slug); return gbrain.getPage(slug); } },
+      dryRun: true,
+    });
+    expect(res.status).toBe("conflict");
+    expect(reads).toEqual([]);
+    expect(readFileSync(linkedTarget, "utf-8")).toBe(raw);
+  });
+
   test("refuses malformed ASSET-NAV markers without modifying file", async () => {
     const damaged = `# Acme\n| a.md | document | 2026-10-01 | \`assets/acme/a\` |\n${ASSET_NAV_START}\n`;
     writeFileSync(join(root, "projects", "acme", "index.md"), damaged);
