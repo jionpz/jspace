@@ -4,6 +4,7 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import { isAbsolute, join, posix, relative, resolve } from "node:path";
 import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
 import { checkStatus, countFindings, type CheckCoverage, type CheckFinding, type CheckStatus, type CoverageState } from "../../core/contracts/check.ts";
+import { extractAssetContextFromPage } from "../../core/contracts/asset-context.ts";
 import type { RegistryDiagnostic } from "../../core/contracts/diagnostics.ts";
 import {
   canShareAcrossOwners,
@@ -27,8 +28,9 @@ import {
 } from "../../core/contracts/memory.ts";
 import { mapLimit } from "../concurrency.ts";
 import { bundleMetadataFromFields, compareBundleTree, readBundleManifest, scanBundleTree } from "../filehub/bundle.ts";
-import { isSupportPath, normalizeIndexRelPath, parseOwnerIndex, resolveOwnerIndexPath, type ParsedOwnerIndex } from "../filehub/index-parse.ts";
+import { ASSET_NAV_START, isSupportPath, normalizeIndexRelPath, parseOwnerIndex, resolveOwnerIndexPath, type ParsedOwnerIndex } from "../filehub/index-parse.ts";
 import { isBundleMetadataPath, isRestrictedDir, isRestrictedPath } from "../filehub/path-policy.ts";
+import { refreshOwnerAssetNav } from "../filehub/refresh.ts";
 import { listPageInventory } from "../gbrain/page-inventory.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { resolveKnownOwners } from "../registry/known-owners.ts";
@@ -52,6 +54,10 @@ export interface FilehubCheckOptions {
   depthSoftLimit?: number;
   widthSoftLimit?: number;
   excludedPaths?: readonly string[];
+  /** Enable V9-continuation incremental governance rules (context placeholder, stale owner nav, owner-root pileup). */
+  includeGovernanceRules?: boolean;
+  /** Minimum uncategorized files in owner root before `filehub.owner_root_pileup` is emitted (default 5). */
+  ownerRootPileupThreshold?: number;
 }
 export interface FilehubCheckReport {
   schema_version: 1; status: CheckStatus;
@@ -268,7 +274,7 @@ function collectDiskAssets(
       }
     } catch { domainState[prefix] = "partial"; }
   }
-  const owners: Array<{ ownerRootRel: string; indexRel: string; indexAbs: string; parsed: ParsedOwnerIndex }> = [];
+  const owners: Array<{ ownerRootRel: string; indexRel: string; indexAbs: string; rawContent: string; parsed: ParsedOwnerIndex }> = [];
   let scannedObjects = 0;
 
   const walkOwnerTree = (absDir: string, ownerRootRel: string | null, depth: number, domainKey: "projects" | "areas" | "resources" | "archive") => {
@@ -442,7 +448,10 @@ function collectDiskAssets(
     if (checkPathExcluded(policy, opts, ownerRootRel, true)) continue;
     const indexRel = `${ownerRootRel}/index.md`, check = safeConfinedFile(rootReal, indexRel);
     if (!check.ok) continue;
-    try { owners.push({ ownerRootRel, indexRel, indexAbs: check.abs, parsed: parseOwnerIndex(readFileSync(check.abs, "utf-8")) }); }
+    try {
+      const rawContent = readFileSync(check.abs, "utf-8");
+      owners.push({ ownerRootRel, indexRel, indexAbs: check.abs, rawContent, parsed: parseOwnerIndex(rawContent) });
+    }
     catch { unreadable.push(indexRel); }
   }
   return {
@@ -553,6 +562,9 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
   }
 
   const indexedPaths = new Set<string>(), indexedSlugs = new Set<string>();
+  const currentSlugs = new Set<string>();
+  const currentSupersedesChecks: Array<{ rel: string; slug: string; supersedes: string }> = [];
+  const ownerHasContextEnriched = new Map<string, boolean>();
   const ownerIndexSet = new Set(owners.map((o) => o.ownerRootRel));
   const verifiedBundleRoots = new Set<string>();
   const verifiedBundleAggregates = new Map<string, string>();
@@ -570,7 +582,7 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
     for (const row of owner.parsed.current) {
       indexRowCount++;
       const rel = resolveOwnerIndexPath(owner.ownerRootRel, row.path);
-      indexedPaths.add(rel); indexedSlugs.add(row.slug);
+      indexedPaths.add(rel); indexedSlugs.add(row.slug); currentSlugs.add(row.slug);
       const diskCheck = invalidResourcesRoot && isResourcesPath(rel)
         ? { ok: false as const, reason: "resources root is invalid" }
         : safeConfinedFile(rootReal, rel);
@@ -588,6 +600,25 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       if (!tags.includes("asset")) findings.push({ code: "asset.tag_missing", severity: "error", slug: row.slug, message: `asset page ${row.slug} is missing required "asset" tag` });
       const pageRel = parsed.fields.rel_path?.replace(/\\/g, "/");
       if (pageRel !== rel) findings.push({ code: "asset.rel_path_mismatch", severity: "error", slug: row.slug, path: rel, message: `page rel_path (${pageRel ?? "<missing>"}) != indexed path (${rel})` });
+      const assetCtx = extractAssetContextFromPage(page.content, tags);
+      if (assetCtx.supersedes) {
+        currentSupersedesChecks.push({ rel, slug: row.slug, supersedes: assetCtx.supersedes });
+      }
+      if (
+        assetCtx.contextState === "complete" ||
+        Boolean(parsed.fields.purpose || parsed.fields.produced_at || parsed.fields.workstream || parsed.fields.concept_id || parsed.fields.doc_ref)
+      ) {
+        ownerHasContextEnriched.set(owner.ownerRootRel, true);
+      }
+      if (opts.includeGovernanceRules && (assetCtx.contextState === "placeholder" || assetCtx.contextState === "missing")) {
+        findings.push({
+          code: "asset.context_placeholder",
+          severity: "warning",
+          path: rel,
+          slug: row.slug,
+          message: `asset ${row.slug} (${rel}) has ${assetCtx.contextState === "placeholder" ? "placeholder summary" : "missing business summary"}; enrich business context`,
+        });
+      }
 
       if (parsed.fields.asset_kind === "bundle") {
         const bm = bundleMetadataFromFields(parsed.fields);
@@ -613,7 +644,27 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
         currentContentHashes.set(diskSha, entries);
       }
     }
-    for (const h of owner.parsed.history) indexedPaths.add(resolveOwnerIndexPath(owner.ownerRootRel, h.path));
+    for (const h of owner.parsed.history) {
+      const hRel = resolveOwnerIndexPath(owner.ownerRootRel, h.path);
+      indexedPaths.add(hRel);
+      let histPage = pageCache.get(h.slug);
+      if (!histPage && !inv.complete) {
+        const direct = await gbrain.getPage(h.slug);
+        if (direct.ok) { histPage = direct.page; pageCache.set(h.slug, histPage); }
+      }
+      if (histPage) {
+        const hTags = uniqueTags([...histPage.tags, ...parseMemoryMarkdown(histPage.content).tags]);
+        if (!hasInactiveStatus(hTags)) {
+          findings.push({
+            code: "asset.version_status_mismatch",
+            severity: "warning",
+            path: hRel,
+            slug: h.slug,
+            message: `history row ${owner.indexRel}:${h.line} references ${h.slug}, which is still active in GBrain`,
+          });
+        }
+      }
+    }
     for (const ref of owner.parsed.references) {
       if (ref.kind !== "relative") continue;
       const targetNoAnchor = ref.target.split("#")[0] ?? "";
@@ -654,6 +705,39 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
             });
           }
         }
+      }
+    }
+  }
+
+  for (const item of currentSupersedesChecks) {
+    if (currentSlugs.has(item.supersedes)) {
+      findings.push({
+        code: "asset.version_status_mismatch",
+        severity: "warning",
+        path: item.rel,
+        slug: item.slug,
+        message: `current asset ${item.slug} declares supersedes ${item.supersedes}, but ${item.supersedes} is still listed as current in owner index.md`,
+      });
+      continue;
+    }
+    let oldPage = pageCache.get(item.supersedes);
+    if (!oldPage && !inv.complete) {
+      const direct = await gbrain.getPage(item.supersedes);
+      if (direct.ok) {
+        oldPage = direct.page;
+        pageCache.set(item.supersedes, oldPage);
+      }
+    }
+    if (oldPage) {
+      const oldTags = uniqueTags([...oldPage.tags, ...parseMemoryMarkdown(oldPage.content).tags]);
+      if (!hasInactiveStatus(oldTags)) {
+        findings.push({
+          code: "asset.version_status_mismatch",
+          severity: "warning",
+          path: item.rel,
+          slug: item.slug,
+          message: `current asset ${item.slug} declares supersedes ${item.supersedes}, but ${item.supersedes} is still active without status:superseded/deprecated/archived`,
+        });
       }
     }
   }
@@ -783,6 +867,62 @@ export async function auditFilehubStore(gbrain: GbrainDeps, input: FilehubCheckI
       }
     }
     findings.push({ code: "asset.unindexed", severity: "warning", path: rel, message: `filehub asset not indexed in owner index.md: ${rel}` });
+  }
+
+  if (opts.includeGovernanceRules) {
+    if (inv.error === undefined && !pageReadFailed) {
+      for (const owner of owners) {
+        if (owner.parsed.current.length + owner.parsed.history.length === 0) continue;
+        const hasNavBlock = owner.rawContent.includes(ASSET_NAV_START);
+        const hasContextEnrichedRow = ownerHasContextEnriched.get(owner.ownerRootRel) === true;
+        if (!hasNavBlock && !hasContextEnrichedRow) continue;
+        const navCheck = await refreshOwnerAssetNav(rootReal, owner.ownerRootRel, {
+          gbrain,
+          policy: policyVal,
+          pageCache,
+          dryRun: true,
+        });
+        if (navCheck.status === "would_update" || (hasContextEnrichedRow && navCheck.status === "would_insert")) {
+          findings.push({
+            code: "filehub.owner_nav_stale",
+            severity: "warning",
+            path: owner.indexRel,
+            message: `derived owner asset navigation in ${owner.indexRel} is stale (${navCheck.status}); run filehub refresh`,
+          });
+        }
+      }
+    }
+
+    const pileupLimit = Math.max(1, opts.ownerRootPileupThreshold ?? 5);
+    for (const owner of owners) {
+      const ownerTag = ownerTagFromRootRel(owner.ownerRootRel);
+      const ownerSupport = supportPathsByOwner.get(owner.ownerRootRel) ?? [];
+      const prefix = `${owner.ownerRootRel}/`;
+      const directRootFiles = new Set<string>();
+      const considerDirect = (relPath: string) => {
+        if (!relPath.startsWith(prefix)) return;
+        const withinOwner = relPath.slice(prefix.length);
+        if (!withinOwner || withinOwner.includes("/")) return;
+        if (withinOwner === "index.md" || withinOwner === "README.md") return;
+        if (isSupportPath(owner.ownerRootRel, relPath, ownerSupport)) return;
+        if (policyVal && ownerTag && isExceptionPath(policyVal, ownerTag, withinOwner)) return;
+        directRootFiles.add(relPath);
+      };
+      for (const row of owner.parsed.current) {
+        considerDirect(resolveOwnerIndexPath(owner.ownerRootRel, row.path));
+      }
+      for (const rel of diskFiles) {
+        considerDirect(rel);
+      }
+      if (directRootFiles.size >= pileupLimit) {
+        findings.push({
+          code: "filehub.owner_root_pileup",
+          severity: "warning",
+          path: owner.ownerRootRel,
+          message: `owner root ${owner.ownerRootRel} has ${directRootFiles.size} uncategorized asset(s) directly at root (threshold ${pileupLimit}); consider organizing by matter/concept`,
+        });
+      }
+    }
   }
 
   const inventory: FilehubInventorySummary = {

@@ -9,22 +9,28 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { FilehubPolicy } from "../../core/contracts/filehub-policy.ts";
 import type { GbrainDeps, GbrainPage, GbrainPageResult } from "../../core/contracts/gbrain.ts";
+import type { DistributionManifestV1 } from "../../core/contracts/distribution.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
+import { ASSETS } from "../../cli/assets.generated.ts";
 import { devRoot, expandTilde, filehubReadme, isCompiled, materializeTree } from "../../cli/embed.ts";
 import { BUNDLE_MANIFEST } from "../../cli/manifest.generated.ts";
 import { resolvePath } from "../../cli/paths.ts";
+import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import { auditFilehubStore } from "../diagnostics/deep-audit.ts";
+import { addAsset } from "../ingest/add.ts";
 import { loadReviewLedger } from "../memory/review-ledger.ts";
 import { filehubInit, filehubUpgrade } from "../registry/filehub.ts";
 import { projectAdd } from "../registry/project.ts";
 import { exportWorkspace, restoreWorkspace, verifyBackup } from "../workspace/backup.ts";
 import { initWorkbench } from "../workspace/init.ts";
+import { workspaceUpgrade } from "../workspace/workspace.ts";
 import { filehubCheck } from "./check.ts";
 import { classifyIngestTarget } from "./classify.ts";
 import { answerFilehubGovernanceItem, runFilehubGovernanceCycle } from "./governance.ts";
 import { readMigrationJournals, relocateAsset, resumeFilehubMigration } from "./migrate.ts";
 import { buildFilehubPlan, saveFilehubPlan } from "./plan.ts";
-import { readFilehubPolicy } from "./policy.ts";
+import { readFilehubPolicy, writeFilehubPolicyCas } from "./policy.ts";
+import { ASSET_NAV_START } from "./navigation.ts";
 import { filehubRefresh } from "./refresh.ts";
 
 let root: string;
@@ -559,4 +565,145 @@ test("FH-06 (5/5) workspace export -> verify-backup -> clean restore preserves V
   expect(readFileSync(reused, "utf-8")).toBe("new unrelated file\n");
   expect(readFileSync(join(restoredFh, operation.targetRelPath), "utf-8")).toBe(v8Bytes);
   expect(readMigrationJournals(restoredWb)).toEqual({ issues: [], records: [operation] });
+});
+
+test("FH-C04 isolated upgrade E2E: legacy upgrade -> natural ingest (#131) -> periodic gap detection & nav refresh -> offline nav -> pause & backup/restore", async () => {
+  // 1. Seed legacy V8-style workbench & FileHub customization + legacy 4-col index + existing file
+  seedRichPolicy();
+  const customWbIntro = "# My Custom Workbench Intro\nDo not overwrite user notes.\n";
+  writeFileSafe(join(wb, "USER.md"), "# User Profile\nPreserved across upgrades.\n");
+  writeFileSafe(join(wb, "README.md"), `${customWbIntro}\n<!-- JSPACE:WORKBENCH:START -->\nstale workbench block\n<!-- JSPACE:WORKBENCH:END -->\n`);
+  writeFileSafe(join(fh, "README.md"), "# My Legacy Vault\n\n<!-- JSPACE:FILEHUB:START -->\n> filehub-contract-version: 8\n<!-- JSPACE:FILEHUB:END -->\n");
+  const legacyContent = "legacy specification bytes\n";
+  writeFileSafe(join(fh, "projects", "alpha", "docs", "legacy-spec.md"), legacyContent);
+  writeFileSafe(
+    join(fh, "projects", "alpha", "index.md"),
+    "# Alpha Legacy Index\n| docs/legacy-spec.md | document | 2026-10-01 | `assets/alpha/legacy-spec` |\n",
+  );
+  // Simulate pre-existing placeholder GBrain page + clean asset page
+  const gb = makeFakeGbrain({
+    "assets/alpha/legacy-spec": {
+      content: `---\ntype: asset\nowner_kind: project\nproject: alpha\nrel_path: projects/alpha/docs/legacy-spec.md\nasset_sha256: ${sha(legacyContent)}\ntags: [asset, source:session]\n---\n# legacy-spec\n\nArchived asset from alpha.\n\n- Pointer: \`projects/alpha/docs/legacy-spec.md\`\n`,
+    },
+  });
+
+  // 2. Run workspace upgrade + filehub upgrade -> preserves custom content, policy.json, legacy index, and NEVER moves files
+  const wsUp = workspaceUpgrade(
+    wb,
+    { dryRun: false, acceptConflicts: true },
+    {
+      manifest: BUNDLE_MANIFEST as DistributionManifestV1,
+      assets: ASSETS,
+      readFile: (p: string) => (existsSync(p) ? readFileSync(p, "utf-8") : null),
+      writeFile: (p: string, c: string) => writeBytesAtomic(p, c),
+    },
+  );
+  expect(wsUp.exitCode).toBeUndefined();
+  expect(readFileSync(join(wb, "USER.md"), "utf-8")).toContain("Preserved across upgrades.");
+  expect(readFileSync(join(wb, "README.md"), "utf-8")).toContain(customWbIntro);
+
+  const fhUp = filehubUpgrade(fh, { resolvePath, expandTilde, filehubReadme, wbRoot: wb }, false);
+  expect(fhUp.exitCode).toBeUndefined();
+  expect(readFileSync(join(fh, "README.md"), "utf-8")).toContain("# My Legacy Vault");
+  expect(readFileSync(join(fh, "README.md"), "utf-8")).toContain("filehub-contract-version: 9");
+  expect(readFileSync(join(fh, "projects", "alpha", "docs", "legacy-spec.md"), "utf-8")).toBe(legacyContent);
+  expect(readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8")).toContain("docs/legacy-spec.md");
+  expect(readFilehubPolicy(fh)).toMatchObject({ status: "ok", value: { revision: 1 } });
+
+  // 3. Natural #131 ingest adds a rich-context asset with semantic naming and writes JSPACE:ASSET-NAV
+  const srcQuote = join(root, "inbox-quote.md");
+  writeFileSync(srcQuote, "# Quote v1\nCustomer commercial quote body\n");
+  const added = await addAsset(
+    wb,
+    {
+      source: srcQuote,
+      to: "project:alpha",
+      category: "alpha-specs",
+      workstream: "alpha-specs",
+      title: "Customer Quote",
+      purpose: "Customer commercial quote v1",
+      producedAt: "2026-12-10",
+      evidenceSource: "sales-thread",
+      evidenceStatus: "user_stated",
+      retainSource: true,
+      json: true,
+    },
+    { gbrain: gb.deps },
+  );
+  expect(added.exitCode).toBeUndefined();
+  const alphaIdxAfterAdd = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  expect(alphaIdxAfterAdd).toContain(ASSET_NAV_START);
+  expect(alphaIdxAfterAdd).toContain("Customer Quote");
+  expect(alphaIdxAfterAdd).toContain("docs/legacy-spec.md");
+
+  // 4. Periodic governance detects the legacy placeholder summary within budget, and daily keeps ASSET-NAV synced & zero-churn
+  const wGov = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "weekly",
+    scope: "project:alpha",
+    nowDate: "2026-12-15",
+    nowIso: "2026-12-15T07:30:00Z",
+  });
+  const wQueue = (wGov.data as { queue: Array<{ dedupeKey: string }> }).queue;
+  expect(wQueue.some((c) => c.dedupeKey.includes("asset.context_placeholder"))).toBe(true);
+
+  // Simulate upstream GBrain context update causing nav drift -> daily govern heals it deterministically
+  const legacyPage = gb.pages.get("assets/alpha/legacy-spec")!;
+  await gb.deps.putPage({
+    slug: "assets/alpha/legacy-spec",
+    content: `---\ntype: asset\nowner_kind: project\nproject: alpha\nrel_path: projects/alpha/docs/legacy-spec.md\nasset_sha256: ${sha(legacyContent)}\ntitle: Legacy Spec\npurpose: Initial baseline architecture spec\nproduced_at: 2026-10-01\nevidence_status: recorded_evidence\ntags: [asset, source:session]\n---\n# Legacy Spec\n\nInitial baseline architecture spec\n\n- Pointer: \`projects/alpha/docs/legacy-spec.md\`\n`,
+    requestId: "enrich-legacy-spec",
+    sourceId: "test-enrich",
+    contentOrigin: "user_said",
+    expectedRevision: legacyPage.revision,
+  });
+
+  const dGov1 = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "daily",
+    scope: "project:alpha",
+    nowDate: "2026-12-15",
+    nowIso: "2026-12-15T08:00:00Z",
+  });
+  expect((dGov1.data as { navChanged: boolean }).navChanged).toBe(true);
+  const syncedIndex = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  expect(syncedIndex).toContain("Initial baseline architecture spec");
+
+  const dGov2 = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "daily",
+    scope: "project:alpha",
+    nowDate: "2026-12-15",
+    nowIso: "2026-12-15T08:05:00Z",
+  });
+  expect((dGov2.data as { navChanged: boolean }).navChanged).toBe(false);
+
+  // 5. Offline readability + pause + revert configuration + export/verify/restore continuity
+  expect(syncedIndex).toContain(ASSET_NAV_START);
+  expect(syncedIndex).toContain("Customer Quote");
+
+  const curPolicy = readFilehubPolicy(fh);
+  expect(curPolicy.status).toBe("ok");
+  if (curPolicy.status === "ok") {
+    const pausedWrite = writeFilehubPolicyCas(fh, {
+      expectedRevision: curPolicy.value.revision,
+      writer: "jionpz",
+      mutate: (p) => ({ ...p, defaults: { ...p.defaults, governance: "paused" } }),
+    });
+    expect(pausedWrite.ok).toBe(true);
+    const blockedCas = writeFilehubPolicyCas(fh, {
+      expectedRevision: curPolicy.value.revision + 1,
+      writer: "jionpz",
+      mutate: (p) => p,
+    });
+    expect(blockedCas).toMatchObject({ ok: false, code: "governance_paused" });
+  }
+  const pausedCycle = await runFilehubGovernanceCycle(wb, gb.deps, { cadence: "weekly", scope: "project:alpha" });
+  expect((pausedCycle.data as { paused: boolean }).paused).toBe(true);
+
+  const exportDir = join(root, "backup-c04");
+  expect(exportWorkspace(wb, { outDir: exportDir, bundleVersion: "1.6.0", json: true }).exitCode).toBeUndefined();
+  expect(verifyBackup(exportDir, true).exitCode).toBeUndefined();
+  const restoredWb = join(root, "restored-wb-c04");
+  const restoredFh = join(root, "restored-fh-c04");
+  expect(restoreWorkspace(exportDir, { targetDir: restoredWb, filehubDir: restoredFh, json: true }, { manifest: BUNDLE_MANIFEST }).exitCode).toBeUndefined();
+  expect(readFileSync(join(restoredFh, "projects", "alpha", "index.md"), "utf-8")).toBe(syncedIndex);
+  expect(readFilehubPolicy(restoredFh)).toMatchObject({ status: "ok", value: { defaults: { governance: "paused" } } });
 });

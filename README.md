@@ -43,7 +43,7 @@ jspace doctor --dir ~/jworkspace
 
 `memory-review report` 只描述本地活动。按本地日期去重，同日有记忆提问和非暂缓答复才计入 `sampleDays`，不足 14 个样本日为 `inconclusive`；`evaluated` 只是描述性统计。样本量不是交付门槛，不要求开启试用或采集使用数据；零题日无需凑数。旧 JSON 的 `recall*` 仅代表即时写后读回；Morning Note 对照、人工用时与问题价值、跨会话召回需另行验证。
 
-> **FileHub V9 与灾备边界**：`project filehub upgrade` 不自动迁移存量；所有资产保留普通文件管理器可读性；`workspace export` 默认不含外部 GBrain 数据（`memory_status: external_not_included`），单机锁不防跨机并发写入，非 Markdown 外链不纳入自动引用重写。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md) 与工作中心 `README.md` 契约块。
+> **FileHub V9 与灾备边界**：`project filehub upgrade` 不自动迁移存量；所有资产保留普通文件管理器可读性；日常自然语言归档（`jspace add` / `asset-ingest`）可附带业务上下文并维护只读离线 `JSPACE:ASSET-NAV` 事项导航，历史存量通过 `project filehub plan --backfill` 与分项作用域授权 `apply --plan` 完成，定期增量治理 `project filehub govern` 复用每日注意力预算且不隐式移动/删除文件；真实 FileHub 试用指标（盘点覆盖、全候选分母、自动完成率、人工查找耗时与样本不足标记 `inconclusive`）与 `#91` 观察窗合并在本地工作台记录，不提交公开仓库；`workspace export` 默认不含外部 GBrain 数据（`memory_status: external_not_included`），单机锁不防跨机并发写入，非 Markdown 外链不纳入自动引用重写。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md) 与工作中心 `README.md` 契约块。
 
 官方周任务按本地最后一个完整周验收，不以 harness 的退出码或回答为完成凭据。周报校验文件、索引与 GBrain 指针，巩固与自省核对目标周页面；产物缺失或覆盖不全可在 `jspace cron failures` 看到，并可在同日重跑。已有工作台先用 `jspace workspace upgrade --dry-run` 看模板变化；升级不覆盖用户的 `.jspace/cron.json`，纯文本自定义任务也不套用这组验收。
 

@@ -35,10 +35,12 @@ filehub/
 - **GBrain 备份边界**：`jspace workspace export` 默认导出工作台与 FileHub（`memory_status: external_not_included`），请另行备份 GBrain（或显式附带 GBrain 快照）；仅有 FileHub 与索引时可通过 `asset-ingest` 重新索引。
 - **单写端与跨设备同步边界**：`.jspace/policy.json` 与迁移/入库锁均为本机工作台互斥锁（非分布式多端实时锁），勿多台设备同时执行自动迁移。
 - **可见性与外链边界**：跨 `private`/`work`/`shared` 可见性移动须显式授权；CAD/Office/OS 快捷方式等非 Markdown 外链不在自动重写校验范围内，请人工复核。
+- **存量整理与周期治理（显式授权）**：历史存量通过 `jspace project filehub plan --backfill` 只读盘点并由用户确认 `apply --plan` 分项执行；周期治理 `jspace project filehub govern --cadence daily|weekly|monthly` 复用共享每日注意力预算，支持 `pause` / `exceptions`，默认仅在授权下刷新派生导航、不隐式搬运或删除原件。
 - **不默认迁移存量**：`jspace project filehub upgrade` 只补齐 V9 根结构与契约说明，不自动移动既有历史文件。
 <!-- JSPACE:FILEHUB:END -->
 
 ## 命名与常规用法
 
 - 推荐命名：`YYYY-MM-DD-语义名-vN.ext`（原生工程内部结构保持原名）。
-- 新文件丢进 `_inbox/` 后调用 `jspace add <file> --to <owner>` 或触发 `asset-ingest` 技能完成归位、登记与 gbrain 写入；`jspace project filehub upgrade` 会补齐缺失的 V9 `resources/` 根并更新 README 契约块，不移动任何资产。
+- **日常自然语言入库**：直接把文件或工程套件交由工作台通过 `asset-ingest` 技能或 `jspace add <file> --to <owner>` 入库（附带业务用途、`--workstream`、`--produced-at` 等上下文并写入只读派生 `JSPACE:ASSET-NAV` 事项导航，GBrain 离线时仍可按 `index.md` 查找）。
+- **一次性存量整理**：先跑 `jspace project filehub plan --backfill --annotations <file>` 查看只读建议，确认范围后执行 `jspace project filehub apply --plan <id>`（支持断点 `--resume`）；`jspace project filehub upgrade` 只补齐 V9 结构与契约块，不移动任何资产。

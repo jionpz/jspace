@@ -159,6 +159,14 @@ function mapFindingToAction(f: CheckFinding): {
     case "filehub.structure.depth_hint":
     case "filehub.structure.width_hint":
       return { action: "review_structure", confidence: "candidate", risk: "low" };
+    case "asset.context_placeholder":
+      return { action: "enrich_context", confidence: "candidate", risk: "low" };
+    case "asset.version_status_mismatch":
+      return { action: "enrich_context", confidence: "candidate", risk: "medium" };
+    case "filehub.owner_nav_stale":
+      return { action: "review_structure", confidence: "deterministic", risk: "low" };
+    case "filehub.owner_root_pileup":
+      return { action: "review_structure", confidence: "candidate", risk: "low" };
     default:
       return null;
   }
