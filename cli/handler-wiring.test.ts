@@ -365,4 +365,28 @@ test("project filehub concept add/list, refresh, and add context flags wire thro
 
   expect(() => parse(["add", "./raw.pdf", "--to", "project:alpha", "--produced-at", "2026-02-31"], ROOT)).toThrow(/calendar date/);
   expect(() => parse(["add", "./raw.pdf", "--to", "project:alpha", "--evidence-status", "bogus"], ROOT)).toThrow(/expected one of/);
+
+  const parsedCheck = parse(
+    ["project", "filehub", "check", "--exclude-path", "PrivateVault", "--exclude-path", "TmpCache", "--json"],
+    ROOT,
+  );
+  if (parsedCheck.kind !== "run") throw new Error("expected check run");
+  expect(parsedCheck.args.excludedPaths).toEqual(["PrivateVault", "TmpCache"]);
+
+  const parsedPlan = parse(
+    ["project", "filehub", "plan", "--exclude-path", "PrivateVault", "--save", "--json"],
+    ROOT,
+  );
+  if (parsedPlan.kind !== "run") throw new Error("expected plan run");
+  expect(parsedPlan.args.excludedPaths).toEqual(["PrivateVault"]);
+  expect(parsedPlan.args.save).toBe(true);
+
+  const parsedApply = parse(
+    ["project", "filehub", "apply", "plan-abc", "--backup-dir", "~/bak", "--require-backup", "--dry-run", "--json"],
+    ROOT,
+  );
+  if (parsedApply.kind !== "run") throw new Error("expected apply run");
+  expect(parsedApply.args.plan_id).toBe("plan-abc");
+  expect(parsedApply.args.backupDir).toBe("~/bak");
+  expect(parsedApply.args.requireVerifiedBackup).toBe(true);
 });

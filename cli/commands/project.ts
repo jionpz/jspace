@@ -289,10 +289,20 @@ const filehubSpec: CommandSpec = {
     },
     conceptSpec,
     {
-      name: "check", summary: "audit filehub asset pointers and owner indexes (also available via `jspace doctor --deep`)", features: { dir: true, json: true },
-      handler: async (ctx) => {
+      name: "check",
+      summary: "audit filehub asset pointers and owner indexes (also available via `jspace doctor --deep`)",
+      features: { dir: true, json: true },
+      options: [
+        { name: "--exclude-path", dest: "excludedPaths", takesValue: true, repeatable: true, metavar: "PATH", help: "explicitly exclude a FileHub top-level or relative path from traversal (repeatable)" },
+      ],
+      handler: async (ctx, args) => {
         const reg = registrySnapshot(readWorkbenchState(ctx.root));
-        const report = await filehubCheck(realGbrain(), { root: resolveFilehubRoot(ctx.root), projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) });
+        const excludedPaths = args.excludedPaths as string[] | undefined;
+        const report = await filehubCheck(
+          realGbrain(),
+          { root: resolveFilehubRoot(ctx.root), projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) },
+          excludedPaths?.length ? { excludedPaths } : {},
+        );
         if (ctx.json) return { lines: [], data: report, ...(report.status === "ok" ? {} : { exitCode: 1 }) };
         const rendered = renderFilehubCheck(report);
         return { lines: rendered.lines, data: report, ...(rendered.exitCode !== undefined ? { exitCode: rendered.exitCode } : {}) };
@@ -305,16 +315,19 @@ const filehubSpec: CommandSpec = {
       options: [
         { name: "--scope", takesValue: true, metavar: "OWNER", help: "optional owner scope (e.g. project:alpha, area:research, resource:handbooks)" },
         { name: "--save", takesValue: false, help: "explicitly persist the plan snapshot under workbench .jspace/state/filehub-plans/" },
+        { name: "--exclude-path", dest: "excludedPaths", takesValue: true, repeatable: true, metavar: "PATH", help: "explicitly exclude a FileHub top-level or relative path from traversal (repeatable)" },
         { name: "--max-rows", dest: "maxRows", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-rows: invalid integer"), help: "bounded GBrain page row limit" },
         { name: "--max-pages", dest: "maxPages", takesValue: true, metavar: "N", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --max-pages: invalid integer"), help: "bounded GBrain page pagination limit" },
       ],
       handler: async (ctx, args) => {
         const reg = registrySnapshot(readWorkbenchState(ctx.root));
+        const excludedPaths = args.excludedPaths as string[] | undefined;
         const plan = await buildFilehubPlan(
           realGbrain(),
           { root: resolveFilehubRoot(ctx.root), projects: reg.projects, ...(reg.issue !== undefined ? { registryIssue: reg.issue } : {}) },
           {
             ...(optS(args.scope) !== undefined ? { scope: optS(args.scope) } : {}),
+            ...(excludedPaths?.length ? { excludedPaths } : {}),
             ...(optS(args.maxRows) !== undefined ? { maxListRows: Number(s(args.maxRows)) } : {}),
             ...(optS(args.maxPages) !== undefined ? { maxListPages: Number(s(args.maxPages)) } : {}),
           },
@@ -335,12 +348,16 @@ const filehubSpec: CommandSpec = {
         { name: "--resume", takesValue: true, metavar: "OP_ID", help: "resume a staged/partial/cleanup-pending migration operation id" },
         { name: "--cleanup-source", dest: "cleanupSource", takesValue: false, help: "remove verified old source copy after reference verification" },
         { name: "--allow-cross-visibility", dest: "allowCrossVisibility", takesValue: false, help: "explicitly authorize cross-visibility relocation" },
+        { name: "--backup-dir", dest: "backupDir", takesValue: true, metavar: "DIR", help: "verify an exported workspace/filehub backup directory before applying" },
+        { name: "--require-backup", dest: "requireVerifiedBackup", takesValue: false, help: "refuse live apply unless --backup-dir passes verification" },
       ],
       handler: (ctx, args) =>
         runFilehubApplyCommand(ctx.root, realGbrain(), {
           ...(optS(args.plan_id) !== undefined ? { planId: optS(args.plan_id) } : {}),
           ...(optS(args.item) !== undefined ? { itemId: optS(args.item) } : {}),
           ...(optS(args.resume) !== undefined ? { resumeOpId: optS(args.resume) } : {}),
+          ...(optS(args.backupDir) !== undefined ? { backupDir: expandTilde(s(args.backupDir)) } : {}),
+          requireVerifiedBackup: b(args.requireVerifiedBackup),
           cleanupSource: b(args.cleanupSource),
           allowCrossVisibility: b(args.allowCrossVisibility),
           dryRun: b(args.dryRun),

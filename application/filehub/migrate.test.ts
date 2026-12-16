@@ -8,18 +8,26 @@ import {
   bundleManifestRelPath,
   serializeAssetBundleManifest,
 } from "../../core/contracts/asset-bundle.ts";
+import {
+  createFilehubPlanAuthorization,
+  type FilehubGovernancePlanV1,
+} from "../../core/contracts/filehub-plan.ts";
 import type { GbrainDeps, GbrainPage, GbrainPageResult } from "../../core/contracts/gbrain.ts";
 import { parseMarkdown } from "../../core/markdown/frontmatter.ts";
 import { filehubCheck } from "./check.ts";
-import { parseOwnerIndex } from "./index-parse.ts";
+import { ASSET_NAV_START, parseOwnerIndex } from "./index-parse.ts";
 import {
   applyFilehubPlan,
+  declareSupportPathInIndex,
+  enrichAssetContextInPlace,
   readMigrationJournals,
+  registerBundleInPlace,
   registerUnindexedInPlace,
   relocateAsset,
   resumeFilehubMigration,
 } from "./migrate.ts";
 import { buildFilehubPlan, saveFilehubPlan } from "./plan.ts";
+import { exportWorkspace } from "../workspace/backup.ts";
 import { initWorkbench } from "../workspace/init.ts";
 import { filehubInit } from "../registry/filehub.ts";
 import { projectAdd } from "../registry/project.ts";
@@ -423,4 +431,390 @@ test("FH-04 rejects target conflicts, GBrain CAS conflicts, cross-visibility, an
   writeFileSync(join(fh, "projects", "beta", "loose.txt"), "loose");
   const regDry = await registerUnindexedInPlace(wb, fh, deps, { sourceRelPath: "projects/beta/loose.txt" }, { dryRun: true });
   expect(regDry.outcome).toBe("dry_run");
+});
+
+test("FH-C02 batch engine fixes same-owner indexSha256 self-conflict, isolates per-item faults, resumes, and is idempotent", async () => {
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(fh, ".jspace", "policy.json"),
+    JSON.stringify({
+      schema_version: 1,
+      revision: 1,
+      scope: "filehub",
+      defaults: { governance: "manual" },
+      authorization: { governance_writer: "curator", allow_new_subcategories: false },
+      exceptions: [],
+      concepts: [
+        { id: "quotes", owner: "project:alpha", label: "Quotes", aliases: [], purpose: "Quotes", parent_id: null, segment: "quotes", child_axis: null, status: "active", replacement_id: null },
+      ],
+    }),
+  );
+
+  // Seed 4 files in SAME owner (alpha) + 1 in beta + 1 existing file to enrich
+  writeFileSync(join(fh, "projects", "alpha", "existing.md"), "existing-body");
+  writeFileSync(join(fh, "projects", "alpha", "u1.md"), "u1-body");
+  writeFileSync(join(fh, "projects", "alpha", "u2.md"), "u2-body");
+  writeFileSync(join(fh, "projects", "alpha", "u3.md"), "u3-body");
+  writeFileSync(join(fh, "projects", "alpha", "u-tampered.md"), "before-tamper");
+  writeFileSync(join(fh, "projects", "alpha", "index.md"), "| existing.md | document | 2026-12-10 | `assets/alpha/existing` |\n");
+  writeFileSync(join(fh, "projects", "beta", "fail-gb.md"), "beta-body");
+  writeFileSync(join(fh, "projects", "beta", "index.md"), "| fail-gb.md | document | 2026-12-10 | `assets/beta/fail-gb` |\n");
+
+  let blockBetaPut = true;
+  const base = fakeGbrain({
+    "assets/alpha/existing": {
+      content: `---\nproject: alpha\nowner_kind: project\nrel_path: projects/alpha/existing.md\nsource_sha256: ${sha("existing-body")}\ntags: [asset, source:session]\n---\n# existing\n\nArchived asset from alpha.\n\n- Pointer: \`projects/alpha/existing.md\`\n`,
+    },
+    "assets/beta/fail-gb": {
+      content: `---\nproject: beta\nowner_kind: project\nrel_path: projects/beta/fail-gb.md\nsource_sha256: ${sha("beta-body")}\ntags: [asset, source:session]\n---\n# fail-gb\n\nArchived asset from beta.\n`,
+    },
+  });
+  const deps: GbrainDeps = {
+    ...base.deps,
+    putPage: async (args) => {
+      if (blockBetaPut && args.slug === "assets/beta/fail-gb") {
+        return { ok: false, code: "timeout", message: "simulated transient timeout" };
+      }
+      return base.deps.putPage(args);
+    },
+  };
+
+  const alphaIdxSha = sha(readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8"));
+  const betaIdxSha = sha(readFileSync(join(fh, "projects", "beta", "index.md"), "utf-8"));
+  const plan: FilehubGovernancePlanV1 = {
+    schema_version: 1,
+    planId: "plan-c02-isolation",
+    generatedAt: "2026-12-16T10:00:00",
+    scope: "all",
+    policyRevision: 1,
+    status: "attention",
+    coverage: {
+      files: { state: "complete", scanned_objects: 7, asset_files: 6, indexes: 2, verified_bundles: 0 },
+      registry: { state: "complete" },
+      memory: { state: "complete", scanned_rows: 2, active_asset_pages: 2 },
+    },
+    items: [
+      {
+        id: "item-reg-1",
+        action: "register_unindexed",
+        owner: "project:alpha",
+        findingCode: "asset.unindexed",
+        confidence: "deterministic",
+        risk: "low",
+        sourcePath: "projects/alpha/u1.md",
+        evidence: ["unindexed"],
+        preconditions: { policyRevision: 1, sourceSha256: sha("u1-body"), indexPath: "projects/alpha/index.md", indexSha256: alphaIdxSha },
+        knownReferences: [],
+        unverifiedBoundaries: [],
+      },
+      {
+        id: "item-reg-2",
+        action: "register_unindexed",
+        owner: "project:alpha",
+        findingCode: "asset.unindexed",
+        confidence: "deterministic",
+        risk: "low",
+        sourcePath: "projects/alpha/u2.md",
+        evidence: ["unindexed"],
+        preconditions: { policyRevision: 1, sourceSha256: sha("u2-body"), indexPath: "projects/alpha/index.md", indexSha256: alphaIdxSha },
+        knownReferences: [],
+        unverifiedBoundaries: [],
+      },
+      {
+        id: "item-reg-3",
+        action: "register_unindexed",
+        owner: "project:alpha",
+        findingCode: "asset.unindexed",
+        confidence: "deterministic",
+        risk: "low",
+        sourcePath: "projects/alpha/u3.md",
+        evidence: ["unindexed"],
+        preconditions: { policyRevision: 1, sourceSha256: sha("u3-body"), indexPath: "projects/alpha/index.md", indexSha256: alphaIdxSha },
+        knownReferences: [],
+        unverifiedBoundaries: [],
+      },
+      {
+        id: "item-tamper",
+        action: "register_unindexed",
+        owner: "project:alpha",
+        findingCode: "asset.unindexed",
+        confidence: "deterministic",
+        risk: "low",
+        sourcePath: "projects/alpha/u-tampered.md",
+        evidence: ["unindexed"],
+        preconditions: { policyRevision: 1, sourceSha256: sha("before-tamper"), indexPath: "projects/alpha/index.md", indexSha256: alphaIdxSha },
+        knownReferences: [],
+        unverifiedBoundaries: [],
+      },
+      {
+        id: "item-enrich-alpha",
+        action: "enrich_context",
+        owner: "project:alpha",
+        findingCode: "asset.context_incomplete",
+        confidence: "deterministic",
+        risk: "low",
+        sourcePath: "projects/alpha/existing.md",
+        slug: "assets/alpha/existing",
+        context: {
+          title: "Alpha Baseline Spec",
+          purpose: "Core baseline specification",
+          workstream: "quotes",
+          producedAt: "2026-10-05",
+          evidenceStatus: "user_stated",
+        },
+        evidence: ["enrich"],
+        preconditions: { policyRevision: 1, sourceSha256: sha("existing-body"), indexPath: "projects/alpha/index.md", indexSha256: alphaIdxSha, pageRevision: "rev-1" },
+        knownReferences: [],
+        unverifiedBoundaries: [],
+      },
+      {
+        id: "item-reloc-alpha",
+        action: "relocate_asset",
+        owner: "project:alpha",
+        findingCode: "asset.misplaced",
+        confidence: "deterministic",
+        risk: "medium",
+        sourcePath: "projects/alpha/existing.md",
+        targetPath: "projects/alpha/quotes/2026-10-05-baseline.md",
+        slug: "assets/alpha/existing",
+        evidence: ["move into quotes"],
+        preconditions: { policyRevision: 1, sourceSha256: sha("existing-body"), indexPath: "projects/alpha/index.md", indexSha256: alphaIdxSha, pageRevision: "rev-1" },
+        knownReferences: [],
+        unverifiedBoundaries: [],
+      },
+      {
+        id: "item-enrich-beta",
+        action: "enrich_context",
+        owner: "project:beta",
+        findingCode: "asset.context_incomplete",
+        confidence: "deterministic",
+        risk: "low",
+        sourcePath: "projects/beta/fail-gb.md",
+        slug: "assets/beta/fail-gb",
+        context: {
+          purpose: "Beta summary",
+          producedAt: "2026-10-06",
+          evidenceStatus: "recorded_evidence",
+        },
+        evidence: ["enrich beta"],
+        preconditions: { policyRevision: 1, sourceSha256: sha("beta-body"), indexPath: "projects/beta/index.md", indexSha256: betaIdxSha, pageRevision: "rev-2" },
+        knownReferences: [],
+        unverifiedBoundaries: [],
+      },
+    ],
+  };
+  saveFilehubPlan(wb, plan);
+
+  // Tamper ONLY u-tampered.md while leaving everything else valid -> batch does NOT reject whole plan!
+  writeFileSync(join(fh, "projects", "alpha", "u-tampered.md"), "edited-externally");
+
+  const run1 = await applyFilehubPlan(wb, plan.planId, deps, { cleanupSource: true });
+  expect(run1.outcome).toBe("partial");
+  expect(run1.unverifiedBoundaries.length).toBeGreaterThanOrEqual(3);
+  expect(run1.backupStatus.status).toBe("missing_unverified");
+
+  const byId = new Map(run1.results.map((r) => [r.itemId, r]));
+  // All 3 valid register_unindexed + enrich_context + relocate_asset on SAME owner committed despite shared index.md updates!
+  expect(byId.get("item-reg-1")?.outcome).toBe("committed");
+  expect(byId.get("item-reg-2")?.outcome).toBe("committed");
+  expect(byId.get("item-reg-3")?.outcome).toBe("committed");
+  expect(byId.get("item-enrich-alpha")?.outcome).toBe("committed");
+  expect(byId.get("item-reloc-alpha")?.outcome).toBe("committed");
+  // Isolated faults did NOT abort unrelated items
+  expect(byId.get("item-tamper")?.outcome).toBe("conflict");
+  expect(byId.get("item-enrich-beta")?.outcome).toBe("partial");
+
+  // Enrich updated GBrain frontmatter and ASSET-NAV block in alpha/index.md, and relocate moved file cleanly
+  const alphaIdxText = readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8");
+  expect(alphaIdxText).toContain(ASSET_NAV_START);
+  expect(alphaIdxText).toContain("Alpha Baseline Spec");
+  expect(existsSync(join(fh, "projects", "alpha", "quotes", "2026-10-05-baseline.md"))).toBe(true);
+  expect(existsSync(join(fh, "projects", "alpha", "existing.md"))).toBe(false);
+
+  // External concurrent edit to alpha/index.md MUST still be caught if another unexecuted item targets alpha
+  const runRepeat = await applyFilehubPlan(wb, plan.planId, deps, { cleanupSource: true });
+  // Already committed items replay idempotently from journal without moving anything again
+  expect(runRepeat.results.find((r) => r.itemId === "item-reloc-alpha")?.outcome).toBe("committed");
+  expect(runRepeat.results.find((r) => r.itemId === "item-reloc-alpha")?.message).toContain("already committed");
+
+  // Recover transient GBrain failure for beta without touching already committed alpha items
+  blockBetaPut = false;
+  const runBeta = await applyFilehubPlan(wb, plan.planId, deps, { itemId: "item-enrich-beta" });
+  expect(runBeta.outcome).toBe("committed");
+  expect(parseMarkdown(base.pages.get("assets/beta/fail-gb")!.content).fields.purpose).toBe("Beta summary");
+});
+
+test("FH-C02 enforces scoped authorization, member snapshots, 4-way pre-cleanup readback, and backup preflight", async () => {
+  mkdirSync(join(fh, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(fh, ".jspace", "policy.json"),
+    JSON.stringify({
+      schema_version: 1,
+      revision: 1,
+      scope: "filehub",
+      defaults: { governance: "manual" },
+      authorization: {
+        governance_writer: "curator",
+        allow_new_subcategories: false,
+        owner_visibility: { "project:alpha": "work", "project:beta": "private" },
+      },
+      exceptions: [],
+      concepts: [
+        { id: "research", owner: "area:research", label: "研究", aliases: ["调研"], purpose: "R", parent_id: null, segment: "研究", child_axis: null, status: "active", replacement_id: null },
+      ],
+    }),
+  );
+
+  mkdirSync(join(fh, "areas", "research", "调研"), { recursive: true });
+  writeFileSync(join(fh, "areas", "research", "调研", "approved.md"), "approved-bytes");
+  writeFileSync(join(fh, "areas", "research", "index.md"), "| 调研/approved.md | document | 2026-12-10 | `assets/research/approved` |\n");
+  writeFileSync(join(fh, "projects", "alpha", "keep.md"), "keep");
+  writeFileSync(join(fh, "projects", "alpha", "index.md"), "| keep.md | document | 2026-12-10 | `assets/alpha/keep` |\n");
+
+  const { deps } = fakeGbrain({
+    "assets/research/approved": {
+      content: `---\nproject: research\nowner_kind: area\nrel_path: areas/research/调研/approved.md\nsource_sha256: ${sha("approved-bytes")}\ntags: [asset, source:session]\n---\n`,
+    },
+    "assets/alpha/keep": {
+      content: `---\nproject: alpha\nowner_kind: project\nrel_path: projects/alpha/keep.md\nsource_sha256: ${sha("keep")}\ntags: [asset, source:session]\n---\n`,
+    },
+  });
+
+  // Build plan with expectedMemberHashes snapshot
+  const built = await buildFilehubPlan(deps, { root: fh, projects: [{ id: "alpha", asset_rel_path: "projects/alpha", status: "active" }] }, { scope: "area:research" });
+  const mergeItem = built.items.find((i) => i.action === "merge_synonym_dir")!;
+  expect(mergeItem).toBeDefined();
+
+  // Attach scoped authorization denying --cleanup-source & pinning only area:research
+  const scopedPlan: FilehubGovernancePlanV1 = {
+    ...built,
+    items: [mergeItem],
+    authorization: createFilehubPlanAuthorization(
+      { ...built, items: [mergeItem] },
+      {
+        allowedOwners: ["area:research"],
+        allowedPaths: ["areas/research"],
+        allowedActions: ["merge_synonym_dir"],
+        allowCleanupSource: false,
+        allowCrossVisibility: false,
+        allowPolicyMutation: false,
+      },
+    ),
+  };
+  saveFilehubPlan(wb, scopedPlan);
+
+  // 1. Passing --cleanup-source violates allowCleanupSource=false
+  const deniedCleanup = await applyFilehubPlan(wb, scopedPlan.planId, deps, { cleanupSource: true });
+  expect(deniedCleanup.outcome).toBe("partial");
+  expect(deniedCleanup.results[0]?.outcome).toBe("conflict");
+  expect(deniedCleanup.results[0]?.message).toContain("--cleanup-source");
+
+  // 2. Adding a newly discovered file after approval MUST NOT be relocated under scoped approval
+  writeFileSync(join(fh, "areas", "research", "调研", "newcomer.md"), "unapproved-newcomer");
+  const withNewcomer = await applyFilehubPlan(wb, scopedPlan.planId, deps, { cleanupSource: false });
+  expect(withNewcomer.outcome).toBe("partial");
+  expect(withNewcomer.results.some((r) => r.outcome === "conflict" && r.message.includes("newly discovered file"))).toBe(true);
+  expect(existsSync(join(fh, "areas", "research", "研究", "newcomer.md"))).toBe(false);
+  expect(existsSync(join(fh, "areas", "research", "研究", "approved.md"))).toBe(true);
+
+  // 3. Export verified backup -> valid apply passes and discloses GBrain external boundary; tampered backup refuses apply
+  const backupOut = join(root, "verified-bak");
+  const expRes = exportWorkspace(wb, { outDir: backupOut, bundleVersion: "1.6.0", json: true });
+  expect(expRes.exitCode).toBeUndefined();
+
+  // Require-backup without backupDir refuses live apply
+  const noBakRefusal = await applyFilehubPlan(wb, scopedPlan.planId, deps, { requireVerifiedBackup: true });
+  expect(noBakRefusal.outcome).toBe("conflict");
+  expect(noBakRefusal.staleReasons?.some((r) => r.includes("--require-backup"))).toBe(true);
+
+  // Valid verified backup passes preflight & discloses external GBrain boundary
+  const withValidBak = await applyFilehubPlan(wb, scopedPlan.planId, deps, { backupDir: backupOut, requireVerifiedBackup: true });
+  expect(withValidBak.backupStatus.status).toBe("verified");
+  expect(withValidBak.backupStatus.gbrainBackupStatus).toBe("external_not_included");
+  expect(withValidBak.backupStatus.disclosures.some((d) => d.includes("GBrain is external"))).toBe(true);
+
+  // Tamper backup file -> preflight refuses apply cleanly
+  writeFileSync(join(backupOut, "workbench", "README.md"), "tampered-backup-content");
+  const withTamperedBak = await applyFilehubPlan(wb, scopedPlan.planId, deps, { backupDir: backupOut, requireVerifiedBackup: true });
+  expect(withTamperedBak.outcome).toBe("conflict");
+  expect(withTamperedBak.backupStatus.status).toBe("invalid");
+
+  // 4. Simulated GBrain readback failure during before_cleanup preserves source file
+  writeFileSync(join(fh, "projects", "alpha", "rb-src.txt"), "rb-bytes");
+  writeFileSync(join(fh, "projects", "alpha", "index.md"), `${readFileSync(join(fh, "projects", "alpha", "index.md"), "utf-8")}| rb-src.txt | document | 2026-12-10 | \`assets/alpha/rb\` |\n`);
+  const gRb = fakeGbrain({
+    "assets/alpha/rb": {
+      content: `---\nproject: alpha\nowner_kind: project\nrel_path: projects/alpha/rb-src.txt\nsource_sha256: ${sha("rb-bytes")}\ntags: [asset, source:session]\n---\n`,
+    },
+  });
+  await expect(
+    relocateAsset(
+      wb,
+      fh,
+      gRb.deps,
+      { sourceRelPath: "projects/alpha/rb-src.txt", targetRelPath: "projects/alpha/rb-dst.txt" },
+      { cleanupSource: true, hooks: { failAt: "before_cleanup" } },
+    ),
+  ).rejects.toThrow(/before_cleanup/);
+  // Sabotage GBrain rel_path pointer before resume
+  gRb.pages.set("assets/alpha/rb", {
+    ...gRb.pages.get("assets/alpha/rb")!,
+    content: "---\nproject: alpha\nowner_kind: project\nrel_path: projects/alpha/WRONG.txt\ntags: [asset, source:session]\n---\n",
+  });
+  const latestRbJournal = readMigrationJournals(wb).records.find((j) => j.sourceRelPath === "projects/alpha/rb-src.txt")!;
+  const blockedCleanup = await resumeFilehubMigration(wb, fh, latestRbJournal.id, gRb.deps, { cleanupSource: true });
+  expect(blockedCleanup.outcome).toBe("partial");
+  expect(blockedCleanup.message).toContain("pre-cleanup readback failed");
+  expect(existsSync(join(fh, "projects", "alpha", "rb-src.txt"))).toBe(true);
+});
+
+test("FH-C02 registerBundleInPlace and declareSupportPathInIndex govern directories cleanly without splitting or polluting", async () => {
+  mkdirSync(join(fh, "projects", "alpha", "daily-logs"), { recursive: true });
+  writeFileSync(join(fh, "projects", "alpha", "daily-logs", "README.md"), "# Daily Logs\n");
+  writeFileSync(join(fh, "projects", "alpha", "daily-logs", "2026-12-01.md"), "day 1\n");
+  writeFileSync(join(fh, "projects", "alpha", "daily-logs", "2026-12-02.md"), "day 2\n");
+  mkdirSync(join(fh, "projects", "alpha", "scripts"), { recursive: true });
+  writeFileSync(join(fh, "projects", "alpha", "scripts", "gen.sh"), "echo ok\n");
+  writeFileSync(join(fh, "projects", "alpha", "index.md"), "# Alpha\n");
+
+  const { deps } = fakeGbrain();
+  const bundleRes = await registerBundleInPlace(wb, fh, deps, {
+    sourceRelPath: "projects/alpha/daily-logs",
+    context: {
+      title: "Alpha Daily Status Logs",
+      purpose: "Daily operational telemetry sequence",
+      producedAt: "2026-12-02",
+      evidenceStatus: "recorded_evidence",
+    },
+  });
+  expect(bundleRes.outcome).toBe("committed");
+  expect(bundleRes.journal?.kind).toBe("register_bundle");
+  expect(bundleRes.journal?.isBundle).toBe(true);
+  expect(existsSync(join(fh, "projects", "alpha", "daily-logs", "2026-12-01.md"))).toBe(true);
+
+  const supportRes = await declareSupportPathInIndex(wb, fh, {
+    sourceRelPath: "projects/alpha/scripts",
+  });
+  expect(supportRes.outcome).toBe("committed");
+  expect(supportRes.journal?.kind).toBe("declare_support_path");
+
+  const enrichRes = await enrichAssetContextInPlace(wb, fh, deps, {
+    sourceRelPath: "projects/alpha/daily-logs",
+    slug: bundleRes.journal!.targetSlug,
+    context: {
+      purpose: "Updated telemetry log series",
+      producedAt: "2026-12-02",
+      evidenceStatus: "user_stated",
+    },
+  });
+  expect(enrichRes.outcome).toBe("committed");
+
+  const audit = await filehubCheck(deps, {
+    root: fh,
+    projects: [{ id: "alpha", asset_rel_path: "projects/alpha", status: "active" }],
+  });
+  expect(audit.status).toBe("ok");
+  expect(audit.coverage.files.verified_bundles).toBe(1);
+  expect(audit.coverage.files.inventory?.support_path_files).toBe(1);
+  expect(audit.findings).toEqual([]);
 });

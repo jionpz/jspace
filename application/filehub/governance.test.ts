@@ -520,3 +520,24 @@ test("CLI project filehub govern and feedback wire cleanly through CommandSpec p
   expect((fbRes.data as { policyRevision: number }).policyRevision).toBe(2);
   expect(JSON.parse(readFileSync(join(fh, ".jspace", "policy.json"), "utf-8")).rules).toHaveLength(1);
 });
+
+test("FH-C02 daily auto-register sequentially commits multiple unindexed files in the same owner without indexSha256 self-conflict", async () => {
+  seedPolicy();
+  writeAsset("projects/acme/specs/a1.md", "alpha-1\n");
+  writeAsset("projects/acme/specs/a2.md", "alpha-2\n");
+  writeAsset("projects/acme/specs/a3.md", "alpha-3\n");
+  writeAsset("projects/acme/index.md", "# Acme\n");
+  const gb = makeFakeGbrain();
+
+  const res = await runFilehubGovernanceCycle(wb, gb.deps, {
+    cadence: "daily",
+    scope: "project:acme",
+    allowAutoRegister: true,
+    nowDate: "2026-12-16",
+    nowIso: "2026-12-16T07:30:00Z",
+  });
+  const data = res.data as { autoRegistered: number; itemErrors: string[] };
+  expect(data.itemErrors).toEqual([]);
+  expect(data.autoRegistered).toBe(3);
+  expect(gb.pages.size).toBe(3);
+});

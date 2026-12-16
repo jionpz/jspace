@@ -5,6 +5,7 @@ import { join, posix } from "node:path";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
 import type { CheckFinding } from "../../core/contracts/check.ts";
 import {
+  computeFilehubPlanDigest,
   type FilehubGovernancePlanV1,
   type FilehubPlanActionKind,
   type FilehubPlanConfidence,
@@ -19,6 +20,7 @@ import {
   type FilehubCheckOptions,
 } from "../diagnostics/deep-audit.ts";
 import { localStamp } from "../time.ts";
+import { scanBundleTree } from "./bundle.ts";
 import { parseOwnerIndex } from "./index-parse.ts";
 import { readFilehubPolicy } from "./policy.ts";
 
@@ -28,9 +30,11 @@ export interface FilehubPlanOptions extends FilehubCheckOptions {
 
 export const FILEHUB_PLANS_DIR = join(CONFIG_DIR, "state", "filehub-plans");
 
-const UNVERIFIED_BOUNDARIES = [
+export const FILEHUB_UNVERIFIED_BOUNDARIES = [
   "non-markdown external references (CAD, Office, OS links) are not verified",
-];
+  "GBrain external backup boundary is managed outside FileHub unless verified via --backup-dir with --include-gbrain",
+  "no cross-store atomic transaction or whole-batch automatic rollback; resume per item from migration journal",
+] as const;
 
 function sha256Hex(data: string | Buffer): string {
   return createHash("sha256").update(data).digest("hex");
@@ -141,6 +145,8 @@ function mapFindingToAction(f: CheckFinding): {
       };
     }
     case "filehub.structure.unapproved_dir":
+    case "filehub.top_level.nonstandard_dir":
+    case "filehub.top_level.loose_file":
       return { action: "review_structure", confidence: "candidate", risk: "medium" };
     case "asset.reference_broken":
     case "asset.reference_digest_mismatch":
@@ -148,6 +154,7 @@ function mapFindingToAction(f: CheckFinding): {
     case "filehub.structure.duplicate_content":
       return { action: "dedupe_reference", confidence: "candidate", risk: "medium" };
     case "filehub.structure.empty_dir":
+    case "filehub.top_level.empty_dir":
       return { action: "review_empty_dir", confidence: "candidate", risk: "low" };
     case "filehub.structure.depth_hint":
     case "filehub.structure.width_hint":
@@ -155,6 +162,43 @@ function mapFindingToAction(f: CheckFinding): {
     default:
       return null;
   }
+}
+
+function collectDirectoryMemberHashes(rootReal: string, relDir: string): Record<string, string> | undefined {
+  const dirAbs = join(rootReal, relDir);
+  try {
+    const st = lstatSync(dirAbs);
+    if (st.isSymbolicLink() || !st.isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  const walk = (abs: string, curRel: string) => {
+    let names: string[];
+    try {
+      names = readdirSync(abs).sort();
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (name.startsWith(".") || name === "index.md" || name === "README.md") continue;
+      const childAbs = join(abs, name);
+      const childRel = `${curRel}/${name}`.replace(/\\/g, "/");
+      try {
+        const st = lstatSync(childAbs);
+        if (st.isSymbolicLink()) continue;
+        if (st.isDirectory()) walk(childAbs, childRel);
+        else if (st.isFile()) {
+          const digest = safeFileSha256(childAbs);
+          if (digest) out[childRel] = digest;
+        }
+      } catch {
+        /* skip unreadable */
+      }
+    }
+  };
+  walk(dirAbs, relDir.replace(/\\/g, "/").replace(/\/+$/, ""));
+  return out;
 }
 
 export async function buildFilehubPlan(
@@ -194,6 +238,13 @@ export async function buildFilehubPlan(
     if (finding.path) for (const r of refsIndex.get(`path:${finding.path}`) ?? []) refs.add(r);
     if (finding.slug) for (const r of refsIndex.get(`slug:${finding.slug}`) ?? []) refs.add(r);
 
+    const expectedMemberHashes =
+      rootReal &&
+      finding.path &&
+      (mapped.action === "merge_synonym_dir" || mapped.action === "relocate_concept")
+        ? collectDirectoryMemberHashes(rootReal, finding.path)
+        : undefined;
+
     const itemCore = {
       action: mapped.action,
       owner,
@@ -202,7 +253,6 @@ export async function buildFilehubPlan(
       risk: mapped.risk,
       sourcePath,
       ...(mapped.targetPath !== undefined ? { targetPath: mapped.targetPath } : {}),
-      ...(finding.slug !== undefined ? { slug: finding.slug } : {}),
       ...(mapped.conceptId !== undefined ? { conceptId: mapped.conceptId } : {}),
       evidence: [finding.message],
       preconditions: {
@@ -210,9 +260,10 @@ export async function buildFilehubPlan(
         ...(sourceSha256 !== undefined ? { sourceSha256 } : {}),
         ...(indexRel !== undefined && indexSha256 !== undefined ? { indexPath: indexRel, indexSha256 } : {}),
         ...(pageRevision !== undefined ? { pageRevision } : {}),
+        ...(expectedMemberHashes !== undefined ? { expectedMemberHashes } : {}),
       },
       knownReferences: [...refs].sort(),
-      unverifiedBoundaries: [...UNVERIFIED_BOUNDARIES],
+      unverifiedBoundaries: [...FILEHUB_UNVERIFIED_BOUNDARIES],
     };
     const itemId = `item-${sha256Hex(JSON.stringify(itemCore)).slice(0, 12)}`;
     candidates.push({ id: itemId, ...itemCore });
@@ -234,45 +285,153 @@ export async function buildFilehubPlan(
   };
 }
 
-export async function checkFilehubPlanStaleness(
+/** Plan-level precondition check (policy revision and immutable authorization digest). */
+export function checkFilehubPlanLevelPreconditions(
   filehubRoot: string,
   plan: FilehubGovernancePlanV1,
-  gbrain?: GbrainDeps,
-): Promise<{ stale: boolean; reasons: string[] }> {
+): { ok: boolean; reasons: string[]; livePolicyRevision: number | null } {
   const reasons: string[] = [];
   if (!existsSync(filehubRoot)) {
-    return { stale: true, reasons: [`filehub root does not exist: ${filehubRoot}`] };
+    return { ok: false, reasons: [`filehub root does not exist: ${filehubRoot}`], livePolicyRevision: null };
+  }
+  const rootReal = realpathSync(filehubRoot);
+  const policyRead = readFilehubPolicy(rootReal);
+  const livePolicyRevision = policyRead.status === "ok" ? policyRead.value.revision : null;
+  if (policyRead.status === "invalid") {
+    reasons.push("filehub policy is invalid");
+  } else if (livePolicyRevision !== plan.policyRevision) {
+    reasons.push(`policy revision changed (${plan.policyRevision ?? "none"} -> ${livePolicyRevision ?? "none"})`);
+  }
+  if (plan.authorization) {
+    if (plan.authorization.policyRevision !== plan.policyRevision) {
+      reasons.push(
+        `plan authorization policyRevision (${plan.authorization.policyRevision ?? "none"}) does not match plan (${plan.policyRevision ?? "none"})`,
+      );
+    }
+    const digest = computeFilehubPlanDigest(plan, {
+      allowedOwners: plan.authorization.allowedOwners,
+      allowedPaths: plan.authorization.allowedPaths,
+      allowedActions: plan.authorization.allowedActions,
+      allowCleanupSource: plan.authorization.allowCleanupSource,
+      allowCrossVisibility: plan.authorization.allowCrossVisibility,
+      allowPolicyMutation: plan.authorization.allowPolicyMutation,
+      policyRevision: plan.authorization.policyRevision,
+    });
+    if (digest !== plan.authorization.planDigest) {
+      reasons.push("plan authorization digest mismatch (plan or authorization scope modified)");
+    }
+  }
+  return { ok: reasons.length === 0, reasons, livePolicyRevision };
+}
+
+/** Per-item precondition check supporting in-batch expected index/page progression. */
+export async function checkFilehubPlanItemPreconditions(
+  filehubRoot: string,
+  item: FilehubPlanItem,
+  opts?: {
+    gbrain?: GbrainDeps;
+    expectedIndexShas?: ReadonlyMap<string, string>;
+    expectedPageRevisions?: ReadonlyMap<string, string>;
+  },
+): Promise<{ ok: boolean; outcome?: "conflict" | "partial"; reasons: string[] }> {
+  const reasons: string[] = [];
+  let outcome: "conflict" | "partial" | undefined;
+  const markConflict = (msg: string) => {
+    reasons.push(msg);
+    if (!outcome) outcome = "conflict";
+  };
+  const markPartial = (msg: string) => {
+    reasons.push(msg);
+    if (outcome !== "conflict") outcome = "partial";
+  };
+
+  if (!existsSync(filehubRoot)) {
+    return { ok: false, outcome: "conflict", reasons: [`filehub root does not exist: ${filehubRoot}`] };
   }
   const rootReal = realpathSync(filehubRoot);
   const policyRead = readFilehubPolicy(rootReal);
   const liveRev = policyRead.status === "ok" ? policyRead.value.revision : null;
   if (policyRead.status === "invalid") {
-    reasons.push("filehub policy is invalid");
-  } else if (liveRev !== plan.policyRevision) {
-    reasons.push(`policy revision changed (${plan.policyRevision ?? "none"} -> ${liveRev ?? "none"})`);
+    markConflict("filehub policy is invalid");
+  } else if (liveRev !== item.preconditions.policyRevision) {
+    markConflict(
+      `item ${item.id} policy revision changed (${item.preconditions.policyRevision ?? "none"} -> ${liveRev ?? "none"})`,
+    );
   }
 
-  for (const item of plan.items) {
-    if (item.preconditions.sourceSha256 !== undefined) {
-      const liveSourceSha = safeFileSha256(join(rootReal, item.sourcePath));
-      if (liveSourceSha !== item.preconditions.sourceSha256) {
-        reasons.push(`item ${item.id} source changed or vanished: ${item.sourcePath}`);
+  if (item.preconditions.sourceSha256 !== undefined) {
+    const srcAbs = join(rootReal, item.sourcePath);
+    let liveSourceSha: string | undefined;
+    try {
+      const st = lstatSync(srcAbs);
+      if (st.isDirectory()) {
+        const scan = scanBundleTree(srcAbs);
+        if (scan.state === "ok") liveSourceSha = scan.aggregateSha256;
+      } else if (!st.isSymbolicLink() && st.isFile()) {
+        liveSourceSha = safeFileSha256(srcAbs);
       }
+    } catch {
+      liveSourceSha = undefined;
     }
-    if (item.preconditions.indexPath && item.preconditions.indexSha256 !== undefined) {
-      const liveIndexSha = safeFileSha256(join(rootReal, item.preconditions.indexPath));
-      if (liveIndexSha !== item.preconditions.indexSha256) {
-        reasons.push(`item ${item.id} owner index changed: ${item.preconditions.indexPath}`);
+    if (liveSourceSha !== item.preconditions.sourceSha256) {
+      markConflict(`item ${item.id} source changed or vanished: ${item.sourcePath}`);
+    }
+  }
+
+  if (item.preconditions.indexPath && item.preconditions.indexSha256 !== undefined) {
+    const normIdx = item.preconditions.indexPath.replace(/\\/g, "/");
+    const expectedIdxSha = opts?.expectedIndexShas?.get(normIdx) ?? item.preconditions.indexSha256;
+    const liveIndexSha = safeFileSha256(join(rootReal, normIdx));
+    if (liveIndexSha !== expectedIdxSha) {
+      markConflict(`item ${item.id} owner index changed: ${item.preconditions.indexPath}`);
+    }
+  }
+
+  if (opts?.gbrain && item.slug && item.preconditions.pageRevision !== undefined) {
+    const expectedRev = opts.expectedPageRevisions?.get(item.slug) ?? item.preconditions.pageRevision;
+    try {
+      const pageRes = await opts.gbrain.getPage(item.slug);
+      if (!pageRes.ok) {
+        if (pageRes.code === "not_found") {
+          markConflict(`item ${item.id} gbrain page vanished: ${item.slug}`);
+        } else {
+          markPartial(`item ${item.id} gbrain unavailable (${pageRes.code}): ${pageRes.message}`);
+        }
+      } else if (pageRes.page.revision !== expectedRev) {
+        markConflict(`item ${item.id} gbrain page revision changed: ${item.slug}`);
       }
+    } catch (err) {
+      markPartial(`item ${item.id} gbrain unavailable: ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (gbrain && item.slug && item.preconditions.pageRevision !== undefined) {
-      const pageRes = await gbrain.getPage(item.slug);
-      if (!pageRes.ok || pageRes.page.revision !== item.preconditions.pageRevision) {
-        reasons.push(`item ${item.id} gbrain page revision changed: ${item.slug}`);
+  }
+
+  return reasons.length === 0 ? { ok: true, reasons: [] } : { ok: false, outcome: outcome ?? "conflict", reasons };
+}
+
+export async function checkFilehubPlanStaleness(
+  filehubRoot: string,
+  plan: FilehubGovernancePlanV1,
+  gbrain?: GbrainDeps,
+): Promise<{
+  stale: boolean;
+  reasons: string[];
+  planReasons: string[];
+  itemReasons: Record<string, string[]>;
+}> {
+  const planLevel = checkFilehubPlanLevelPreconditions(filehubRoot, plan);
+  const reasons = [...planLevel.reasons];
+  const itemReasons: Record<string, string[]> = {};
+
+  if (existsSync(filehubRoot)) {
+    for (const item of plan.items) {
+      const itemChk = await checkFilehubPlanItemPreconditions(filehubRoot, item, { gbrain });
+      if (!itemChk.ok) {
+        itemReasons[item.id] = itemChk.reasons;
+        reasons.push(...itemChk.reasons);
       }
     }
   }
-  return { stale: reasons.length > 0, reasons };
+  return { stale: reasons.length > 0, reasons, planReasons: planLevel.reasons, itemReasons };
 }
 
 export function saveFilehubPlan(workbenchRoot: string, plan: FilehubGovernancePlanV1): string {

@@ -14,7 +14,7 @@ export interface CheckFinding {
   path?: string;
 }
 
-export type CoverageState = "complete" | "partial" | "unknown" | "not_applicable";
+export type CoverageState = "complete" | "partial" | "unknown" | "not_applicable" | "excluded";
 
 export interface CheckCoverage {
   state: CoverageState;

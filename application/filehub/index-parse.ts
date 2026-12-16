@@ -1,5 +1,6 @@
 // application/filehub/index-parse.ts — unified parser for owner index.md current/history/reference semantics.
 import { portabilityIssues } from "../../core/contracts/paths.ts";
+import { parseMarkdown, serializeFrontmatter } from "../../core/markdown/frontmatter.ts";
 
 export const ASSET_HISTORY_START = "<!-- JSPACE:ASSET-HISTORY:START -->";
 export const ASSET_HISTORY_END = "<!-- JSPACE:ASSET-HISTORY:END -->";
@@ -18,10 +19,12 @@ export interface ReferenceRow {
 export type IndexIssueCode =
   | "history_unregistered" | "history_entry_invalid" | "reference_entry_invalid"
   | "reference_digest_without_slug" | "reference_digest_invalid"
-  | "marker_duplicate" | "marker_nested" | "marker_mismatched" | "marker_reverse" | "marker_unclosed";
+  | "marker_duplicate" | "marker_nested" | "marker_mismatched" | "marker_reverse" | "marker_unclosed"
+  | "support_path_invalid";
 export interface IndexIssue { code: IndexIssueCode; line: number; message: string; }
 export interface ParsedOwnerIndex {
   current: CurrentRow[]; history: HistoryRow[]; references: ReferenceRow[]; issues: IndexIssue[]; unmarkedLinks: number;
+  supportPaths: string[];
 }
 export interface ExpectedOwnershipRow { ownerRoot: string; relPath: string; slug: string; }
 
@@ -161,7 +164,28 @@ export function parseOwnerIndex(raw: string): ParsedOwnerIndex {
     else if (trimmed && HISTORY_LINE_RE.test(rawLine) && LINK_RE.test(rawLine)) unmarkedLinks++;
   }
   if (region !== null) issue("marker_unclosed", lines.length, `${region} marker block is never closed`);
-  return { current, history, references, issues, unmarkedLinks };
+
+  const supportPaths: string[] = [];
+  const md = parseMarkdown(raw);
+  const rawSupport = md.lists.support_paths ?? (md.fields.support_paths ? [md.fields.support_paths] : []);
+  for (const entry of rawSupport) {
+    const norm = normalizeIndexRelPath(entry).replace(/\/+$/, "");
+    if (
+      !norm ||
+      norm.startsWith("/") ||
+      norm.split("/").includes("..") ||
+      norm === "index.md" ||
+      norm === ".jspace" ||
+      norm.startsWith(".jspace/") ||
+      portabilityIssues(norm).length > 0
+    ) {
+      issue("support_path_invalid", 1, `invalid support_paths entry: ${entry}`);
+      continue;
+    }
+    if (!supportPaths.includes(norm)) supportPaths.push(norm);
+  }
+
+  return { current, history, references, issues, unmarkedLinks, supportPaths };
 }
 
 export const normalizeIndexRelPath = (value: string): string =>
@@ -473,4 +497,82 @@ export function rewriteReferenceTarget(
   const reparsed = parseOwnerIndex(out);
   if (reparsed.issues.length) throw new Error("rewriting reference target produced invalid index structure");
   return { content: out, changed: true };
+}
+
+/** Check whether a FileHub-relative path falls under an owner's declared `support_paths:`. */
+export function isSupportPath(
+  ownerRootRel: string,
+  relPath: string,
+  supportPaths: readonly string[],
+): boolean {
+  if (!supportPaths.length) return false;
+  const ownerNorm = normalizeIndexRelPath(ownerRootRel).replace(/\/+$/, "");
+  const relNorm = normalizeIndexRelPath(relPath).replace(/\/+$/, "");
+  let relFromOwner = "";
+  if (relNorm.startsWith(`${ownerNorm}/`)) {
+    relFromOwner = relNorm.slice(ownerNorm.length + 1);
+  } else if (
+    relNorm &&
+    !relNorm.startsWith("projects/") &&
+    !relNorm.startsWith("areas/") &&
+    !relNorm.startsWith("resources/") &&
+    !relNorm.startsWith("archive/")
+  ) {
+    relFromOwner = relNorm;
+  }
+  if (!relFromOwner) return false;
+  return supportPaths.some((sp) => {
+    const spNorm = normalizeIndexRelPath(sp).replace(/\/+$/, "");
+    return spNorm !== "" && (relFromOwner === spNorm || relFromOwner.startsWith(`${spNorm}/`));
+  });
+}
+
+/** Idempotently add an owner-relative path to frontmatter `support_paths:` without altering body blocks. */
+export function ensureSupportPathInIndex(
+  rawContent: string,
+  supportRelFromOwner: string,
+): { content: string; changed: boolean } {
+  if (/[\r\n]/.test(supportRelFromOwner) || !supportRelFromOwner.trim()) {
+    throw new Error("support_path must be a non-empty single line");
+  }
+  const normSp = normalizeIndexRelPath(supportRelFromOwner).replace(/\/+$/, "");
+  if (
+    !normSp ||
+    normSp.startsWith("/") ||
+    normSp.split("/").includes("..") ||
+    normSp === "index.md" ||
+    normSp === ".jspace" ||
+    normSp.startsWith(".jspace/") ||
+    portabilityIssues(normSp).length > 0
+  ) {
+    throw new Error(`invalid support_path relative to owner: ${supportRelFromOwner}`);
+  }
+
+  const parsed = parseOwnerIndex(rawContent);
+  if (parsed.issues.length) {
+    throw new Error(`refusing to update index with structural issue(s): ${parsed.issues.map((i) => i.message).join("; ")}`);
+  }
+  if (parsed.supportPaths.includes(normSp)) {
+    return { content: rawContent, changed: false };
+  }
+
+  const md = parseMarkdown(rawContent);
+  const nextFields: Record<string, string> = { ...md.fields };
+  delete nextFields.support_paths;
+
+  const nextLists: Record<string, readonly string[]> = {};
+  for (const [k, v] of Object.entries(md.lists)) {
+    if (k !== "support_paths") nextLists[k] = [...v];
+  }
+  if (md.tags.length > 0 && !nextLists.tags) {
+    nextLists.tags = [...md.tags];
+  }
+  nextLists.support_paths = [...new Set([...parsed.supportPaths, normSp])].sort();
+
+  const next = serializeFrontmatter(nextFields, nextLists) + md.body;
+  const reparsed = parseOwnerIndex(next);
+  if (reparsed.issues.length || !reparsed.supportPaths.includes(normSp)) {
+    throw new Error("failed to declare support_paths in owner index frontmatter");
+  }
+  return { content: next, changed: true };
 }
