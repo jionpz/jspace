@@ -381,6 +381,32 @@ test("project filehub concept add/list, refresh, and add context flags wire thro
   expect(parsedPlan.args.excludedPaths).toEqual(["PrivateVault"]);
   expect(parsedPlan.args.save).toBe(true);
 
+  const parsedBackfillPlan = parse(
+    [
+      "project",
+      "filehub",
+      "plan",
+      "--backfill",
+      "--annotations",
+      "./ann.json",
+      "--save",
+      "--approve-low-risk",
+      "--approved-by",
+      "jionpz",
+      "--exclude-path",
+      "PrivateVault",
+      "--json",
+    ],
+    ROOT,
+  );
+  if (parsedBackfillPlan.kind !== "run") throw new Error("expected backfill plan run");
+  expect(parsedBackfillPlan.args.backfill).toBe(true);
+  expect(parsedBackfillPlan.args.annotations).toBe("./ann.json");
+  expect(parsedBackfillPlan.args.approveLowRisk).toBe(true);
+  expect(parsedBackfillPlan.args.approvedBy).toBe("jionpz");
+  expect(parsedBackfillPlan.args.excludedPaths).toEqual(["PrivateVault"]);
+  expect(parsedBackfillPlan.args.save).toBe(true);
+
   const parsedApply = parse(
     ["project", "filehub", "apply", "plan-abc", "--backup-dir", "~/bak", "--require-backup", "--dry-run", "--json"],
     ROOT,
