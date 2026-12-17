@@ -11,7 +11,6 @@ import {
   openSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   readSync,
   realpathSync,
   renameSync,
@@ -26,6 +25,7 @@ import { portabilityIssues } from "../../core/contracts/paths.ts";
 import { primaryPathForResourceType, resolveEffectiveRegistry } from "../../core/registry/effective.ts";
 import { fail } from "../../core/shared/errors.ts";
 import type { CmdResult } from "../commands/command.ts";
+import { isRestrictedDir, isRestrictedPath } from "../filehub/path-policy.ts";
 import { applyProjectionLinks, manifestSkillNames } from "./projections.ts";
 import { writeActualMaterializedJournal } from "./journal.ts";
 import { skillProjections } from "./manifest.ts";
@@ -45,6 +45,7 @@ export interface ExportManifestV1 {
   filehub_binding_key: string | null;
   memory_status: "included" | "external_not_included";
   rpo_note: string;
+  sensitive_entries_skipped?: number;
   files: ExportManifestEntry[];
 }
 
@@ -120,60 +121,63 @@ interface CollectOptions {
   projectionPrefixes?: readonly string[];
 }
 
-function collectPortableFiles(opts: CollectOptions): Array<{ srcAbs: string; rel: string }> {
+function collectPortableFiles(opts: CollectOptions) {
   const rootReal = realpathSync(opts.rootAbs);
   const skipReal = opts.skipSubtreeAbs && existsSync(opts.skipSubtreeAbs) ? realpathSync(opts.skipSubtreeAbs) : null;
-  const out: Array<{ srcAbs: string; rel: string }> = [];
+  const files: Array<{ srcAbs: string; rel: string }> = [];
+  let sensitiveSkipped = 0;
 
-  const walk = (dirAbs: string): void => {
-    for (const name of readdirSync(dirAbs).sort()) {
+  const portableRel = (root: string, abs: string) => relative(root, abs).replace(/\\/g, "/");
+  const excluded = (rel: string) => EXCLUDED_TOP_DIRS.has(rel.split("/")[0]!) ||
+    (opts.section === "workbench" && [...EXCLUDED_WB_RELS].some((path) => rel === path || rel.startsWith(`${path}/`)));
+  const sensitive = (rel: string, isDir: boolean) => {
+    if (!(isDir ? isRestrictedDir(rel) : isRestrictedPath(rel))) return false;
+    sensitiveSkipped++;
+    return true;
+  };
+
+  const walk = (dirAbs: string, dirReal: string, ancestors: ReadonlySet<string>): void => {
+    for (const name of readdirSync(dirReal).sort()) {
       if (name === ".DS_Store" || name === "__pycache__") continue;
       const abs = join(dirAbs, name);
-      const relWithin = relative(opts.rootAbs, abs).replace(/\\/g, "/");
-      const top = relWithin.split("/")[0]!;
-      if (EXCLUDED_TOP_DIRS.has(top)) continue;
-      if (opts.section === "workbench" && EXCLUDED_WB_RELS.has(relWithin)) continue;
+      const srcAbs = join(dirReal, name);
+      const relWithin = portableRel(opts.rootAbs, abs);
+      const srcRel = portableRel(rootReal, srcAbs);
+      if (excluded(relWithin) || excluded(srcRel)) continue;
 
-      const lst = lstatSync(abs);
-      if (skipReal) {
-        try {
-          if (isWithin(realpathSync(abs), skipReal)) continue;
-        } catch { /* fall through */ }
-      }
+      const lst = lstatSync(srcAbs);
+      if (sensitive(relWithin, lst.isDirectory()) || (srcRel !== relWithin && sensitive(srcRel, lst.isDirectory()))) continue;
+      if (skipReal && isWithin(srcAbs, skipReal)) continue;
 
+      let targetReal = srcAbs;
+      let stat = lst;
       if (lst.isSymbolicLink()) {
-        if (
-          opts.section === "workbench" &&
-          opts.projectionPrefixes?.some((p) => relWithin.startsWith(`${p}/`))
-        ) {
-          // Thin-link skill projections are rebuilt on restore; omit symlink entries cleanly.
+        if (opts.section === "workbench" && opts.projectionPrefixes?.some((p) => relWithin.startsWith(`${p}/`))) {
+          // Thin-link skill projections are rebuilt on restore.
           continue;
         }
-        let targetReal: string;
         try {
-          targetReal = realpathSync(abs);
+          targetReal = realpathSync(srcAbs);
         } catch {
-          fail(`cannot export dangling symlink at ${opts.section}/${relWithin} (${readlinkSync(abs)})`);
+          fail(`cannot export dangling symlink at ${opts.section}/${relWithin}`);
         }
-        if (!isWithin(targetReal, rootReal)) {
-          fail(`cannot export symlink escaping ${opts.section}: ${relWithin} -> ${readlinkSync(abs)}`);
-        }
-        const targetStat = lstatSync(targetReal);
-        if (targetStat.isDirectory()) walk(abs);
-        else if (targetStat.isFile()) out.push({ srcAbs: targetReal, rel: `${opts.section}/${relWithin}` });
-        continue;
+        if (skipReal && isWithin(targetReal, skipReal)) continue;
+        if (!isWithin(targetReal, rootReal)) fail(`cannot export symlink escaping ${opts.section}: ${relWithin}`);
+        const targetRel = portableRel(rootReal, targetReal);
+        if (excluded(targetRel)) continue;
+        stat = lstatSync(targetReal);
+        if (sensitive(targetRel, stat.isDirectory())) continue;
       }
-
-      if (lst.isDirectory()) {
-        walk(abs);
-      } else if (lst.isFile()) {
-        out.push({ srcAbs: abs, rel: `${opts.section}/${relWithin}` });
+      if (stat.isDirectory()) {
+        if (ancestors.has(targetReal)) fail(`cannot export directory cycle in ${opts.section}: ${relWithin}`);
+        walk(abs, targetReal, new Set([...ancestors, targetReal]));
+      } else if (stat.isFile()) {
+        files.push({ srcAbs: targetReal, rel: `${opts.section}/${relWithin}` });
       }
     }
   };
-
-  walk(opts.rootAbs);
-  return out;
+  walk(opts.rootAbs, rootReal, new Set([rootReal]));
+  return { files, sensitiveSkipped };
 }
 
 function filehubBindingKey(root: string): string | null {
@@ -215,15 +219,16 @@ export function exportWorkspace(root: string, opts: ExportOptions): CmdResult {
   }
 
   const projPrefixes = skillProjections();
-  const wbFiles = collectPortableFiles({
+  const wb = collectPortableFiles({
     rootAbs: rootReal,
     section: "workbench",
     skipSubtreeAbs: fhReal,
     projectionPrefixes: projPrefixes,
   });
-  const fhFiles = fhReal ? collectPortableFiles({ rootAbs: fhReal, section: "filehub" }) : [];
-  const gbFiles = gbrainDir ? collectPortableFiles({ rootAbs: gbrainDir, section: "gbrain" }) : [];
-  const all = [...wbFiles, ...fhFiles, ...gbFiles];
+  const fh = fhReal ? collectPortableFiles({ rootAbs: fhReal, section: "filehub" }) : null;
+  const gb = gbrainDir ? collectPortableFiles({ rootAbs: gbrainDir, section: "gbrain" }) : null;
+  const all = [...wb.files, ...(fh?.files ?? []), ...(gb?.files ?? [])];
+  const sensitiveSkipped = wb.sensitiveSkipped + (fh?.sensitiveSkipped ?? 0) + (gb?.sensitiveSkipped ?? 0);
 
   mkdirSync(outAbs, { recursive: true });
   const manifestFiles: ExportManifestEntry[] = [];
@@ -249,6 +254,7 @@ export function exportWorkspace(root: string, opts: ExportOptions): CmdResult {
       memoryStatus === "included"
         ? "gbrain snapshot included alongside workbench & filehub"
         : "gbrain is external and NOT included in this export; back up gbrain separately or re-export with --include-gbrain --gbrain-dir <dir> (recoverable knowledge can be re-ingested from filehub)",
+    sensitive_entries_skipped: sensitiveSkipped,
     files: manifestFiles,
   };
   writeBytesAtomic(join(outAbs, EXPORT_MANIFEST_FILE), JSON.stringify(manifest, null, 2) + "\n");
@@ -256,9 +262,10 @@ export function exportWorkspace(root: string, opts: ExportOptions): CmdResult {
   const summary = {
     out_dir: outAbs,
     files: manifestFiles.length,
-    workbench_files: wbFiles.length,
-    filehub_files: fhFiles.length,
-    gbrain_files: gbFiles.length,
+    workbench_files: wb.files.length,
+    filehub_files: fh?.files.length ?? 0,
+    gbrain_files: gb?.files.length ?? 0,
+    sensitive_entries_skipped: sensitiveSkipped,
     filehub_included: manifest.filehub_included,
     memory_status: manifest.memory_status,
   };
@@ -266,7 +273,8 @@ export function exportWorkspace(root: string, opts: ExportOptions): CmdResult {
   return {
     lines: [
       `jspace: ok: exported ${manifestFiles.length} portable file(s) -> ${outAbs}`,
-      `  workbench=${wbFiles.length} filehub=${fhFiles.length} gbrain=${gbFiles.length} (memory=${memoryStatus})`,
+      `  workbench=${summary.workbench_files} filehub=${summary.filehub_files} gbrain=${summary.gbrain_files} (memory=${memoryStatus})`,
+      ...(sensitiveSkipped > 0 ? [`  skipped ${sensitiveSkipped} sensitive file or directory entries (not backed up)`] : []),
       `  verify: jspace workspace verify-backup ${outAbs}`,
     ],
   };
@@ -297,6 +305,10 @@ export function checkBackupIntegrity(backupDir: string): BackupVerificationResul
   }
   if (!isRecord(parsed) || parsed.schema_version !== 1 || !Array.isArray(parsed.files)) {
     return { ok: false, checked: 0, issues: [`invalid ${EXPORT_MANIFEST_FILE} schema (expected schema_version=1 + files array)`] };
+  }
+  const skipped = parsed.sensitive_entries_skipped;
+  if (skipped !== undefined && (typeof skipped !== "number" || !Number.isSafeInteger(skipped) || skipped < 0)) {
+    return { ok: false, checked: 0, issues: ["invalid sensitive entry count in backup manifest"] };
   }
   const mf = parsed as unknown as ExportManifestV1;
   const issues: string[] = [];
@@ -363,7 +375,7 @@ export function verifyBackup(backupDir: string, json: boolean): CmdResult {
         ok: res.ok,
         checked: res.checked,
         issues: res.issues,
-        ...(res.manifest ? { memory_status: res.manifest.memory_status, bundle_version: res.manifest.bundle_version, filehub_included: res.manifest.filehub_included } : {}),
+        ...(res.manifest ? { memory_status: res.manifest.memory_status, bundle_version: res.manifest.bundle_version, filehub_included: res.manifest.filehub_included, sensitive_entries_skipped: res.manifest.sensitive_entries_skipped } : {}),
       },
       ...(res.ok ? {} : { exitCode: 1 }),
     };
@@ -429,6 +441,10 @@ export function restoreWorkspace(
     assertDirEmptyOrMissing(gbTargetAbs, "restore target gbrain");
   }
 
+  const warnings = [
+    ...(mf.memory_status === "external_not_included" ? [mf.rpo_note] : []),
+    ...((mf.sensitive_entries_skipped ?? 0) > 0 ? [`${mf.sensitive_entries_skipped} sensitive entries were not backed up and cannot be restored`] : []),
+  ];
   if (opts.dryRun) {
     const data = {
       dry_run: true,
@@ -439,8 +455,9 @@ export function restoreWorkspace(
       gbrain_dir: gbTargetAbs,
     };
     return opts.json
-      ? { lines: [], data }
+      ? { lines: [], data, ...(warnings.length ? { warnings } : {}) }
       : {
+          ...(warnings.length ? { warnings } : {}),
           lines: [
             `jspace: (dry-run) verified backup (${mf.files.length} file(s)); would restore workbench -> ${targetAbs}${fhTargetAbs ? `, filehub -> ${fhTargetAbs}` : ""}`,
           ],
@@ -491,10 +508,6 @@ export function restoreWorkspace(
       memory_status: mf.memory_status,
       rto_ms: rtoMs,
     };
-    const warnings =
-      mf.memory_status === "external_not_included"
-        ? [mf.rpo_note]
-        : [];
     if (opts.json) {
       return { lines: [], ...(warnings.length ? { warnings } : {}), data: summary };
     }
