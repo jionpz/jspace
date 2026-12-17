@@ -3,7 +3,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { BUNDLE_MANIFEST } from "../../cli/manifest.generated.ts";
 import { devRoot, expandTilde, isCompiled, materializeTree } from "../../cli/embed.ts";
 import { resolvePath } from "../../cli/paths.ts";
@@ -146,6 +146,46 @@ test("exportWorkspace creates portable manifest without absolute paths or local.
   expect(readFileSync(join(targetFh, bundleManifestRel))).toEqual(readFileSync(join(fh, bundleManifestRel)));
   // Thin-link skill projections rebuilt on restore
   expect(existsSync(join(targetWb, ".claude", "skills", "jspace-use", "SKILL.md"))).toBe(true);
+});
+
+test("export omits recognized sensitive paths in every section without changing sources", () => {
+  const { wb, fh } = setupSourceWorkbench();
+  const gb = mkTmp("jspace-bk-gbrain-");
+  const synthetic = "SYNTHETIC_BACKUP_CANARY";
+  const skipped = [
+    ["workbench", wb, "workspace/files/.env"],
+    ["filehub", fh, "_inbox/credentials/internal.txt"],
+    ["gbrain", gb, "connector.key"],
+  ] as const;
+  for (const [, root, path] of skipped) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), synthetic);
+  }
+  writeFileSync(join(gb, "readme.txt"), "ordinary memory");
+  writeFileSync(join(fh, "_inbox", "普通资产.txt"), "ordinary asset");
+  const outDir = join(mkTmp("jspace-bk-private-"), "backup");
+  const result = exportWorkspace(wb, { outDir, includeGbrain: true, gbrainDataDir: gb, bundleVersion: BUNDLE_MANIFEST.bundle_version, json: true });
+  expect(result.data).toMatchObject({ sensitive_entries_skipped: 3 });
+  const manifestBytes = readFileSync(join(outDir, EXPORT_MANIFEST_FILE), "utf-8");
+  expect(manifestBytes).not.toContain(synthetic);
+  for (const [section, root, path] of skipped) {
+    expect(existsSync(join(outDir, section, path))).toBe(false);
+    expect(manifestBytes).not.toContain(path);
+    expect(readFileSync(join(root, path), "utf-8")).toBe(synthetic);
+  }
+  expect(readFileSync(join(outDir, "filehub", "_inbox", "普通资产.txt"), "utf-8")).toBe("ordinary asset");
+  expect(readFileSync(join(outDir, "gbrain", "readme.txt"), "utf-8")).toBe("ordinary memory");
+  const manifest = JSON.parse(manifestBytes) as ExportManifestV1;
+  for (const entry of manifest.files) expect(readFileSync(join(outDir, entry.rel)).includes(synthetic)).toBe(false);
+  expect(verifyBackup(outDir, true).data).toMatchObject({ ok: true, sensitive_entries_skipped: 3 });
+  const dest = mkTmp("jspace-bk-private-restore-");
+  const restore = restoreWorkspace(outDir, {
+    targetDir: join(dest, "workbench"), filehubDir: join(dest, "filehub"),
+    restoreGbrain: true, gbrainTargetDir: join(dest, "gbrain"), json: true,
+  }, { manifest: BUNDLE_MANIFEST });
+  expect(restore.warnings?.join("\n")).toContain("3 sensitive entries were not backed up");
+  for (const [section, , path] of skipped) expect(existsSync(join(dest, section, path))).toBe(false);
+  expect(readFileSync(join(dest, "filehub", "_inbox", "普通资产.txt"), "utf-8")).toBe("ordinary asset");
 });
 
 test("tampered backup fails verifyBackup and aborts restore before touching target", () => {
