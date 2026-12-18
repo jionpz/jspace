@@ -44,7 +44,7 @@
     },
     {
       "path": "templates/workbench/AGENTS.md",
-      "sha256": "2d5a8bc6d0ecb953e29e6e24fbdae8b1d12aeaf8a7f4e3a9e4548981f2a294aa",
+      "sha256": "508493bc565dd11f5566570389d3fe11f7290084805ded3b1e720268b7c8b17f",
       "ownership": "seed"
     },
     {
@@ -64,12 +64,17 @@
     },
     {
       "path": "skills/jspace-use/SKILL.md",
-      "sha256": "0789cec817303131cf378c304d4c2f776e08f2d9d2fe09623b3672057d6d0aa7",
+      "sha256": "6759f2138b2d82c280a705fa6e34c240191dce968df9a964463247e4a54d365d",
       "ownership": "seed"
     },
     {
       "path": "skills/jspace-use/agents/openai.yaml",
       "sha256": "1b9eac16dc410163ce46c6d3135b983036172c1b62cfd51f89d3282d36bf7502",
+      "ownership": "seed"
+    },
+    {
+      "path": "skills/jspace-use/references/access-routing.md",
+      "sha256": "06606511ef01583cecb365dd7e6df0598676a20a3344570a1252f5c77dfcd1fd",
       "ownership": "seed"
     },
     {
