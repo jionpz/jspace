@@ -6,3 +6,5 @@
 .jspace/state/
 # .jspace/usage-mileage-ledger.md — M7 证据台账本机实例(含真实路径/数字),不进 git
 .jspace/usage-mileage-ledger.md
+# Local credential alias metadata. Values stay in the system keychain.
+.jspace/secrets/

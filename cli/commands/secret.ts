@@ -1,4 +1,6 @@
-import type { CmdContext, CommandSpec } from "../../application/commands/command.ts";
+import type { CmdContext, CommandSpec, PositionalSpec } from "../../application/commands/command.ts";
+import { changeLocalSecret, isLocalSecretId, listLocalSecrets } from "../../application/secret/local.ts";
+import { macosKeychain, type LocalKeychainAction } from "../../adapters/secret/macos-keychain.ts";
 
 const paths = {
   manage: {
@@ -22,6 +24,42 @@ function isPurpose(value: unknown): value is keyof typeof paths {
   return typeof value === "string" && Object.hasOwn(paths, value);
 }
 
+const logicalId = (name: "project" | "alias"): PositionalSpec => ({
+  name, required: true, help: `registered ${name} ID (never a credential value)`,
+  validate: (v) => isLocalSecretId(v) ? null : `invalid ${name} ID`,
+});
+
+function localMutation(action: LocalKeychainAction): CommandSpec {
+  return {
+    name: action,
+    summary: `${action} a project alias in the local macOS Keychain (interactive)`,
+    features: { dir: true },
+    positionals: [logicalId("project"), logicalId("alias")],
+    options: [{ name: "--apply", required: true, takesValue: false, help: "confirm this local Keychain change" }],
+    handler: (ctx, args) => {
+      if (args.apply !== true || !isLocalSecretId(args.project) || !isLocalSecretId(args.alias)) {
+        return { lines: [], errors: ["confirm one project and alias with --apply"], exitCode: 2 };
+      }
+      return changeLocalSecret(ctx.root, args.project, args.alias, action, macosKeychain());
+    },
+  };
+}
+
+const localSpec: CommandSpec = {
+  name: "local",
+  summary: "manage project aliases backed only by the local macOS Keychain",
+  children: [{
+    name: "list",
+    summary: "list project alias metadata, not native values",
+    features: { dir: true, json: true },
+    positionals: [logicalId("project")],
+    handler: (ctx: CmdContext, args: Record<string, unknown>) => {
+      if (!isLocalSecretId(args.project)) return { lines: [], errors: ["invalid project ID"], exitCode: 2 };
+      return listLocalSecrets(ctx.root, args.project, macosKeychain(), ctx.json);
+    },
+  }, localMutation("add"), localMutation("rotate"), localMutation("remove")],
+};
+
 export const secretSpec: CommandSpec = {
   name: "secret",
   summary: "route credential requests without reading values",
@@ -43,5 +81,5 @@ export const secretSpec: CommandSpec = {
         data: { backend: "1password", purpose: args.purpose, status: "handoff_only", ...path },
       };
     },
-  }],
+  }, localSpec],
 };

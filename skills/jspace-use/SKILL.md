@@ -14,6 +14,7 @@ triggers:
   - "jspace workspace upgrade"
   - "JSpace 连接 1Password"
   - "jspace secret route"
+  - "jspace secret local list"
 ---
 
 # jspace-use：一个工作台的入口与运维
@@ -55,6 +56,7 @@ triggers:
 | 工作台接线 | `jspace workspace harness status` | 仅对获批且支持的宿主用 `jspace workspace harness wire --harness <name>`；会改用户级 MCP 配置。Codex 用显式简报。 |
 | 排障或升级 | `jspace doctor --json`；需要跨库时加 `--deep` | `jspace workspace diff` → `jspace workspace upgrade --dry-run`。实际升级还会刷新全局技能、清理可识别的旧投影；仅限本目录时停在预览。 |
 | 个人工作台使用 1Password | 显式选择 `jspace secret route 1password <用途>`，按凭据入口说明转交已授权的官方能力 | 未确认宿主能力时只给官方入口，不读取、安装或宣告已连接。 |
+| 公司环境用本地凭据 | 先确认允许使用 macOS 系统钥匙串；只读 `jspace secret local list <project>` | 实际新增、替换、删除必须用户在本机终端明确操作，不用 1Password，不接受值。 |
 | 查定时任务 | `jspace cron status <id> --json`、`jspace cron failures --json` | 查 incident 与目标产物。手动重跑会消耗额度且可能写业务数据，不是诊断步骤。 |
 
 ## 完成证据

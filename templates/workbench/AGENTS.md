@@ -40,7 +40,7 @@
 ## Brain operations
 
 <!-- JSPACE-BRAIN-OPS:BEGIN -->
-- **jspace-use**: 新建 JSpace 工作台 | set up this JSpace workbench | diagnose JSpace cron | 工作台怎么用 | 定位工作台资源 | 生成项目交接简报 | 检查工作台 gbrain 接线 | jspace doctor | jspace cron failures | jspace workspace upgrade | JSpace 连接 1Password | jspace secret route
+- **jspace-use**: 新建 JSpace 工作台 | set up this JSpace workbench | diagnose JSpace cron | 工作台怎么用 | 定位工作台资源 | 生成项目交接简报 | 检查工作台 gbrain 接线 | jspace doctor | jspace cron failures | jspace workspace upgrade | JSpace 连接 1Password | jspace secret route | jspace secret local list
 - **asset-ingest**: 资料入库 | 归档工程资料包 | 整理 FileHub 收件箱 | 批量整理 _inbox | 确认 FileHub 归位规则 | 治理 FileHub | 整理已有资产 | archive files into FileHub
 - **memory-recall**: 查项目记忆 | 找之前归档的文件 | 核对原件里的数字 | 查当时为什么这么决定 | 找上次的周报 | verify a past decision
 - **memory-writeback**: 写回项目记忆 | 收工并保存进展 | 记下这次决定 | 保存任务检查点 | 纠正长期偏好 | save a project decision

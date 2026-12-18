@@ -14,7 +14,7 @@
     },
     {
       "path": "templates/workbench/.gitignore",
-      "sha256": "aabe5230ed1c83d0728ec2cd43d0e730d0d4a9b412083d8518f732ff6ae4f7f8",
+      "sha256": "1e0456edc3acffdbc963cee615cfebb4f8aab3b532f7d448cf57b572ed705371",
       "ownership": "seed"
     },
     {
@@ -44,7 +44,7 @@
     },
     {
       "path": "templates/workbench/AGENTS.md",
-      "sha256": "508493bc565dd11f5566570389d3fe11f7290084805ded3b1e720268b7c8b17f",
+      "sha256": "eef15db836c8f755be141965d1710e6aff435cc967c69df200748d34d94134d2",
       "ownership": "seed"
     },
     {
@@ -64,7 +64,7 @@
     },
     {
       "path": "skills/jspace-use/SKILL.md",
-      "sha256": "6759f2138b2d82c280a705fa6e34c240191dce968df9a964463247e4a54d365d",
+      "sha256": "fb4a598ad128d05f0227fb998d2d4e1769f53112ec7b743fe24b7356b95982c1",
       "ownership": "seed"
     },
     {
@@ -74,7 +74,7 @@
     },
     {
       "path": "skills/jspace-use/references/access-routing.md",
-      "sha256": "06606511ef01583cecb365dd7e6df0598676a20a3344570a1252f5c77dfcd1fd",
+      "sha256": "b1fbbaaa98ee548c3992cf11c9f071e58b679c86408bcd1808b47c521eaa9fe5",
       "ownership": "seed"
     },
     {
