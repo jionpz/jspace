@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|---|
 | Claude Code | `cli` / `hook_and_brief` | `claude -p …` | SessionStart / UserPromptSubmit | `~/.claude.json` | `.claude/settings.json` | best_effort / manual / manual / best_effort |
 | Grok Build | `cli` / `hook_and_brief` | `grok -p …` | SessionStart / UserPromptSubmit / PreCompact / SessionEnd | `~/.grok/config.toml` | `.grok/hooks/jspace.json` | best_effort / best_effort / manual / best_effort |
-| OpenCode | `cli` / `hook_and_brief` | `opencode run --auto …` | session.created / session.idle / experimental.session.compacting | `~/.config/opencode/opencode.json` | `.opencode/plugins/jspace.ts` | best_effort / manual / manual / best_effort |
+| OpenCode | `cli` / `hook_and_brief` | `opencode run --auto …` | V1: created / idle / compacting；V2: prompt / experimental.idle | `~/.config/opencode/opencode.json` | `.opencode/plugins/jspace.ts` | best_effort / manual / manual / best_effort |
 | Pi | `cli` / `hook_and_brief` | `pi -p …` | session_start / before_agent_start | `~/.pi/agent/mcp.json` | `~/.pi/agent/extensions/jspace/index.ts` | best_effort / manual / manual / best_effort |
 | Cursor | `desktop_ide` / `hook_and_brief` | 无（IDE-only） | sessionStart | `~/.cursor/mcp.json` | `.cursor/hooks.json` | best_effort / manual / manual / manual |
 | Codex | `cli` / `explicit_brief` | `codex exec …` | — | 手工配置 | — | manual / manual / manual / best_effort |
@@ -31,3 +31,5 @@
   - `unsupported`：机制不存在（如 Cursor 无 headless CLI，Codex 无 session hook）。
 - **已改 seed 保护**：本地改过的 `.claude/settings.json` 等 seed 在 `jspace workspace upgrade` 中会被保留为 `skip`；如需恢复，先对比备份，再按批准范围处理。
 - **hermes（可选）**：仅提及存在，不主动安装或推广。Windows 下 stdio MCP `command` 须写可执行全路径。
+
+OpenCode 2 在新的用户请求前刷新会话简报，用命名的 session instruction 保留到压缩之后；空闲时更新失败提醒，让下一个请求可见，不再开一个模型回合。升级已有工作台可运行 `jspace workspace upgrade`；已自定义的 seed 不会被覆盖。

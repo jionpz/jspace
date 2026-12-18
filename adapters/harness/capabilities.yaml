@@ -189,6 +189,9 @@ harnesses:
       - { name: session.created, source: plugin }
       - { name: session.idle, source: plugin }
       - { name: experimental.session.compacting, source: plugin }
+      # OpenCode 2 uses keyed session instructions, not a synthetic user turn.
+      - { name: prompt, source: plugin }
+      - { name: experimental.idle, source: plugin }
     session_start: { path: ".opencode/plugins/jspace.ts", format: file }
     global_context: { kind: unverified }
     mcp: { native: true }

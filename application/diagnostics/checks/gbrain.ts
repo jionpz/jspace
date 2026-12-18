@@ -1,3 +1,4 @@
+import { mcpServerPath } from "../../../adapters/harness/mcp-path.ts";
 // application/diagnostics/checks/gbrain.ts — gbrain MCP wiring + Cursor skills links.
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -91,7 +92,8 @@ export function checkGBrain(root: string, cron: GbrainDeps): RegistryDiagnostic[
         ? tomlSkillsDirAndSurface(raw, cfg.server_key, wbSkillsDir, expectedSurface)
         : (() => {
             try {
-              const server = serverAtKeyPath(JSON.parse(raw), cfg.server_key);
+              const doc: unknown = JSON.parse(raw);
+              const server = serverAtKeyPath(doc, mcpServerPath(doc, cfg.server_key));
               return server !== null
                 ? serverEnvWired(server, cfg.env_key ?? "env", wbSkillsDir, expectedSurface)
                 : { skillsWired: false, surfaceWired: false };

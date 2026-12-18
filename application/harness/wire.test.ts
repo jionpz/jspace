@@ -225,6 +225,26 @@ describe("harness wire — cursor (MCP-list create/merge)", () => {
 describe("harness wire — opencode (mcp.<name> local-server shape)", () => {
   const OPENCODE_JSON = join(HOME, ".config", "opencode", "opencode.json");
 
+  test("an existing remote or dual gbrain definition is not overwritten", () => {
+    for (const mcp of [{servers:{gbrain:{type:"remote",url:"https://example.invalid"}}},
+      {gbrain:{type:"local"},servers:{gbrain:{type:"local"}}}]) {
+      const {deps,writes}=makeCtx({files:{[OPENCODE_JSON]:JSON.stringify({mcp})}});
+      expect(wireHarness("opencode",deps,ROOT).ok).toBe(false);
+      expect(writes.length).toBe(0);
+    }
+  });
+
+  test("V2 native servers stay in their existing namespace", () => {
+    const raw = JSON.stringify({mcp:{servers:{other:{type:"local",command:["other"]}}}});
+    const {deps} = makeCtx({dryRun:true, files:{[OPENCODE_JSON]:raw}});
+    const result = wireHarness("opencode",deps,ROOT);
+    expect(result.ok).toBe(true); if (!result.ok) return;
+    const doc = JSON.parse(result.plans[0].content);
+    expect(doc.mcp.servers.gbrain.command).toEqual(["/usr/local/bin/gbrain", "serve"]);
+    expect(doc.mcp.servers.other.command).toEqual(["other"]);
+    expect(doc.mcp.gbrain).toBeUndefined();
+  });
+
   test("dry-run writes mcp.gbrain with local-server shape + environment", () => {
     const { deps, writes } = makeCtx({ dryRun: true });
     const r = wireHarness("opencode", deps, ROOT);

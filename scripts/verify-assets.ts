@@ -240,7 +240,7 @@ if (!manifestDecoded.ok) {
     claude: { seed: "templates/workbench/.claude/settings.json", events: ["SessionStart", "UserPromptSubmit"] },
     grok: { seed: "templates/workbench/.grok/hooks/jspace.json", events: ["SessionStart", "UserPromptSubmit", "PreCompact", "SessionEnd"] },
     cursor: { seed: "templates/workbench/.cursor/hooks.json", events: ["sessionStart"] },
-    opencode: { seed: "templates/workbench/.opencode/plugins/jspace.ts", events: ["session.created", "session.idle", "experimental.session.compacting"] },
+    opencode: { seed: "templates/workbench/.opencode/plugins/jspace.ts", events: ["session.created", "session.idle", "experimental.session.compacting", "prompt", "experimental.idle"] },
   };
   for (const h of harnessNames()) {
     const cap = caps.harnesses[h]!;

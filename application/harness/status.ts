@@ -1,3 +1,4 @@
+import { mcpServerPath } from "../../adapters/harness/mcp-path.ts";
 // application/harness/status.ts — per-harness runtime trust verification & multi-surface matrix.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -106,7 +107,7 @@ function inspectMcpStatus(
   } catch {
     return "invalid_config";
   }
-  const server = getByPath(parsed, cfg.server_key);
+  const server = getByPath(parsed, mcpServerPath(parsed, cfg.server_key));
   if (!server) return "unwired";
   const env = server[cfg.env_key ?? "env"];
   if (!env || typeof env !== "object") return "unwired";

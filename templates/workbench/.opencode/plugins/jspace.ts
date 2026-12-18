@@ -36,9 +36,8 @@ async function runSessionStart(cwd: string): Promise<string> {
       stdin: "ignore",
       signal: AbortSignal.timeout(SESSION_START_TIMEOUT_MS),
     });
-    const code = await proc.exited;
-    if (code !== 0) return "";
-    return await new Response(proc.stdout).text();
+    const [code, text] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+    return code === 0 ? text : "";
   } catch {
     // jspace missing / timed out / failed: injection is skipped, never fatal.
     return "";
@@ -57,8 +56,7 @@ async function runCronCheck(cwd: string): Promise<{ exit: number; output: string
       stdin: "ignore",
       signal: AbortSignal.timeout(SESSION_START_TIMEOUT_MS),
     });
-    const exit = await proc.exited;
-    const output = await new Response(proc.stdout).text();
+    const [exit, output] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
     return { exit, output };
   } catch {
     // jspace missing / timed out: nothing to report.
@@ -80,9 +78,9 @@ export interface EventDeps {
 }
 
 export function createEventHandler(deps: EventDeps) {
-  return async ({ event }: { event: { type: string; properties?: { sessionID?: string } } }): Promise<void> => {
+  return async ({ event }: { event: { type: string; properties?: { sessionID?: string; info?: { id?: string } } } }): Promise<void> => {
     if (event.type === "session.created") {
-      const sessionID = event.properties?.sessionID;
+      const sessionID = event.properties?.info?.id ?? event.properties?.sessionID;
       if (sessionID) await deps.injectSessionStart(sessionID);
     } else if (event.type === "session.idle") {
       const sessionID = event.properties?.sessionID;
@@ -139,4 +137,39 @@ export const JSpacePlugin: Plugin = async ({ directory, client }) => {
     }),
     "experimental.session.compacting": createCompactingHandler(() => runSessionStart(wbRoot)),
   };
+};
+
+// One discovered file, two official server ABIs. Both use the same read-only
+// JSpace commands; neither a hook nor a notification starts a model turn.
+type V2Session = {
+  instructions: { entry: {
+    put(input: { sessionID: string; key: string; value: string }): Promise<unknown>;
+    remove(input: { sessionID: string; key: string }): Promise<unknown>;
+  } };
+  hook(kind: "prompt" | "experimental.idle", handler: (event: { sessionID: string }) => Promise<void>): Promise<unknown>;
+};
+
+export default {
+  id: "jspace",
+  server: JSpacePlugin,
+  async setup(ctx: { location: { directory: string }; session: V2Session }) {
+    const root = ctx.location.directory;
+    const entry = ctx.session.instructions.entry;
+    // The host scopes session hooks to the plugin location. Keyed context
+    // persists across compaction without an extra model call or synthetic user.
+    await ctx.session.hook("prompt", async ({ sessionID }) => {
+      try {
+        const value = await runSessionStart(root);
+        if (value.trim()) await entry.put({ sessionID, key: "jspace.brief", value });
+        else await entry.remove({ sessionID, key: "jspace.brief" });
+      } catch { /* optional briefing; a host failure must never block the turn */ }
+    });
+    await ctx.session.hook("experimental.idle", async ({ sessionID }) => {
+      try {
+        const { exit, output } = await runCronCheck(root);
+        if (exit !== 0 && output.trim()) await entry.put({ sessionID, key: "jspace.cron", value: output });
+        else await entry.remove({ sessionID, key: "jspace.cron" });
+      } catch { /* notification only; no flush, retry, or re-prompt */ }
+    });
+  },
 };
