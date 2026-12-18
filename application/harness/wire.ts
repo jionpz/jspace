@@ -1,3 +1,4 @@
+import { mcpServerPath } from "../../adapters/harness/mcp-path.ts";
 // application/harness/wire.ts — unified per-harness gbrain MCP + session-start wiring backend.
 import { join } from "node:path";
 import { getCapability, loadCapabilities, wireHarnessNames } from "../../adapters/harness/registry.ts";
@@ -66,12 +67,16 @@ function writeJsonMcpBackend(
   const path = expandHome(cfg.path, deps.homedir()), skillsDir = deps.resolveWorkbenchSkillsDir(root), raw = deps.readFile(path);
   let parsed: unknown = {};
   if (raw !== null) try { parsed = JSON.parse(raw); } catch { return { ok: false, status: "invalid-config", reason: `${path} is not valid JSON; fix or remove it before wiring` }; }
-  const doc = parsed as Record<string, unknown>, server = getByPath(doc, cfg.server_key), envKey = cfg.env_key ?? "env";
+  const doc = parsed as Record<string, unknown>, serverPath = mcpServerPath(doc, cfg.server_key), server = getByPath(doc, serverPath), envKey = cfg.env_key ?? "env";
+  if (cap.name === "opencode" && (server?.type === "remote" ||
+      (getByPath(doc, "mcp.gbrain") && getByPath(doc, "mcp.servers.gbrain")))) {
+    return { ok: false, status: "invalid-config", reason: "Existing OpenCode gbrain server is remote or declared in both V1 and V2 namespaces; no configuration was changed." };
+  }
   const env = server?.[envKey] as Record<string, unknown> | undefined;
   if (env && typeof env === "object" && env.GBRAIN_SKILLS_DIR === skillsDir && env.GBRAIN_SURFACE === surface) {
     return { ok: true, status: "already-wired", skillsDir, plans: [] };
   }
-  const segs = cfg.server_key.split(".");
+  const segs = serverPath.split(".");
   let cur = doc;
   for (const s of segs.slice(0, -1)) { if (!cur[s] || typeof cur[s] !== "object") cur[s] = {}; cur = cur[s] as Record<string, unknown>; }
   cur[segs[segs.length - 1]!] = buildServer(bin, server, skillsDir, envKey);

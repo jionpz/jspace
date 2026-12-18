@@ -84,3 +84,23 @@ test("compacting skips context when the runner times out or fails (returns empty
   await handler({}, output);
   expect(output.context).toEqual([]);
 });
+
+test("same seed exposes V1 server and V2 non-turn hooks", async () => {
+  const plugin = (await import("../../templates/workbench/.opencode/plugins/jspace.ts")).default;
+  const hooks = new Map<string, (e: { sessionID: string }) => Promise<void>>();
+  expect(typeof plugin.server).toBe("function");
+  await plugin.setup({
+    location: { directory: "/nonexistent/jspace-opencode-fixture" },
+    session: {
+      hook: async (key, handler) => { hooks.set(key, handler); },
+      instructions: { entry: { put: async () => {}, remove: async () => {} } },
+    },
+  });
+  expect([...hooks.keys()]).toEqual(["prompt", "experimental.idle"]);
+});
+
+test("V1 session.created accepts native properties.info.id", async () => {
+  const { deps, injected } = makeDeps();
+  await createEventHandler(deps)({event: {type: "session.created", properties: {info: {id: "native-v1"}}}});
+  expect(injected).toEqual(["native-v1"]);
+});

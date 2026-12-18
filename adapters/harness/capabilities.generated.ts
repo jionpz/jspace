@@ -183,6 +183,14 @@ export const CAPABILITIES: HarnessCapabilitiesFile = {
         {
           "name": "experimental.session.compacting",
           "source": "plugin"
+        },
+        {
+          "name": "prompt",
+          "source": "plugin"
+        },
+        {
+          "name": "experimental.idle",
+          "source": "plugin"
         }
       ],
       "session_start": {

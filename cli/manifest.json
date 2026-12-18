@@ -39,7 +39,7 @@
     },
     {
       "path": "templates/workbench/.opencode/plugins/jspace.ts",
-      "sha256": "fae7b4dc0daf8ca4d6eee10c7575f5da4a8d6fdf1aec179618d388a767874c4d",
+      "sha256": "12f481b2494f6a2aaa653aa695a891f4dc49fb03d0adc24ef330d7e21ff90738",
       "ownership": "seed"
     },
     {
@@ -89,7 +89,7 @@
     },
     {
       "path": "skills/jspace-use/references/harnesses.md",
-      "sha256": "dc355511623a3e0b20540e252b590e6e5fec57dfc41043346f65218d3f12ece3",
+      "sha256": "90154d64b2c6bf7780a6b2f6b43785266d61ccd5755da4cafa824c763fc33edc",
       "ownership": "seed"
     },
     {
