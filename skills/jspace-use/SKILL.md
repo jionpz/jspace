@@ -1,6 +1,6 @@
 ---
 name: jspace-use
-description: "为一个 JSpace 工作台做首配、定位域和资源、生成项目交接简报，或排查接线、调度和升级问题。查旧决定、存资料、写记忆、生成周产物各有专用入口；不接管机器全局规则。"
+description: "为一个 JSpace 工作台做首配、定位域和资源、生成项目交接简报，或排查接线、调度、升级和已明确选择的 1Password 凭据入口。查旧决定、存资料、写记忆、生成周产物各有专用入口；不接管机器全局规则。"
 triggers:
   - "新建 JSpace 工作台"
   - "set up this JSpace workbench"
@@ -12,6 +12,8 @@ triggers:
   - "jspace doctor"
   - "jspace cron failures"
   - "jspace workspace upgrade"
+  - "JSpace 连接 1Password"
+  - "jspace secret route"
 ---
 
 # jspace-use：一个工作台的入口与运维
@@ -30,6 +32,7 @@ triggers:
 
 - 定位与变更：`references/registry.md`、`references/governance.md`；已注册的工程仓库按需读 `references/jstack-bridge.md`。
 - 宿主与记忆后端：`references/harnesses.md`、`references/gbrain.md`；调度故障：`references/headless-ops.md`。
+- 凭据入口：`references/access-routing.md`，只路由，不请求或读取密钥。
 - 仅验收 M7 时读 `references/usage-mileage.md`、`references/usage-mileage-ledger-template.md`。
 
 ## 写集
@@ -51,6 +54,7 @@ triggers:
 | 空目录首配 | `jspace init --dir <wb> --no-wire --dry-run` | 仅获准本地初始化就只去掉 `--dry-run`；去掉 `--no-wire` 会同步全局技能并尝试宿主接线。`--filehub <root>` 还会初始化并注册独立目录。 |
 | 工作台接线 | `jspace workspace harness status` | 仅对获批且支持的宿主用 `jspace workspace harness wire --harness <name>`；会改用户级 MCP 配置。Codex 用显式简报。 |
 | 排障或升级 | `jspace doctor --json`；需要跨库时加 `--deep` | `jspace workspace diff` → `jspace workspace upgrade --dry-run`。实际升级还会刷新全局技能、清理可识别的旧投影；仅限本目录时停在预览。 |
+| 个人工作台使用 1Password | 显式选择 `jspace secret route 1password <用途>`，按凭据入口说明转交已授权的官方能力 | 未确认宿主能力时只给官方入口，不读取、安装或宣告已连接。 |
 | 查定时任务 | `jspace cron status <id> --json`、`jspace cron failures --json` | 查 incident 与目标产物。手动重跑会消耗额度且可能写业务数据，不是诊断步骤。 |
 
 ## 完成证据

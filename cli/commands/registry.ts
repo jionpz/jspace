@@ -13,6 +13,7 @@ import { rememberSpec } from "./remember.ts";
 import { memoryReviewSpec } from "./memory-review.ts";
 import { projectSpec } from "./project.ts";
 import { cronSpec } from "./cron.ts";
+import { secretSpec } from "./secret.ts";
 import { updateSpec, workspaceSpec } from "./workspace.ts";
 import { contextSpec } from "./context.ts";
 import { installHandler } from "./skills.ts";
@@ -78,6 +79,7 @@ export const COMMANDS: CommandSpec[] = [
   withSection(WORKBENCH_SECTION, memoryReviewSpec),
   withSection(WORKBENCH_SECTION, projectSpec),
   withSection(WORKBENCH_SECTION, cronSpec),
+  withSection(WORKBENCH_SECTION, secretSpec),
   withSection(WORKBENCH_SECTION, doctorSpec),
   withSection(WORKBENCH_SECTION, workspaceSpec),
   withSection(PROTOCOL_SECTION, contextSpec),
