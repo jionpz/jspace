@@ -794,6 +794,34 @@ test("excludes weekly retro/consolidate/report snapshots before getPage and reco
     content: "## 决定了什么\n所有图标从唯一 SVG 派生。\n\n## 为什么(以及否决了什么)\n1. 否决另存一份专用 SVG，因为会产生第二事实源。\n",
   });
 
+  gb.seed({
+    slug: "project/alpha/decisions/english-plurals",
+    type: "decision",
+    revision: "rev-d2b",
+    tags: ["knowledge", "source:session"],
+    updatedAt: "2026-09-17T10:00:00Z",
+    content: "Use WAL mode. Key reasons: avoids reader lock starvation under concurrency constraints.\n",
+  });
+
+  // Tag-only weekly retro page on a non-standard slug must also be excluded
+  gb.seed({
+    slug: "notes/custom-weekly-audit",
+    revision: "rev-r2",
+    tags: ["weekly", "retro", "source:cron"],
+    updatedAt: "2026-09-18T10:00:00Z",
+    content: "---\ntype: record\n---\n部分问题待确认 / TBD。\n",
+  });
+
+  // Temporal "since" without rationale is still a bare stub and MUST fire `gap`
+  gb.seed({
+    slug: "project/alpha/decisions/temporal-stub",
+    type: "decision",
+    revision: "rev-d4",
+    tags: ["knowledge", "source:session"],
+    updatedAt: "2026-12-11T10:00:00Z",
+    content: "---\ntype: decision\nproject: alpha\n---\nUse bun since 2026-09-01.\n",
+  });
+
   // Bare Chinese decision stub with zero rationale MUST still fire `gap`
   gb.seed({
     slug: "project/alpha/decisions/bare-stub",
@@ -814,9 +842,12 @@ test("excludes weekly retro/consolidate/report snapshots before getPage and reco
   expect(requestedSlugs).not.toContain("records/retro/2026-09-13");
   expect(requestedSlugs).not.toContain("records/consolidate/2026-09-14");
   expect(requestedSlugs).not.toContain("assets/周报/2026-09-14");
-  expect(data.queue).toHaveLength(1);
-  expect(data.queue[0]!.kind).toBe("gap");
-  expect(data.queue[0]!.evidence[0]?.slug).toBe("project/alpha/decisions/bare-stub");
+  expect(data.queue).toHaveLength(2);
+  expect(data.queue.every((q) => q.kind === "gap")).toBe(true);
+  expect(data.queue.map((q) => q.evidence[0]?.slug).sort()).toEqual([
+    "project/alpha/decisions/bare-stub",
+    "project/alpha/decisions/temporal-stub",
+  ]);
 });
 
 test("uses hub.json active projects for priority scoring, bounds getPage concurrency, and prunes stale scan pending candidates", async () => {
@@ -900,9 +931,28 @@ test("uses hub.json active projects for priority scoring, bounds getPage concurr
     surfacedCount: 0,
     trustPromoted: false as const,
   });
+  ledger.dailyBudgets["2026-12-18"] = {
+    date: "2026-12-18",
+    total: 2,
+    memory: 2,
+    filehub: 0,
+    candidateIds: ["mr-retro", "mr-fixed"],
+    runs: 1,
+  };
   ledger.candidates.push(
     makePending("mr-retro", "ambiguity:records/retro/2026-09-13", "records/retro/2026-09-13"),
     makePending("mr-fixed", "gap:project/active-proj/knowledge/note-0", "project/active-proj/knowledge/note-0"),
+    {
+      ...makePending("mr-mixed", "conflict:mixed", "records/retro/2026-09-13"),
+      evidence: [
+        { slug: "records/retro/2026-09-13", revision: "rev-old" },
+        { slug: "project/active-proj/knowledge/note-0", revision: "rev-n0" },
+      ],
+    },
+    {
+      ...makePending("mr-native", "native:n1", "project/active-proj/knowledge/note-0"),
+      source: "gbrain_native" as const,
+    },
     makePending("mr-unseen", "gap:project/other/decisions/unseen", "project/other/decisions/unseen"),
     makePending("mr-dismissed", "ambiguity:records/retro/2026-08-10", "records/retro/2026-08-10", "dismissed"),
   );
@@ -917,11 +967,16 @@ test("uses hub.json active projects for priority scoring, bounds getPage concurr
   expect(maxInFlight).toBeGreaterThan(1);
   expect(maxInFlight).toBeLessThanOrEqual(6);
 
-  const idsAfter = new Set(loadReviewLedger(wb).candidates.map((c) => c.id));
+  const afterLedger = loadReviewLedger(wb);
+  const idsAfter = new Set(afterLedger.candidates.map((c) => c.id));
   expect(idsAfter.has("mr-retro")).toBe(false);
   expect(idsAfter.has("mr-fixed")).toBe(false);
+  expect(idsAfter.has("mr-mixed")).toBe(false);
+  expect(idsAfter.has("mr-native")).toBe(true);
   expect(idsAfter.has("mr-unseen")).toBe(true);
   expect(idsAfter.has("mr-dismissed")).toBe(true);
+  // Historical dailyBudgets remain immutable even when legacy pending items are pruned
+  expect(afterLedger.dailyBudgets["2026-12-18"]!.candidateIds).toEqual(["mr-retro", "mr-fixed"]);
 
   const activeItem = queue.find((q) => q.evidence[0]?.slug === "project/active-proj/decisions/bare-active")!;
   const archivedItem = queue.find((q) => q.evidence[0]?.slug === "project/archived-proj/decisions/bare-archived")!;

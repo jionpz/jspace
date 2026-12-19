@@ -301,7 +301,8 @@ export async function discoverMemoryReviewCandidates(
         if (c.channel !== "memory" || c.status !== "pending" || c.source !== "jspace_scan") return true;
         const evSlugs = c.evidence.map((e) => e.slug).filter((s): s is string => Boolean(s));
         if (evSlugs.length === 0) return true;
-        if (evSlugs.every((s) => isExcludedReviewSlug(s))) return false;
+        if (evSlugs.some((s) => isExcludedReviewSlug(s))) return false;
+        if (c.kind === "low_trust" && coverage !== "complete") return true;
         if (evSlugs.every((s) => inspectedSlugs.has(s)) && !freshScanKeys.has(c.dedupeKey)) return false;
         return true;
       });

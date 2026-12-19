@@ -52,7 +52,7 @@ export function isExcludedReviewSlug(slug: string): boolean {
 const RATIONALE_HEADING_RE =
   /^#{2,3}\s+.*(?:Rationale|Evidence|Constraints|Why|Trade-?offs?|Background|Context|Criteria|Alternatives|理由|约束|依据|证据|为什么|原因|背景|权衡|取舍|边界|判据|动机|方案对比|前提)/im;
 const RATIONALE_PROSE_RE =
-  /\b(?:because|rationale|reason|constraint|evidence|trade-?off|therefore|since|rejected|alternative)\b|理由|原因|约束|依据|证据|为什么|因为|所以|由于|边界|判据|权衡|取舍|否决|不变量|前提|动机/i;
+  /\b(?:because|rationale|reasons?|constraints?|evidence|trade-?offs?|therefore|rejected|alternatives?)\b|理由|原因|约束|依据|证据|为什么|因为|所以|由于|边界|判据|权衡|取舍|否决|不变量|前提|动机/i;
 
 export function hasDecisionRationale(body: string): boolean {
   return RATIONALE_HEADING_RE.test(body) || RATIONALE_PROSE_RE.test(body);
