@@ -36,6 +36,28 @@ export function deterministicId(prefix: string, seed: string): string {
   return `${prefix}-${hash}`;
 }
 
+/** Derived pages and immutable weekly audit/report snapshots are never active
+ *  mutable facts and should be skipped before spawning per-page GBrain reads. */
+export function isExcludedReviewSlug(slug: string): boolean {
+  const norm = slug.normalize("NFC");
+  return (
+    norm.startsWith("atoms/") ||
+    norm.startsWith("extracts/") ||
+    norm.startsWith("records/retro/") ||
+    norm.startsWith("records/consolidate/") ||
+    norm.startsWith("assets/周报/")
+  );
+}
+
+const RATIONALE_HEADING_RE =
+  /^#{2,3}\s+.*(?:Rationale|Evidence|Constraints|Why|Trade-?offs?|Background|Context|Criteria|Alternatives|理由|约束|依据|证据|为什么|原因|背景|权衡|取舍|边界|判据|动机|方案对比|前提)/im;
+const RATIONALE_PROSE_RE =
+  /\b(?:because|rationale|reasons?|constraints?|evidence|trade-?offs?|therefore|rejected|alternatives?)\b|理由|原因|约束|依据|证据|为什么|因为|所以|由于|边界|判据|权衡|取舍|否决|不变量|前提|动机/i;
+
+export function hasDecisionRationale(body: string): boolean {
+  return RATIONALE_HEADING_RE.test(body) || RATIONALE_PROSE_RE.test(body);
+}
+
 /** Deterministic UUIDv4-shaped token derived from a seed (satisfies pending schema uuid check). */
 export function deterministicUuid(seed: string): string {
   const hex = createHash("sha256").update(seed, "utf-8").digest("hex");
@@ -79,10 +101,11 @@ export function buildScannedRecords(
 
   for (const item of pages) {
     const parsed = parseMarkdown(item.page.content);
-    const isDerived =
-      item.page.slug.startsWith("atoms/") ||
-      item.page.slug.startsWith("extracts/") ||
-      Boolean(parsed.fields.source_slug);
+    const allTags = new Set([...item.page.tags, ...parsed.tags]);
+    const isWeeklyAudit =
+      isExcludedReviewSlug(item.page.slug) ||
+      (allTags.has("weekly") && (allTags.has("retro") || allTags.has("consolidate")));
+    const isDerived = isWeeklyAudit || Boolean(parsed.fields.source_slug);
     const supersededTargets = extractSupersededTargets(parsed);
     const active = isActiveLifecycleTag(item.page.tags);
     if (active) {
@@ -177,6 +200,9 @@ export interface DiscoverParams {
   nowIso: string;
   staleDays?: number;
   correctionCountsByProject?: Map<string, number>;
+  /** Active project IDs from hub.json; when provided, only registered active
+   *  projects receive the active-project priority boost. */
+  activeProjectIds?: ReadonlySet<string>;
 }
 
 function scoreCandidate(
@@ -263,9 +289,11 @@ function makeCandidate(params: {
 /** Run historical candidate detection over normalized canonical pages with
  *  strict time-series and lifecycle negative filtering. */
 export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCandidate[] {
-  const { records, supersededSet, backlinkCounts, today, nowIso } = params;
+  const { records, supersededSet, backlinkCounts, today, nowIso, activeProjectIds } = params;
   const staleDays = params.staleDays ?? 90;
   const todayMs = Date.parse(`${today}T00:00:00.000Z`);
+  const isActiveProject = (proj: string | undefined): boolean =>
+    proj ? (activeProjectIds ? activeProjectIds.has(proj) : true) : false;
 
   // Only inspect active, non-derived, non-superseded canonical pages.
   const activeRecords = records.filter(
@@ -297,7 +325,7 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
         const proj = pageProject(a.rec) ?? pageProject(b.rec);
         const slugs = [a.rec.page.slug, b.rec.page.slug].sort();
         const { score, scoreReasons } = scoreCandidate("conflict", {
-          activeProject: Boolean(proj),
+          activeProject: isActiveProject(proj),
           backlinks: Math.max(backlinkCounts.get(slugs[0]!) ?? 0, backlinkCounts.get(slugs[1]!) ?? 0),
         });
         out.push(
@@ -348,7 +376,7 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
     const slugs = [first.page.slug, rec.page.slug].sort();
     const proj = pageProject(rec) ?? pageProject(first);
     const { score, scoreReasons } = scoreCandidate("duplicate", {
-      activeProject: Boolean(proj),
+      activeProject: isActiveProject(proj),
       backlinks: backlinkCounts.get(rec.page.slug) ?? 0,
     });
     out.push(
@@ -390,7 +418,7 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
     const ageDays = Number.isFinite(updatedMs) && Number.isFinite(todayMs) ? (todayMs - updatedMs) / 86_400_000 : 0;
     const oldState = rec.parsed.fields.type === "project-state" && ageDays >= staleDays;
     if (reviewDue || oldState) {
-      const { score, scoreReasons } = scoreCandidate("stale", { activeProject: Boolean(proj), backlinks: bl });
+      const { score, scoreReasons } = scoreCandidate("stale", { activeProject: isActiveProject(proj), backlinks: bl });
       out.push(
         makeCandidate({
           dedupeKey: `stale:${rec.page.slug}`,
@@ -414,7 +442,7 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
       rec.parsed.fields.deprecated_candidate === "true" ||
       /\b(?:no longer used|obsolete|deprecated)\b|已废弃|不再适用/i.test(rec.parsed.body)
     ) {
-      const { score, scoreReasons } = scoreCandidate("obsolete", { activeProject: Boolean(proj), backlinks: bl });
+      const { score, scoreReasons } = scoreCandidate("obsolete", { activeProject: isActiveProject(proj), backlinks: bl });
       out.push(
         makeCandidate({
           dedupeKey: `obsolete:${rec.page.slug}`,
@@ -439,7 +467,7 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
       rec.parsed.fields.epistemic_status === "hypothesis" ||
       /\b(?:TBD|unclear|todo|tbd)\b|待定|待确认|边界不清/i.test(rec.parsed.body)
     ) {
-      const { score, scoreReasons } = scoreCandidate("ambiguity", { activeProject: Boolean(proj), backlinks: bl });
+      const { score, scoreReasons } = scoreCandidate("ambiguity", { activeProject: isActiveProject(proj), backlinks: bl });
       out.push(
         makeCandidate({
           dedupeKey: `ambiguity:${rec.page.slug}`,
@@ -459,12 +487,9 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
     }
 
     // 6. Gap: decision page lacking Rationale/Constraints/Evidence
-    if (
-      rec.parsed.fields.type === "decision" &&
-      !/^##\s+(?:Rationale|Evidence|Constraints|理由|约束|依据)/im.test(rec.parsed.body) &&
-      !/\b(?:because|rationale|reason|constraint)\b|理由|原因|约束/i.test(rec.parsed.body)
-    ) {
-      const { score, scoreReasons } = scoreCandidate("gap", { activeProject: Boolean(proj), backlinks: bl });
+    const isDecision = rec.parsed.fields.type === "decision" || rec.page.type === "decision";
+    if (isDecision && !hasDecisionRationale(rec.parsed.body)) {
+      const { score, scoreReasons } = scoreCandidate("gap", { activeProject: isActiveProject(proj), backlinks: bl });
       out.push(
         makeCandidate({
           dedupeKey: `gap:${rec.page.slug}`,
@@ -488,7 +513,7 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
     const isUnreviewed = rec.parsed.fields.reviewed_by !== "human_review";
     const highReuse = bl >= 2 || Number(rec.parsed.fields.reuse_count ?? "0") >= 3 || rec.parsed.fields.type === "project-state";
     if (isInferred && isUnreviewed && rec.page.trustTier !== "user_confirmed" && highReuse) {
-      const { score, scoreReasons } = scoreCandidate("low_trust", { activeProject: Boolean(proj), backlinks: bl });
+      const { score, scoreReasons } = scoreCandidate("low_trust", { activeProject: isActiveProject(proj), backlinks: bl });
       out.push(
         makeCandidate({
           dedupeKey: `low_trust:${rec.page.slug}`,
@@ -512,7 +537,10 @@ export function discoverHistoricalCandidates(params: DiscoverParams): ReviewCand
   if (params.correctionCountsByProject) {
     for (const [proj, count] of params.correctionCountsByProject) {
       if (count < 2) continue;
-      const { score, scoreReasons } = scoreCandidate("rule_drift", { activeProject: true, backlinks: count });
+      const { score, scoreReasons } = scoreCandidate("rule_drift", {
+        activeProject: isActiveProject(proj),
+        backlinks: count,
+      });
       out.push(
         makeCandidate({
           dedupeKey: `rule_drift:${proj}`,

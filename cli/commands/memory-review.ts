@@ -228,7 +228,7 @@ export const memoryReviewSpec: CommandSpec = {
   description:
     "Without a subcommand (--source <id>), performs an explicit non-mutating preview of GBrain's Morning Note. " +
     "With subcommands (queue/answer/reopen/config/report), manages the shared 0-5/day Active Memory Review loop.",
-  features: { json: true },
+  features: { dir: true, json: true },
   options: [
     {
       name: "--source",
