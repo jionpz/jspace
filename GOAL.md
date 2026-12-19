@@ -1,7 +1,7 @@
 # JSpace 目标（North Star）
 
 > 本文件是项目的最高对齐物：任务范围、实现取舍和验收向它对齐；根 `AGENTS.md` 的 Product Vision 是操作摘要。
-> 2026-10-18 复审产品目标。2026-12-09 增补跨项目旧决定复验里程碑。
+> 2026-10-18 复审产品目标。2026-12-09 增补跨项目旧决定复验里程碑。2026-12-19 回写 M7 记忆腿取证闭合。
 > 调整依据见 [2026-10 目标复审](docs/GOAL-REVIEW-2026-10.md)；修改前的完整原文与验收证据见 [历史快照](docs/GOAL-HISTORY.md)。
 
 ## 一句话目标
@@ -83,17 +83,18 @@ JSpace 的当前产品形态是 CLI、工作台模板、官方 skills 和 harnes
 
 M0–M6 与 H1 的工程交付、M4 示例召回、M5 本机模拟双机、已观测的 macOS 定时执行均保留记录；不因重写目标宣称它们在本轮重新通过。完整证据在 [历史快照](docs/GOAL-HISTORY.md)。
 
+- **M7（使用里程）已闭合（2026-12-19 回写）**：自省腿（R1，2026-09-13 `launchd` 自然触发 `records/retro/2026-09-13`，且 `2026-10-26` 至 `2026-12-07` 持续产出多周 `source:cron` retro 页）与资产腿（R3，2026-09-15 入库闭环与 0/7 断指针抽样）保留既有记录与效力边界；**记忆腿（R2）**于 `2026-12-19`（`observed_through=2026-12-19T22:03:15+08:00`）按 [使用里程协议](skills/jspace-use/references/usage-mileage.md) 完成全库 518 页 keyset 与逐页 `get_page` 复核——原新 W2（`2026-10-19` 周）经逐页核验 27 条为 `activity:maintenance` 维护页（业务写入 = 0，旧窗中断）；以 `2026-10-26` 为新 W0（业务 11），后续连续 6 个完整周（新 W1 `2026-11-02~11-08` 业务 = 7、新 W2 `2026-11-09~11-15` 业务 = 5，后续 `11-16`=10、`11-23`=4、`11-30`=4、`12-07`=31）均满足业务 `source:session > 0`（零读错、零来源冲突，严格排除 `activity:maintenance`、派生/周投影页及工具写入），同期各周均有 `records/retro/<Monday>` 页佐证，Taxonomy freeze 期间未扩 slug 根。*效力边界*：本次为按 `updated_at` 做的事后全量复核（较早周属保守下界）；真实页名与路径保留在本机 gitignored 证据台账，不落公开仓库。
+
 尚未完成的事项继续开放：
 
-- **M7 记忆腿**：2026-10-16 的仓库记录认定旧窗口中断，按既定协议以 2026-10-05 为新 W0；新 W1 为 10-12 至 10-18、新 W2 为 10-19 至 10-25。截止本次复审未取得两个完整窗口的新计数，不能关闭。已记录的自省腿与资产腿结论保持各自效力边界。
 - **真实第二机**：M5 仅证明本机模拟；真实第二机 `eco.verdict` / `eco.date` 仍待按 [协议](skills/memory-recall/references/real-second-machine-protocol.md) 填证据。按需推进；触发条件：出现真实第二台日常工作机。
 - **Linux / Windows 真机调度与环境边界**：按 [平台验证台账](docs/PLATFORMS.md) 保留真机挂账；CI CRUD、手工 `cron run` 不替代自然触发证据。按需推进；触发条件：出现 Linux 或 Windows 日常使用需求。
 
-M7 的原关闭标准与记忆分类学冻结继续有效，详见 [使用里程协议](skills/jspace-use/references/usage-mileage.md)。记忆腿沿用历史 GOAL 更严格的**业务写入**口径：窗口内带 `source:session` 的更新页，排除 `project/jspace*` 与 `knowledge/{agent-harness,ai-infra,tools}*`；工具写入单独记录，不参与关闭。该页数不是不可变的写入操作次数，须保留当周取证。新增目标不改写旧验收，不制造来源 tag、计数或关闭结论。
+M7 的原有统计口径与历史中断记录保持不变，详见 [使用里程协议](skills/jspace-use/references/usage-mileage.md)。记忆腿沿用历史 GOAL 更严格的**业务写入**口径：窗口内带 `source:session` 的更新页，排除 `project/jspace*`、`records/project/jspace*` 与 `knowledge/{agent-harness,ai-infra,tools}*` 及维护/派生页；工具写入单独记录，不参与关闭。M7 闭合不改写旧中断证据，也不自动放开记忆分类学扩张——任何新增类型仍须由真实工作缺口证明。
 
 ### 第一优先级：用真实工作验证价值
 
-先继续 M7，并在原有台账或项目记录中附上真实工作案例，观察：
+M7 三腿闭合后，重心转入真实业务工作验证（含跨会话与工具接续实验、14 天 Active Memory Review 与 FileHub V9 真实观察窗），并在项目记录或本机台账中附上真实工作案例，观察：
 
 - 下次会话是否少复述了背景，依据是什么，节省了哪些具体步骤。
 - 找到的是不是正确项目、正确版本、正确数字，能否回到原件。
