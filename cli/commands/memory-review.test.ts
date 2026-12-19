@@ -19,9 +19,12 @@ afterEach(() => {
   rmSync(wb, { recursive: true, force: true });
 });
 
-test("memory-review preserves top-level preview parsing and help examples", () => {
-  const out = parse(["memory-review", "--source", "default", "--limit", "3", "--json"], ROOT);
+test("memory-review preserves top-level preview parsing (including --dir) and help examples", () => {
+  const out = parse(["memory-review", "--source", "default", "--dir", "/tmp/wb", "--limit", "3", "--json"], ROOT);
   expect(out.kind).toBe("run");
+  if (out.kind === "run") {
+    expect(out.dir).toBe("/tmp/wb");
+  }
 
   const help = parse(["memory-review", "--help"], ROOT);
   expect(help.kind).toBe("help");

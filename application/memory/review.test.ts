@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -742,4 +742,190 @@ test("memory answers cannot mutate FileHub candidates, write GBrain, or inflate 
   }
   expect(gb.putCount).toBe(0);
   expect(loadReviewLedger(wb)).toEqual(ledger);
+});
+
+test("excludes weekly retro/consolidate/report snapshots before getPage and recognizes Chinese decision rationale", async () => {
+  const gb = new FakeGbrain();
+  const requestedSlugs: string[] = [];
+  const origGetPage = gb.getPage.bind(gb);
+  gb.getPage = async (slug: string) => {
+    requestedSlugs.push(slug);
+    return origGetPage(slug);
+  };
+
+  // Weekly audit/report snapshots containing TBD / 待确认 markers must be skipped pre-fetch
+  gb.seed({
+    slug: "records/retro/2026-09-13",
+    revision: "rev-r1",
+    tags: ["retro", "source:cron", "weekly"],
+    updatedAt: "2026-09-13T15:00:00Z",
+    content: "---\ntype: record\n---\n上列条目仅为提议，待逐项确认后执行；部分项待定 / TBD。\n",
+  });
+  gb.seed({
+    slug: "records/consolidate/2026-09-14",
+    revision: "rev-c1",
+    tags: ["consolidate", "source:cron", "weekly"],
+    updatedAt: "2026-09-14T00:40:00Z",
+    content: "---\ntype: record\n---\n本周归纳中仍有待确认假设。\n",
+  });
+  gb.seed({
+    slug: "assets/周报/2026-09-14",
+    revision: "rev-w1",
+    tags: ["asset", "source:cron", "weekly"],
+    updatedAt: "2026-09-14T00:20:00Z",
+    content: "---\ntype: asset\n---\n下周排期待定。\n",
+  });
+
+  // Rich Chinese decision pages with 证据 / 为什么 / 否决 / 边界 / 判据 must NOT fire `gap`
+  gb.seed({
+    slug: "project/alpha/decisions/visual-baseline",
+    type: "decision",
+    revision: "rev-d1",
+    tags: ["knowledge", "source:session"],
+    updatedAt: "2026-09-14T10:00:00Z",
+    content: "## 证据(真机采样)\n实测像素对齐。\n\n## 为什么不打补丁\n单向替换，避免漂移。\n\n## 可复用的判据\n先量再定边界。\n",
+  });
+  gb.seed({
+    slug: "project/alpha/decisions/icon-source",
+    type: "decision",
+    revision: "rev-d2",
+    tags: ["knowledge", "source:session"],
+    updatedAt: "2026-09-16T10:00:00Z",
+    content: "## 决定了什么\n所有图标从唯一 SVG 派生。\n\n## 为什么(以及否决了什么)\n1. 否决另存一份专用 SVG，因为会产生第二事实源。\n",
+  });
+
+  // Bare Chinese decision stub with zero rationale MUST still fire `gap`
+  gb.seed({
+    slug: "project/alpha/decisions/bare-stub",
+    type: "decision",
+    revision: "rev-d3",
+    tags: ["knowledge", "source:session"],
+    updatedAt: "2026-12-10T10:00:00Z",
+    content: "---\ntype: decision\nproject: alpha\n---\n决定采用方案 A，暂用默认配置。\n",
+  });
+
+  const res = await discoverMemoryReviewCandidates(
+    wb,
+    {},
+    { gbrain: gb, nowDate: "2026-12-19", nowIso: "2026-12-19T07:30:00Z" },
+  );
+  const data = res.data as { queue: Array<{ kind: string; evidence: Array<{ slug?: string }> }>; coverage: string };
+  expect(data.coverage).toBe("complete");
+  expect(requestedSlugs).not.toContain("records/retro/2026-09-13");
+  expect(requestedSlugs).not.toContain("records/consolidate/2026-09-14");
+  expect(requestedSlugs).not.toContain("assets/周报/2026-09-14");
+  expect(data.queue).toHaveLength(1);
+  expect(data.queue[0]!.kind).toBe("gap");
+  expect(data.queue[0]!.evidence[0]?.slug).toBe("project/alpha/decisions/bare-stub");
+});
+
+test("uses hub.json active projects for priority scoring, bounds getPage concurrency, and prunes stale scan pending candidates", async () => {
+  mkdirSync(join(wb, ".jspace"), { recursive: true });
+  writeFileSync(
+    join(wb, ".jspace", "hub.json"),
+    JSON.stringify({
+      schema_version: 1,
+      domains: [{ id: "files", path: "workspace/files" }],
+      projects: [
+        { id: "active-proj", domain: "files", asset_rel_path: "projects/active-proj", status: "active" },
+        { id: "archived-proj", domain: "files", asset_rel_path: "projects/archived-proj", status: "archived" },
+      ],
+      resources: [],
+    }),
+  );
+
+  const gb = new FakeGbrain();
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const origGetPage = gb.getPage.bind(gb);
+  gb.getPage = async (slug: string) => {
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, 15));
+    try {
+      return await origGetPage(slug);
+    } finally {
+      inFlight--;
+    }
+  };
+
+  for (let i = 0; i < 10; i++) {
+    gb.seed({
+      slug: `project/active-proj/knowledge/note-${i}`,
+      revision: `rev-n${i}`,
+      tags: ["knowledge", "source:session"],
+      updatedAt: `2026-12-0${(i % 9) + 1}T00:00:00Z`,
+      content: "---\ntype: knowledge\n---\nClean documented note.\n",
+    });
+  }
+  gb.seed({
+    slug: "project/archived-proj/decisions/bare-archived",
+    revision: "rev-a1",
+    tags: ["knowledge", "source:session"],
+    updatedAt: "2026-12-10T00:00:00Z",
+    content: "---\ntype: decision\nproject: archived-proj\n---\nShip v1.\n",
+  });
+  gb.seed({
+    slug: "project/active-proj/decisions/bare-active",
+    revision: "rev-a2",
+    tags: ["knowledge", "source:session"],
+    updatedAt: "2026-12-10T01:00:00Z",
+    content: "---\ntype: decision\nproject: active-proj\n---\nShip v2.\n",
+  });
+
+  // Seed legacy stale pending candidates in the ledger:
+  // 1) an excluded retro ambiguity -> must be pruned
+  // 2) a gap on a now-clean inspected page -> must be pruned
+  // 3) a pending candidate on an uninspected page -> must be preserved
+  // 4) a dismissed historical item -> must be preserved
+  const ledger = loadReviewLedger(wb, "2026-12-18T07:30:00Z");
+  const makePending = (id: string, dedupeKey: string, slug: string, status: "pending" | "dismissed" = "pending") => ({
+    id,
+    dedupeKey,
+    channel: "memory" as const,
+    kind: "gap" as const,
+    status,
+    title: `Legacy ${id}`,
+    question: "Old Q?",
+    reason: "Old reason",
+    suggestedOptions: ["dismiss"],
+    evidence: [{ slug, revision: "rev-old" }],
+    evidenceHash: `hash-${id}`,
+    source: "jspace_scan" as const,
+    scope: "global",
+    score: 80,
+    scoreReasons: ["legacy"],
+    createdAt: "2026-12-18T07:30:00Z",
+    updatedAt: "2026-12-18T07:30:00Z",
+    surfacedCount: 0,
+    trustPromoted: false as const,
+  });
+  ledger.candidates.push(
+    makePending("mr-retro", "ambiguity:records/retro/2026-09-13", "records/retro/2026-09-13"),
+    makePending("mr-fixed", "gap:project/active-proj/knowledge/note-0", "project/active-proj/knowledge/note-0"),
+    makePending("mr-unseen", "gap:project/other/decisions/unseen", "project/other/decisions/unseen"),
+    makePending("mr-dismissed", "ambiguity:records/retro/2026-08-10", "records/retro/2026-08-10", "dismissed"),
+  );
+  saveReviewLedger(wb, ledger);
+
+  const res = await discoverMemoryReviewCandidates(
+    wb,
+    {},
+    { gbrain: gb, nowDate: "2026-12-19", nowIso: "2026-12-19T07:30:00Z" },
+  );
+  const queue = (res.data as { queue: Array<{ id: string; score: number; evidence: Array<{ slug?: string }> }> }).queue;
+  expect(maxInFlight).toBeGreaterThan(1);
+  expect(maxInFlight).toBeLessThanOrEqual(6);
+
+  const idsAfter = new Set(loadReviewLedger(wb).candidates.map((c) => c.id));
+  expect(idsAfter.has("mr-retro")).toBe(false);
+  expect(idsAfter.has("mr-fixed")).toBe(false);
+  expect(idsAfter.has("mr-unseen")).toBe(true);
+  expect(idsAfter.has("mr-dismissed")).toBe(true);
+
+  const activeItem = queue.find((q) => q.evidence[0]?.slug === "project/active-proj/decisions/bare-active")!;
+  const archivedItem = queue.find((q) => q.evidence[0]?.slug === "project/archived-proj/decisions/bare-archived")!;
+  expect(activeItem.score).toBe(65);
+  expect(archivedItem.score).toBe(55);
+  expect(queue.indexOf(activeItem)).toBeLessThan(queue.indexOf(archivedItem));
 });

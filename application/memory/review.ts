@@ -1,6 +1,7 @@
 // application/memory/review.ts — Active Memory Review (#83): Morning Note preview
 // + bounded historical discovery, shared daily budget, CAS/readback writeback,
 // next-session current-fact recall, and usage reporting.
+import { readWorkbenchState } from "../../adapters/fs/workbench-state.ts";
 import { realGbrain } from "../../adapters/gbrain/gbrain.ts";
 import type {
   GbrainDeps,
@@ -25,6 +26,7 @@ import {
 } from "../../core/contracts/memory-review.ts";
 import { parseMarkdown, serializeFrontmatter } from "../../core/markdown/frontmatter.ts";
 import type { CmdResult } from "../commands/command.ts";
+import { mapLimit } from "../concurrency.ts";
 import { listPageInventory } from "../gbrain/page-inventory.ts";
 import { withReviewMutationLockAsync } from "../lock.ts";
 import { stageEnvelope } from "../pending/envelope.ts";
@@ -34,6 +36,7 @@ import {
   deterministicId,
   deterministicUuid,
   discoverHistoricalCandidates,
+  isExcludedReviewSlug,
 } from "./review-discovery.ts";
 import {
   addDaysToIso,
@@ -43,6 +46,7 @@ import {
 } from "./review-ledger.ts";
 
 export const MORNING_NOTE_LIMIT = 5;
+const REVIEW_FETCH_CONCURRENCY = 6;
 
 const TRANSIENT_CODES = new Set<GbrainErrorCode>(["lock", "timeout", "process_error", "unknown", "write_pending"]);
 
@@ -254,14 +258,19 @@ export async function discoverMemoryReviewCandidates(
       ledger.scanState.cursor = inventory.budgetExhausted ? inventory.nextCursor : undefined;
       ledger.scanState.lastScanAt = nowIso;
 
+      const eligibleRows = inventory.rows.filter((row) => !isExcludedReviewSlug(row.slug));
+      const fetched = await mapLimit(eligibleRows, REVIEW_FETCH_CONCURRENCY, async (row) => ({
+        row,
+        res: await gbrain.getPage(row.slug),
+      }));
       const pages: Array<{ page: GbrainPage; updatedAt: string; sourceId?: string }> = [];
-      for (const row of inventory.rows) {
-        if (row.slug.startsWith("atoms/") || row.slug.startsWith("extracts/")) continue;
-        const res = await gbrain.getPage(row.slug);
+      const inspectedSlugs = new Set<string>();
+      for (const { row, res } of fetched) {
         if (!res.ok) {
           coverage = "partial";
           continue;
         }
+        inspectedSlugs.add(res.page.slug);
         pages.push({ page: res.page, updatedAt: res.page.updatedAt || row.updatedAt, sourceId: row.sourceId });
       }
       ledger.scanState.lastCoverage = coverage;
@@ -273,6 +282,11 @@ export async function discoverMemoryReviewCandidates(
           corrections.set(c.project, (corrections.get(c.project) ?? 0) + 1);
         }
       }
+      const wbState = readWorkbenchState(root);
+      const activeProjectIds =
+        wbState.hub.status === "ok" && wbState.hub.value.projects.length > 0
+          ? new Set(wbState.hub.value.projects.filter((p) => p.status === "active").map((p) => p.id))
+          : undefined;
       const scanned = discoverHistoricalCandidates({
         records,
         supersededSet,
@@ -280,6 +294,16 @@ export async function discoverMemoryReviewCandidates(
         today,
         nowIso,
         correctionCountsByProject: corrections,
+        ...(activeProjectIds ? { activeProjectIds } : {}),
+      });
+      const freshScanKeys = new Set(scanned.map((c) => c.dedupeKey));
+      ledger.candidates = ledger.candidates.filter((c) => {
+        if (c.channel !== "memory" || c.status !== "pending" || c.source !== "jspace_scan") return true;
+        const evSlugs = c.evidence.map((e) => e.slug).filter((s): s is string => Boolean(s));
+        if (evSlugs.length === 0) return true;
+        if (evSlugs.every((s) => isExcludedReviewSlug(s))) return false;
+        if (evSlugs.every((s) => inspectedSlugs.has(s)) && !freshScanKeys.has(c.dedupeKey)) return false;
+        return true;
       });
       incoming.push(...scanned);
     }
