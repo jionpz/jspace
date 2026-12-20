@@ -49,7 +49,24 @@ Thumbs.db
 !/.agents/agents/poteto-agent.md
 !/.agents/skills/
 /.agents/skills/*
+!/.agents/skills/archive
+!/.agents/skills/blast-radius
+!/.agents/skills/domain-modeling
+!/.agents/skills/figure-it-out
+!/.agents/skills/grill-with-docs
+!/.agents/skills/grilling
+!/.agents/skills/handoff
+!/.agents/skills/how
+!/.agents/skills/interrogate
+!/.agents/skills/poteto-mode
 !/.agents/skills/route
+!/.agents/skills/setup-matt-pocock-skills
+!/.agents/skills/tdd
+!/.agents/skills/to-spec
+!/.agents/skills/to-tickets
+!/.agents/skills/verify
+!/.agents/skills/wayfinder
+!/.agents/skills/why
 !/.claude/
 /.claude/*
 !/.claude/agents/
@@ -59,31 +76,38 @@ Thumbs.db
 !/.claude/rules/
 /.claude/rules/*
 !/.claude/rules/jstack-route.md
-!/.claude/settings.json
 !/.claude/skills/
 /.claude/skills/*
+!/.claude/skills/archive
+!/.claude/skills/blast-radius
+!/.claude/skills/domain-modeling
+!/.claude/skills/figure-it-out
+!/.claude/skills/grill-with-docs
+!/.claude/skills/grilling
+!/.claude/skills/handoff
+!/.claude/skills/how
+!/.claude/skills/interrogate
+!/.claude/skills/poteto-mode
 !/.claude/skills/route
+!/.claude/skills/setup-matt-pocock-skills
+!/.claude/skills/tdd
+!/.claude/skills/to-spec
+!/.claude/skills/to-tickets
+!/.claude/skills/verify
+!/.claude/skills/wayfinder
+!/.claude/skills/why
 !/.codex/
 /.codex/*
 !/.codex/agents/
 /.codex/agents/*
 !/.codex/agents/comment-sicko.toml
 !/.codex/agents/poteto-agent.toml
-!/.codex/hooks.json
 !/.omp/
 /.omp/*
 !/.omp/agents/
 /.omp/agents/*
 !/.omp/agents/comment-sicko.md
 !/.omp/agents/poteto-agent.md
-!/.omp/extensions/
-/.omp/extensions/*
-!/.omp/extensions/jstack-flow-gates.ts
-!/.pi/
-/.pi/*
-!/.pi/extensions/
-/.pi/extensions/*
-!/.pi/extensions/jstack-flow-gates.ts
 
 # But the workbench template ships real assets under harness config dirs —
 # these are seed templates (hooks / plugins) and must be committed, not ignored
@@ -111,7 +135,6 @@ Thumbs.db
 /.cursor/agents/*
 !/.cursor/agents/comment-sicko.md
 !/.cursor/agents/poteto-agent.md
-!/.cursor/hooks.json
 
 # Local migration data and legacy journals
 .trellis/tasks/

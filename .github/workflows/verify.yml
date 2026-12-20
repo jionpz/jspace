@@ -33,8 +33,10 @@ jobs:
           for harness in claude-code pi omp cursor codex; do
             route=$(jq -er --arg h "$harness" '.harnesses[$h].records[] | select(endswith("/skills/route"))' .jstack/lock.json)
             test "$route" -ef .jstack/vendor/plugins/flow/skills/route
+            test -f "$route/SKILL.md"
+            poteto=$(jq -er --arg h "$harness" '.harnesses[$h].records[] | select(endswith("/skills/poteto-mode"))' .jstack/lock.json)
+            test -f "$poteto/playbooks/bug-fix.md"
             echo "$harness: $route"
-            "$route/locate.sh"
           done
 
       - uses: oven-sh/setup-bun@v2

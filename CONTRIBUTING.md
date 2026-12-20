@@ -23,9 +23,9 @@ python3 scripts/hydrate-jstack.py
 
 脚本按 `.jstack/lock.json` 的 `jstack.commit` 检出对应版本的 JStack，运行 `jstack hydrate --repo .`（冷缓存时从该提交内置的 `plugins/` 构建只读 CAS 缓存并水合 `.jstack/vendor/`），随后用隔离临时 `HOME` 运行 `jstack doctor --repo .` 核验同一缓存与项目接线。各端项目插件的 `LOCK` 均显示 `ok` 且命令退出 0，表示恢复成功。
 
-本仓采用最小入口模式（`entry_mode: minimal`）：锁为 Claude Code 登记了 `.claude/skills/route`，为 Pi、OMP、Cursor、Codex 登记了 `.agents/skills/route`。两条路径指向同一目录，其余阶段与快路径协议在 `.jstack/vendor/plugins/flow/protocols/` 下按需读取；在仓库根运行 `.agents/skills/route/locate.sh`，输出的提供者路径应全部位于本仓的 `.jstack/vendor/` 下。[CI 逐端检查命令](.github/workflows/verify.yml)
+本仓采用 v4 精选原生入口模式（`entry_mode: full`）：锁为 Claude Code 在 `.claude/skills/`、为 Pi / OMP / Cursor / Codex 在 `.agents/skills/` 下各软链 18 个高信噪比核心技能（`flow`、`pstack`、`spec`），不再安装每轮运行期 Hook 或 Pi/OMP 扩展；其余未常驻技能按需直接读取 `.jstack/vendor/plugins/<plugin>/skills/` 正文。[CI 逐端检查命令](.github/workflows/verify.yml)
 
-从仓库根打开客户端。首次出现项目信任提示时，审阅仓库指令与钩子后再确认。用 Pi 做非交互验证时，`pi --approve --mode rpc` 允许本次进程发现项目技能。发送一行 `{"type":"get_commands"}`，响应应列出 `skill:route`。Codex 加载项目钩子时还需单独确认钩子信任。
+从仓库根打开客户端。首次出现项目信任提示时，审阅仓库指令后再确认。用 Pi 做非交互验证时，`pi --approve --mode rpc` 允许本次进程发现项目技能。发送一行 `{"type":"get_commands"}`，响应应列出 `skill:route`。
 
 恢复的 `.jstack/vendor/` 是只读本地副本。JStack 将其加入 Git 公共目录的 `info/exclude`。缓存默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/jstack/cas`，可通过 `JSTACK_CAS_DIR` 指定空目录复验。若本机安装的 `jstack` 版本与 `.jstack/lock.json` 锁定的提交不同，空缓存下直接运行 `jstack hydrate` 会因树摘要不匹配而拒绝覆盖；请使用上面的 `python3 scripts/hydrate-jstack.py` 按锁恢复。
 
