@@ -546,7 +546,8 @@ export function pruneSkillProjections(
         continue;
       }
       if (isInternalDanglingSymlink(entryAbs, root)) {
-        if (!dryRun) rmSync(entryAbs, { force: true });
+        // Windows junctions / directory symlinks throw EFAULT on `rmSync` without `recursive: true`.
+        if (!dryRun) rmSync(entryAbs, { recursive: true, force: true });
         removedDangling.push(rel);
         if (nextLinks[rel] !== undefined) {
           delete nextLinks[rel];
