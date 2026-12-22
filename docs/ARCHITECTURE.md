@@ -17,7 +17,7 @@ cli/  ──▶  application/  ──▶  adapters/  ──▶  core/
 
 ## 2. 单一事实源与资产编译流水线
 
-- **`adapters/harness/capabilities.yaml`**：支持集（Claude Code / Grok Build / OpenCode / Pi / Cursor + Codex headless）、headless argv、hook 路径与 lifecycle 分级的唯一事实源。
+- **`adapters/harness/capabilities.yaml`**：支持集（Claude Code / OpenCode / Pi / Cursor + Codex headless；Grok Build 已退役）、headless argv、hook 路径与 lifecycle 分级的唯一事实源。
 - **`skills-manifest.json` + `skills/` + `templates/`**：5 个 workbench 技能与 2 个 global 技能 + 工作台/文件中心模板源码。
 - 修改上述任一资产后运行 `bun run scripts/gen-assets.ts` 生成嵌入 `cli/*.generated.ts` 与 `capabilities.generated.ts`（故意删减技能时用 `GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts && bun run scripts/gen-assets.ts`）。
 - 统一门禁 `bun run scripts/verify-assets.ts` 一次性校验 manifest git 跟踪、skill 章节与内部引用、generated 新鲜度、harness 一致性与全局治理字段。

@@ -238,7 +238,6 @@ if (!manifestDecoded.ok) {
 
   const SEED_EVENTS: Record<string, { seed: string; events: string[] }> = {
     claude: { seed: "templates/workbench/.claude/settings.json", events: ["SessionStart", "UserPromptSubmit"] },
-    grok: { seed: "templates/workbench/.grok/hooks/jspace.json", events: ["SessionStart", "UserPromptSubmit", "PreCompact", "SessionEnd"] },
     cursor: { seed: "templates/workbench/.cursor/hooks.json", events: ["sessionStart"] },
     opencode: { seed: "templates/workbench/.opencode/plugins/jspace.ts", events: ["session.created", "session.idle", "experimental.session.compacting", "prompt", "experimental.idle"] },
   };
@@ -274,12 +273,12 @@ if (!manifestDecoded.ok) {
     .filter((k) => !caps.harnesses[k]);
   check("4d.harness-docs", extraDocs.length === 0, extraDocs.length ? `unknown: ${extraDocs.join(", ")}` : "harness docs consistent");
 
-  const DISPLAY = ["Claude Code", "Grok Build", "OpenCode", "Pi", "Cursor", "Codex"];
+  const DISPLAY = ["Claude Code", "OpenCode", "Pi", "Cursor", "Codex"];
   for (const p of ["README.md", "templates/workbench/AGENTS.md", "docs/PLATFORMS.md", "skills/jspace-use/references/harnesses.md"]) {
     if (!existsSync(join(ROOT, p))) continue;
     const text = readFileSync(join(ROOT, p), "utf-8");
     const missing = DISPLAY.filter((n) => !text.includes(n));
-    check(`4e.names.${p}`, missing.length === 0, missing.length ? `missing ${missing.join(", ")}` : "all 6 harness names");
+    check(`4e.names.${p}`, missing.length === 0, missing.length ? `missing ${missing.join(", ")}` : "all 5 harness names");
   }
 
   const reqTopics = ["安全与隐私红线", "决策原则", "维护约定"];

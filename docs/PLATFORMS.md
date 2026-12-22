@@ -1,6 +1,6 @@
 # JSpace 跨平台支持与调度契约
 
-JSpace 支持 **macOS / Linux / Windows** 三平台编译产物，以及 **6 个 AI harness**：会话端 **Claude Code / Grok Build / OpenCode / Pi / Cursor** + headless cron 端 **Codex**（能力单一来源：`adapters/harness/capabilities.yaml`；会话生命周期分级见 `skills/jspace-use/references/harnesses.md`）。
+JSpace 支持 **macOS / Linux / Windows** 三平台编译产物，以及 **5 个 AI harness**：会话端 **Claude Code / OpenCode / Pi / Cursor** + headless cron 端 **Codex**（Grok Build 已退役；能力单一来源：`adapters/harness/capabilities.yaml`；会话生命周期分级见 `skills/jspace-use/references/harnesses.md`）。
 
 ## 1. 三平台系统调度契约
 

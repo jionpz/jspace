@@ -28,7 +28,7 @@ export interface BriefingStateV1 {
    *  it (worst case one extra nudge), and no migration is needed. */
   writeback_nudge_for_session?: number;
   /** Per-harness verified session-start receipts (issue #75), so one host
-   *  firing (e.g. Claude) never masks another host (e.g. Grok/Cursor) whose
+   *  firing (e.g. Claude) never masks another host (e.g. OpenCode/Cursor) whose
    *  hooks are untrusted or silent. */
   harnesses?: Record<string, HarnessBriefingReceipt>;
 }

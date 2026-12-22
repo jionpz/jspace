@@ -2,14 +2,13 @@
 
 > 机器级全局入口接线（`~/.agents/AGENTS.md`）见全局 skill **`harness-config`**（`jspace workspace skills install` 同步到 `~/.agents/skills/`）。本文件为工作台侧权威支持集（与 `adapters/harness/capabilities.yaml` 一致）。
 
-支持集 = **五个会话 harness（Claude Code / Grok Build / OpenCode / Pi / Cursor）+ Codex（headless cron；无会话 hook）**。统一工作台接线入口：`jspace workspace harness wire --harness <claude|grok|opencode|cursor|pi> --dir .`（按 `$GBRAIN_BIN` → PATH 解析 `gbrain`，合并+备份对应配置文件；Codex 不代写 `~/.codex/config.toml`）。运行态逐宿主信任与配置状态由 `jspace workspace harness status --dir .` 核验。
+支持集 = **四个会话 harness（Claude Code / OpenCode / Pi / Cursor）+ Codex（headless cron；无会话 hook）**。Grok Build 已退役（旧 `.grok/skills` 投影由 `jspace workspace skills prune` / `doctor --fix` / `workspace upgrade` 清理）。统一工作台接线入口：`jspace workspace harness wire --harness <claude|opencode|cursor|pi> --dir .`（按 `$GBRAIN_BIN` → PATH 解析 `gbrain`，合并+备份对应配置文件；Codex 不代写 `~/.codex/config.toml`）。运行态逐宿主信任与配置状态由 `jspace workspace harness status --dir .` 核验。
 
 ## Harness 能力矩阵（rendered from capabilities.yaml，由 verify-assets.ts 校验）
 
 | harness | surface / handoff | headless(cron) | sessions | mcp_config | hook_format | lifecycle: start/end/fallback/crash |
 |---|---|---|---|---|---|---|
 | Claude Code | `cli` / `hook_and_brief` | `claude -p …` | SessionStart / UserPromptSubmit | `~/.claude.json` | `.claude/settings.json` | best_effort / manual / manual / best_effort |
-| Grok Build | `cli` / `hook_and_brief` | `grok -p …` | SessionStart / UserPromptSubmit / PreCompact / SessionEnd | `~/.grok/config.toml` | `.grok/hooks/jspace.json` | best_effort / best_effort / manual / best_effort |
 | OpenCode | `cli` / `hook_and_brief` | `opencode run --auto …` | V1: created / idle / compacting；V2: prompt / experimental.idle | `~/.config/opencode/opencode.json` | `.opencode/plugins/jspace.ts` | best_effort / manual / manual / best_effort |
 | Pi | `cli` / `hook_and_brief` | `pi -p …` | session_start / before_agent_start | `~/.pi/agent/mcp.json` | `~/.pi/agent/extensions/jspace/index.ts` | best_effort / manual / manual / best_effort |
 | Cursor | `desktop_ide` / `hook_and_brief` | 无（IDE-only） | sessionStart | `~/.cursor/mcp.json` | `.cursor/hooks.json` | best_effort / manual / manual / manual |
@@ -17,7 +16,7 @@
 
 ## 多入口（CLI / Desktop IDE / Remote Bot）交接与降级矩阵
 
-1. **CLI 与 Desktop IDE（`claude`, `grok`, `opencode`, `pi`, `cursor` — `hook_and_brief`）**：
+1. **CLI 与 Desktop IDE（`claude`, `opencode`, `pi`, `cursor` — `hook_and_brief`）**：
    - 会话启始 hook 在宿主授权后调用 `jspace context session-start --harness <name>` 注入当前上下文并记录逐宿主运行回执（`.jspace/state/briefing.json`）。
    - 若宿主未授信或未执行 hook，`jspace workspace harness status` 显示 `config_written_unverified` / `untrusted_or_stale`（不同宿主的回执互相隔离，互不掩盖）。
 2. **无 hook 入口 / Remote Bot（`codex`, `remote_bot` 聊天机器人等 — `explicit_brief`）**：

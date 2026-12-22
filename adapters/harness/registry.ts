@@ -7,7 +7,11 @@ const FILE_GLOBAL_CONTEXT_KINDS = new Set<string>(["symlink", "symlink-or-import
 const GBRAIN_MCP_SURFACES = ["verbs", "starter", "full"] as const;
 const HARNESS_SURFACES = ["cli", "desktop_ide", "remote_bot"] as const;
 const HANDOFF_MODES = ["hook_and_brief", "explicit_brief"] as const;
-const MCP_WRITERS = ["existing-server-env-json", "existing-server-env-toml", "merge-json-server", "merge-opencode-local"] as const;
+const MCP_WRITERS = ["existing-server-env-json", "merge-json-server", "merge-opencode-local"] as const;
+
+export const RETIRED_HARNESS_NAMES = ["grok"] as const;
+export const RETIRED_WORKBENCH_PROJECTION_DIRS = [".grok/skills"] as const;
+export const RETIRED_HARNESS_SEED_RELS = [".grok/hooks/jspace.json"] as const;
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 function validateGlobalGovernance(raw: HarnessCapabilitiesFile): void {
@@ -66,7 +70,7 @@ export function resolveCapabilities(raw: HarnessCapabilitiesFile): Record<string
     validateGlobalContext(name, data.global_context);
     if (data.mcp_config !== null) {
       if (!(MCP_WRITERS as readonly string[]).includes(data.mcp_config.writer)) fail(`capabilities: ${name} has unknown mcp_config.writer: ${data.mcp_config.writer}`);
-      if ((data.mcp_config.writer === "existing-server-env-toml") !== (data.mcp_config.format === "toml")) {
+      if (data.mcp_config.format !== "json") {
         fail(`capabilities: ${name} mcp_config.writer ${data.mcp_config.writer} is incompatible with format ${data.mcp_config.format}`);
       }
     }
@@ -101,6 +105,18 @@ export function assertHarnessSupportsModel(harness: string, model?: string): voi
   if (model !== undefined && model.trim() !== "" && getCapability(harness).argv_flags.model === undefined) {
     fail(`harness ${harness} does not support a per-cron model (no model flag is declared for this harness)`);
   }
+}
+
+export function sharedWorkbenchProjectionDirs(): string[] {
+  return [...CAPABILITIES.shared_workbench_projection];
+}
+
+export function perHarnessProjectionMap(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [name, cap] of Object.entries(HARNESSES)) {
+    if (cap.workbench_projection.length > 0) out[name] = [...cap.workbench_projection];
+  }
+  return out;
 }
 
 export function workbenchProjectionDirs(): string[] {

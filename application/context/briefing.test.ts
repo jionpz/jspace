@@ -112,5 +112,5 @@ test("touchBriefing records per-harness verification receipts independently", ()
     channel: "hook",
   });
   expect(isHarnessBriefingStale(state, "claude", t2.getTime() + 1000)).toBe(false);
-  expect(isHarnessBriefingStale(state, "grok", t2.getTime() + 1000)).toBe(true);
+  expect(isHarnessBriefingStale(state, "opencode", t2.getTime() + 1000)).toBe(true);
 });

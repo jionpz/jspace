@@ -10,6 +10,7 @@
 // whatever links are recorded so a file-only apply never erases them.
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { sharedWorkbenchProjectionDirs, workbenchProjectionDirs } from "../../adapters/harness/registry.ts";
 import type { DistributionManifestV1 } from "../../core/contracts/distribution.ts";
 import { CONFIG_DIR } from "../../core/contracts/files.ts";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
@@ -69,13 +70,18 @@ function writeJournal(
   bundleVersion: string,
   files: Record<string, { sha256: string }>,
   links: Record<string, MaterializedLinkEntry>,
+  disabledProjections?: readonly string[],
 ): void {
+  const normalizedDisabled = disabledProjections
+    ? [...new Set(disabledProjections.map((d) => d.trim()).filter(Boolean))].sort()
+    : [];
   const j: MaterializedJournal = {
     schema_version: 2,
     asset_version: bundleVersion,
     applied_at: localDate(),
     files,
     links,
+    ...(normalizedDisabled.length > 0 ? { disabled_projections: normalizedDisabled } : {}),
   };
   const p = join(root, MATERIALIZED_FILE);
   mkdirSync(dirname(p), { recursive: true });
@@ -145,17 +151,58 @@ export function writeUpdatedMaterializedJournal(
       files[rel] = rec;
     }
   }
-  writeJournal(root, assetVersion, files, prior?.links ?? {});
+  writeJournal(root, assetVersion, files, prior?.links ?? {}, prior?.disabled_projections);
 }
 
-/** Replace only the journal's links section (thin-link engine apply). Files and
- *  asset_version are carried from the current journal; when none exists yet the
- *  files map stays empty (init writes the full journal right after). */
+/** Replace only the journal's links section (thin-link engine apply). Files,
+ *  disabled_projections and asset_version are carried from the current journal;
+ *  when none exists yet the files map stays empty (init writes the full journal
+ *  right after). */
 export function writeJournalLinks(
   root: string,
   bundleVersion: string,
   links: Record<string, MaterializedLinkEntry>,
+  disabledProjections?: readonly string[],
 ): void {
   const prior = readMaterializedJournal(root);
-  writeJournal(root, bundleVersion, prior?.files ?? {}, links);
+  writeJournal(
+    root,
+    bundleVersion,
+    prior?.files ?? {},
+    links,
+    disabledProjections ?? prior?.disabled_projections,
+  );
+}
+
+/** Update links, disabled_projections, and optionally drop stale file rels in
+ *  one atomic journal rewrite (used by projection pruning / harness re-enable). */
+export function writeJournalProjectionState(
+  root: string,
+  bundleVersion: string,
+  links: Record<string, MaterializedLinkEntry>,
+  disabledProjections: readonly string[],
+  dropFileRels?: ReadonlySet<string>,
+): void {
+  const prior = readMaterializedJournal(root);
+  const files: Record<string, { sha256: string }> = {};
+  for (const [rel, rec] of Object.entries(prior?.files ?? {})) {
+    if (dropFileRels?.has(rel)) continue;
+    files[rel] = rec;
+  }
+  writeJournal(root, bundleVersion || prior?.asset_version || "0.0.0", files, links, disabledProjections);
+}
+
+/** Effective workbench projection dirs for a specific workbench: shared
+ *  projections (`.agents/skills`) are always active; per-harness projections
+ *  listed in `materialized.json`'s `disabled_projections` are excluded. */
+export function effectiveSkillProjections(root: string): string[] {
+  let disabled = new Set<string>();
+  try {
+    const journal = readMaterializedJournal(root);
+    disabled = new Set(journal?.disabled_projections ?? []);
+  } catch {
+    /* damaged journal is surfaced separately; fall back to full set */
+  }
+  const shared = new Set(sharedWorkbenchProjectionDirs());
+  return workbenchProjectionDirs().filter((dir) => shared.has(dir) || !disabled.has(dir));
 }

@@ -18,11 +18,6 @@
       "ownership": "seed"
     },
     {
-      "path": "templates/workbench/.grok/hooks/jspace.json",
-      "sha256": "f7c1fd622b048097fb0c4c8f5d07d23a0239c73b4276f449519d988c164fb9d3",
-      "ownership": "seed"
-    },
-    {
       "path": "templates/workbench/.jspace/cron.json",
       "sha256": "ff53f02927f52274d9dafb8c7c9c58842a89a251fd426d70d28e24393594e832",
       "ownership": "user"
@@ -39,12 +34,12 @@
     },
     {
       "path": "templates/workbench/.opencode/plugins/jspace.ts",
-      "sha256": "12f481b2494f6a2aaa653aa695a891f4dc49fb03d0adc24ef330d7e21ff90738",
+      "sha256": "62b6f03b0669cfe5283e43f9da32e044e5b4c4630e33a58fb6a1a669895c10ca",
       "ownership": "seed"
     },
     {
       "path": "templates/workbench/AGENTS.md",
-      "sha256": "eef15db836c8f755be141965d1710e6aff435cc967c69df200748d34d94134d2",
+      "sha256": "024e23f0e87ed566058fcdbb402d900c548f4781fca058f3960e43fe660c308f",
       "ownership": "seed"
     },
     {
@@ -54,7 +49,7 @@
     },
     {
       "path": "templates/workbench/README.md",
-      "sha256": "42e5cb6974f538a8ca7f669872b5623cde71efc955a9bf15457654f4e73ca555",
+      "sha256": "0243539e59b90c115b8e5cefeb8d82a0b176d7e90076f6ea2cfe4ae61b92f25a",
       "ownership": "seed"
     },
     {
@@ -64,7 +59,7 @@
     },
     {
       "path": "skills/jspace-use/SKILL.md",
-      "sha256": "fb4a598ad128d05f0227fb998d2d4e1769f53112ec7b743fe24b7356b95982c1",
+      "sha256": "bfb0a4f96f1174d07ca17857e4c39fd74aebe72c4bfbddc682497b01264c9952",
       "ownership": "seed"
     },
     {
@@ -79,17 +74,17 @@
     },
     {
       "path": "skills/jspace-use/references/gbrain.md",
-      "sha256": "1eaad3c288fefa431efb4e9fb3e45d9a688ccee74d5ae5720339a59e55e58022",
+      "sha256": "ade9f4bcb94c13aa5f282ad60f0c70dcd3f625f006c5b10bce04d9ee3e2607ef",
       "ownership": "seed"
     },
     {
       "path": "skills/jspace-use/references/governance.md",
-      "sha256": "f4031a86f7994cf0eb93250ea401d498fb554f71deb82bb99940953cb17818f0",
+      "sha256": "a735398bfa016999869a49a59f6b4f50f87c596ad77b6b0ea255a8aed8c5be6e",
       "ownership": "seed"
     },
     {
       "path": "skills/jspace-use/references/harnesses.md",
-      "sha256": "90154d64b2c6bf7780a6b2f6b43785266d61ccd5755da4cafa824c763fc33edc",
+      "sha256": "8c59315d84052766694e68f37d05622ac870e1572a37d2d88a5829ee23704adb",
       "ownership": "seed"
     },
     {

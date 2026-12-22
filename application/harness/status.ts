@@ -50,15 +50,6 @@ const defaultReadFile = (p: string): string | null => {
 const expandHome = (p: string, home: string): string =>
   p === "~" ? home : p.startsWith("~/") || p.startsWith("~\\") ? join(home, p.slice(2)) : p;
 
-function tomlSectionBody(toml: string, header: string): string | null {
-  const lines = toml.split("\n");
-  const section = lines.findIndex((l) => l.trim() === `[${header}]`);
-  if (section === -1) return null;
-  const rest = lines.slice(section + 1);
-  const nextHeader = rest.findIndex((l) => /^\s*\[/.test(l));
-  return (nextHeader === -1 ? rest : rest.slice(0, nextHeader)).join("\n");
-}
-
 function getByPath(doc: unknown, key: string): Record<string, unknown> | null {
   let cur: unknown = doc;
   for (const seg of key.split(".")) {
@@ -80,27 +71,6 @@ function inspectMcpStatus(
   const abs = expandHome(cfg.path, home);
   const raw = read(abs);
   if (raw === null) return "missing_config";
-  if (cfg.format === "toml") {
-    try {
-      Bun.TOML.parse(raw);
-    } catch {
-      return "invalid_config";
-    }
-    const bodies = [tomlSectionBody(raw, cfg.server_key), tomlSectionBody(raw, `${cfg.server_key}.env`)].filter(
-      (b): b is string => b !== null,
-    );
-    let skills = false;
-    let surface = false;
-    for (const b of bodies) {
-      const mSk = b.match(/GBRAIN_SKILLS_DIR\s*=\s*["']([^"']*)["']/);
-      if (mSk?.[1] === wbSkillsDir) skills = true;
-      const mSf = b.match(/GBRAIN_SURFACE\s*=\s*["']([^"']*)["']/);
-      if (mSf?.[1] === expectedSurface) surface = true;
-    }
-    if (skills && surface) return "wired";
-    return skills ? "skillsdir_only" : "unwired";
-  }
-
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

@@ -150,8 +150,8 @@ export function checkSessionStartHooks(root: string, cron: SessionHooksDeps): Re
       const wiredTrustHint = anyWiredSessionStart && !hasUnwiredActiveSessionStart;
       const message = wiredTrustHint
         ? briefing.state === null
-          ? "no session-start briefing recorded yet (session-start hook config is present, but no session has run it — start a session from this workbench root, check host folder/hook trust such as Grok '/hooks-trust' or Claude/Cursor hook approval, and ensure 'jspace' is on PATH; for Pi run 'jspace workspace harness wire --harness pi')"
-          : `last session-start briefing is stale (${briefing.state.last_session_start_at}) despite session-start hook config being present; hooks may be skipped by host folder/hook trust (check Grok '/hooks-trust', Claude/Cursor hook approval, and 'jspace' on PATH)`
+          ? "no session-start briefing recorded yet (session-start hook config is present, but no session has run it — start a session from this workbench root, check host folder/hook trust such as Claude/Cursor hook approval, and ensure 'jspace' is on PATH; for Pi run 'jspace workspace harness wire --harness pi')"
+          : `last session-start briefing is stale (${briefing.state.last_session_start_at}) despite session-start hook config being present; hooks may be skipped by host folder/hook trust (check Claude/Cursor hook approval, and 'jspace' on PATH)`
         : briefing.state === null
           ? "no session-start briefing recorded yet; automatic briefing may not be running (restore the session-start hook seed or run 'jspace workspace harness wire --harness <your-harness>')"
           : `last session-start briefing is stale (${briefing.state.last_session_start_at}); session-start hooks may not be running (restore the session-start hook seed or run 'jspace workspace harness wire --harness <your-harness>')`;

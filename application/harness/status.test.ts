@@ -22,7 +22,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("runtime_verified is strictly per-harness: Claude firing does not mark Grok or Cursor verified", () => {
+test("runtime_verified is strictly per-harness: Claude firing does not mark OpenCode or Cursor verified", () => {
   const now = new Date();
   touchBriefing(root, now, { harness: "claude", event: "session-start", channel: "hook" });
   const rows = evaluateHarnessTrust(root, {
@@ -45,14 +45,14 @@ test("runtime_verified is strictly per-harness: Claude firing does not mark Grok
   });
 
   const claude = rows.find((r) => r.name === "claude")!;
-  const grok = rows.find((r) => r.name === "grok")!;
+  const opencode = rows.find((r) => r.name === "opencode")!;
   const cursor = rows.find((r) => r.name === "cursor")!;
   const codex = rows.find((r) => r.name === "codex")!;
   const bot = rows.find((r) => r.name === "remote_bot")!;
 
   expect(claude.trust_state).toBe("runtime_verified");
   expect(claude.mcp_status).toBe("wired");
-  expect(grok.trust_state).toBe("config_written_unverified");
+  expect(opencode.trust_state).toBe("config_written_unverified");
   expect(cursor.trust_state).toBe("config_written_unverified");
   expect(codex.trust_state).toBe("manual_handoff");
   expect(bot.surface).toBe("remote_bot");

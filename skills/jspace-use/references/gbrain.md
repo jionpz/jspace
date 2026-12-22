@@ -28,7 +28,7 @@ gbrain call get_backlinks '{"slug":"<old-slug>","group":"page","limit":100}'
 ```yaml
 ---
 type: project-state | decision | lesson | record | knowledge | profile | asset
-source: codex | claude | grok | opencode | pi | cursor | manual | jspace-cli
+source: codex | claude | opencode | pi | cursor | manual | jspace-cli
 project: <owner-id>             # 依页型记录实际归属，无项目时不伪造项目身份
 owner_kind: project | area | resource # asset 页必填
 tags: [<routing>, source:session|cron]

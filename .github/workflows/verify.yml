@@ -128,14 +128,20 @@ jobs:
           # template crons ship disabled by default, so enable before the dry-run.
           bun run cli/main.ts cron enable inbox-tidy --dir /tmp/jspace-verify
           bun run cli/main.ts cron run --id inbox-tidy --dir /tmp/jspace-verify --dry-run | grep "dry-run: would run"
-          # P2 AC7: new-harness argv assembles without a real grok binary (argv-only seam)
-          bun run cli/main.ts cron run --id inbox-tidy --dir /tmp/jspace-verify --harness grok --dry-run | grep -- "--allow"
           # B1: tools on unsupported harness must fail loud (template crons ship tools)
           if bun run cli/main.ts cron run --id inbox-tidy --dir /tmp/jspace-verify --harness opencode --dry-run 2>&1 | grep -q "does not support --tools"; then :; else echo "expected tools unsupported fail for opencode override"; exit 1; fi
           # P0 (issue #7): opencode argv includes the `run` subcommand (capability
           # headless prefix) — assert on a tools-free cron so B1 guard does not fire
           bun run cli/main.ts cron add opencode-argv-probe --schedule "0 0 * * *" --harness opencode --prompt "probe" --dir /tmp/jspace-verify
           bun run cli/main.ts cron run --id opencode-argv-probe --dir /tmp/jspace-verify --dry-run | grep -- "opencode run"
+          bun run cli/main.ts cron run --id opencode-argv-probe --dir /tmp/jspace-verify --harness codex --dry-run | grep -- "codex exec"
+          # issue #153: user-skill migration (canonical .agents/skills/<name> + root compat symlink) and projection prune
+          mkdir -p /tmp/jspace-verify/skills/custom-demo
+          printf '# custom demo\n' > /tmp/jspace-verify/skills/custom-demo/SKILL.md
+          bun run cli/main.ts workspace skills migrate --dir /tmp/jspace-verify
+          test -f /tmp/jspace-verify/.agents/skills/custom-demo/SKILL.md
+          test -L /tmp/jspace-verify/skills/custom-demo
+          bun run cli/main.ts workspace skills prune --dry-run --dir /tmp/jspace-verify
           # reconciliation plan preview (no real scheduler apply)
           bun run cli/main.ts cron install --dir /tmp/jspace-verify --dry-run | grep "would apply"
           bun run cli/main.ts cron failures --dir /tmp/jspace-verify

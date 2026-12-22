@@ -25,7 +25,7 @@ const doctorSpec: CommandSpec = {
   options: [
     { name: "--verbose", dest: "verbose", takesValue: false, help: "also print info-level diagnostics (human mode)" },
     { name: "--deep", dest: "deep", takesValue: false, help: "run cross-store filehub + memory audit" },
-    { name: "--fix", dest: "fix", takesValue: false, help: "repair safe mechanical drift (nav blocks, skill links, global skills, retryable pending)" },
+    { name: "--fix", dest: "fix", takesValue: false, help: "repair safe mechanical drift (nav blocks, skill links, root skills migration, retired projections, global skills, retryable pending)" },
   ],
   handler: (ctx, args) =>
     doctorCommandRun(
@@ -42,6 +42,7 @@ const doctorSpec: CommandSpec = {
         fix: {
           gbrain: () => realGbrain(),
           skillNames: () => SKILLS_MANIFEST.workbench.map((s) => s.name),
+          globalSkillNames: () => SKILLS_MANIFEST.global.map((s) => s.name),
           projectionDirs: () => skillProjections(),
           syncGlobalSkills: (dryRun) =>
             installHandler({ root: ctx.root, json: false, dryRun, dir: ctx.dir, cwd: ctx.cwd }, { refresh: false }),

@@ -15,9 +15,11 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   unlinkSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { RETIRED_WORKBENCH_PROJECTION_DIRS } from "../../adapters/harness/registry.ts";
 import { readWorkbenchState, writeBytesAtomic, writeLocalAtomic } from "../../adapters/fs/workbench-state.ts";
 import type { DistributionManifestV1 } from "../../core/contracts/distribution.ts";
 import { CONFIG_DIR, LOCAL_FILE } from "../../core/contracts/files.ts";
@@ -152,9 +154,29 @@ function collectPortableFiles(opts: CollectOptions) {
       let targetReal = srcAbs;
       let stat = lst;
       if (lst.isSymbolicLink()) {
-        if (opts.section === "workbench" && opts.projectionPrefixes?.some((p) => relWithin.startsWith(`${p}/`))) {
-          // Thin-link skill projections are rebuilt on restore.
-          continue;
+        if (opts.section === "workbench") {
+          if (opts.projectionPrefixes?.some((p) => relWithin.startsWith(`${p}/`))) {
+            // Thin-link skill projections are rebuilt on restore.
+            continue;
+          }
+          if (RETIRED_WORKBENCH_PROJECTION_DIRS.some((p) => relWithin.startsWith(`${p}/`))) {
+            // Retired harness projections are never exported.
+            continue;
+          }
+          const rootSkillMatch = /^skills\/([^/]+)$/.exec(relWithin);
+          if (rootSkillMatch) {
+            try {
+              const targetRealCheck = realpathSync(srcAbs);
+              const canonical = join(rootReal, ".agents", "skills", rootSkillMatch[1]!);
+              if (existsSync(canonical) && targetRealCheck === realpathSync(canonical)) {
+                // Compatibility symlink pointing to canonical `.agents/skills/<name>`;
+                // canonical files are exported once and symlink is recreated on restore.
+                continue;
+              }
+            } catch {
+              /* dangling symlink falls through to loud error below */
+            }
+          }
         }
         try {
           targetReal = realpathSync(srcAbs);
@@ -491,11 +513,41 @@ export function restoreWorkspace(
     }
     writeLocalAtomic(targetAbs, local);
 
+    const officialNames = manifestSkillNames(deps.manifest);
+    const officialSet = new Set(officialNames);
     const proj = applyProjectionLinks(targetAbs, {
-      skillNames: manifestSkillNames(deps.manifest),
+      skillNames: officialNames,
       projectionDirs: skillProjections(),
       sweepResidue: true,
     });
+    // Recreate root `skills/<name> -> ../.agents/skills/<name>` compatibility
+    // symlinks for canonical user-authored skills under `.agents/skills/`.
+    const restoredAgentsSkills = join(targetAbs, ".agents", "skills");
+    if (existsSync(restoredAgentsSkills)) {
+      for (const name of readdirSync(restoredAgentsSkills).sort()) {
+        if (name.startsWith(".") || officialSet.has(name)) continue;
+        const srcAbs = join(restoredAgentsSkills, name);
+        let st;
+        try { st = lstatSync(srcAbs); } catch { continue; }
+        if (st.isSymbolicLink() || !st.isDirectory()) continue;
+        const compatAbs = join(targetAbs, "skills", name);
+        try {
+          lstatSync(compatAbs);
+          continue;
+        } catch {
+          /* absent — create compatibility symlink */
+        }
+        mkdirSync(dirname(compatAbs), { recursive: true });
+        const targetRel = join("..", ".agents", "skills", name);
+        try {
+          symlinkSync(targetRel, compatAbs, "dir");
+        } catch {
+          if (process.platform === "win32") {
+            symlinkSync(resolve(srcAbs), compatAbs, "junction");
+          }
+        }
+      }
+    }
     writeActualMaterializedJournal(targetAbs, deps.manifest, proj.links);
 
     const rtoMs = Date.now() - startedAt;

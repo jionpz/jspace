@@ -545,19 +545,18 @@ test("harness-scoped wiring findings: warning only for harnesses this workbench 
   expect(severityOf(active, "harness.session_start_not_wired")).toBe("warning");
 });
 
-test("non-claude seed of an unscheduled harness -> info; scheduled -> warning (issue #52)", () => {
-  // grok, not cursor: only harnesses with a cron enum value can ever be
-  // "scheduled here", so an IDE-only harness (cursor) is always info — its
-  // functional signal is briefing.stale, which stays a warning.
-  mkdirSync(join(root, ".grok", "hooks"), { recursive: true });
-  writeFileSync(join(root, ".grok", "hooks", "jspace.json"), JSON.stringify({ hooks: {} }));
+test("non-claude seed of an unscheduled harness -> info; active pi -> warning (issue #52)", () => {
+  mkdirSync(join(root, ".cursor"), { recursive: true });
+  writeFileSync(join(root, ".cursor", "hooks.json"), JSON.stringify({ hooks: {} }));
   expect(severityOf(doctorWorkbench(root, stubDeps()), "harness.session_start_not_wired")).toBe("info");
 
-  writeFileSync(
-    join(root, ".jspace", "cron.json"),
-    JSON.stringify({ schema_version: 1, crons: [{ id: "c", schedule: "0 21 * * *", harness: "grok", enabled: true, prompt: "p" }] }),
-  );
-  expect(severityOf(doctorWorkbench(root, stubDeps()), "harness.session_start_not_wired")).toBe("warning");
+  mkdirSync(join(root, ".pi"), { recursive: true });
+  const piDeps = stubDeps({
+    readHarnessConfig: (p) => (p.endsWith("settings.json") && p.includes(".pi") ? "{}" : null),
+  });
+  const piDiag = (doctorWorkbench(root, piDeps).data as { diagnostics: Array<{ code: string; path: string; severity: string }> }).diagnostics
+    .find((d) => d.code === "harness.session_start_not_wired" && d.path === "harness.pi");
+  expect(piDiag?.severity).toBe("warning");
 });
 
 test("an unscheduled harness never turns its seed finding into a lost signal: briefing.stale still warns (issue #52)", () => {
@@ -1266,16 +1265,16 @@ test("multi-harness gbrain wiring via capabilities.mcp_config (issue #8 #16)", (
     readHarnessConfig: (p) => (p.includes(".claude.json") ? JSON.stringify({ mcpServers: { gbrain: { command: "gbrain", env: { GBRAIN_SKILLS_DIR: wbSkillsDir } } } }) : null),
   });
   expect(codes(doctorWorkbench(root, claudeWired))).not.toContain("gbrain.skillsdir_unwired");
-  // grok: config.toml env points elsewhere -> unwired
-  const grokUnwired = stubDeps({
-    readHarnessConfig: (p) => (p.includes("config.toml") ? "[mcp_servers.gbrain]\ncommand = 'gbrain'\nenv = { GBRAIN_SKILLS_DIR = '/wrong/skills' }\n" : null),
+  // cursor: mcp.json env points elsewhere -> unwired
+  const cursorUnwired = stubDeps({
+    readHarnessConfig: (p) => (p.endsWith("mcp.json") ? JSON.stringify({ mcpServers: { gbrain: { command: "gbrain", env: { GBRAIN_SKILLS_DIR: "/wrong/skills" } } } }) : null),
   });
-  expect(codes(doctorWorkbench(root, grokUnwired))).toContain("gbrain.skillsdir_unwired");
-  // grok wired -> none
-  const grokWired = stubDeps({
-    readHarnessConfig: (p) => (p.includes("config.toml") ? `[mcp_servers.gbrain]\ncommand = 'gbrain'\nenv = { GBRAIN_SKILLS_DIR = '${wbSkillsDir}' }\n` : null),
+  expect(codes(doctorWorkbench(root, cursorUnwired))).toContain("gbrain.skillsdir_unwired");
+  // cursor wired -> none
+  const cursorWired = stubDeps({
+    readHarnessConfig: (p) => (p.endsWith("mcp.json") ? JSON.stringify({ mcpServers: { gbrain: { command: "gbrain", env: { GBRAIN_SKILLS_DIR: wbSkillsDir } } } }) : null),
   });
-  expect(codes(doctorWorkbench(root, grokWired))).not.toContain("gbrain.skillsdir_unwired");
+  expect(codes(doctorWorkbench(root, cursorWired))).not.toContain("gbrain.skillsdir_unwired");
 });
 
 test("opencode gbrain wiring via mcp.<name> + environment env_key (issue #12)", () => {
@@ -1310,19 +1309,28 @@ test("cursor legacy user-level skill links -> cursor.skills_legacy_user_links (i
   expect(codes(doctorWorkbench(root, stubDeps({})))).not.toContain("cursor.skills_legacy_user_links");
 });
 
-test("tomlSkillsDirWired scoped to target section: sibling server with same key cannot mask unwired (issue #9 #9-07)", () => {
+test("gbrain skillsDir check scoped to target server: sibling server with same key cannot mask unwired (issue #9 #9-07)", () => {
   const wbSkillsDir = join(root, ".jspace", "skills");
-  // [mcp_servers.other] carries the wb skills dir while [mcp_servers.gbrain]
-  // points elsewhere — the whole-file regex would wrongly report "wired".
-  const interfering = `[mcp_servers.other]\ncommand = 'other'\nenv = { GBRAIN_SKILLS_DIR = '${wbSkillsDir}' }\n\n[mcp_servers.gbrain]\ncommand = 'gbrain'\nenv = { GBRAIN_SKILLS_DIR = '/wrong/skills' }\n`;
+  // mcpServers.other carries the wb skills dir while mcpServers.gbrain points elsewhere.
+  const interfering = JSON.stringify({
+    mcpServers: {
+      other: { command: "other", env: { GBRAIN_SKILLS_DIR: wbSkillsDir } },
+      gbrain: { command: "gbrain", env: { GBRAIN_SKILLS_DIR: "/wrong/skills" } },
+    },
+  });
   const r = doctorWorkbench(
     root,
-    stubDeps({ readHarnessConfig: (p) => (p.includes("config.toml") ? interfering : null) }),
+    stubDeps({ readHarnessConfig: (p) => (p.includes(".claude.json") ? interfering : null) }),
   );
   expect(codes(r)).toContain("gbrain.skillsdir_unwired"); // NOT masked by the sibling
-  // reverse: gbrain section itself wired -> no diagnostic even with a sibling unwired
-  const gbrainWired = `[mcp_servers.other]\ncommand = 'other'\nenv = { GBRAIN_SKILLS_DIR = '/wrong/skills' }\n\n[mcp_servers.gbrain]\ncommand = 'gbrain'\nenv = { GBRAIN_SKILLS_DIR = '${wbSkillsDir}' }\n`;
-  expect(codes(doctorWorkbench(root, stubDeps({ readHarnessConfig: (p) => (p.includes("config.toml") ? gbrainWired : null) })))).not.toContain("gbrain.skillsdir_unwired");
+  // reverse: gbrain server itself wired -> no diagnostic even with a sibling unwired
+  const gbrainWired = JSON.stringify({
+    mcpServers: {
+      other: { command: "other", env: { GBRAIN_SKILLS_DIR: "/wrong/skills" } },
+      gbrain: { command: "gbrain", env: { GBRAIN_SKILLS_DIR: wbSkillsDir } },
+    },
+  });
+  expect(codes(doctorWorkbench(root, stubDeps({ readHarnessConfig: (p) => (p.includes(".claude.json") ? gbrainWired : null) })))).not.toContain("gbrain.skillsdir_unwired");
 });
 
 test("Pi installed + active without jspace session-start extension -> harness.session_start_not_wired (issue #13)", () => {
@@ -1381,7 +1389,7 @@ test("briefing missing/old -> briefing.stale; recent -> none (issue #13)", () =>
   const missingReport = doctorWorkbench(root, stubDeps());
   expect(codes(missingReport)).toContain("briefing.stale");
   const missingMsg = messageOf(missingReport, "briefing.stale");
-  expect(missingMsg).toContain("/hooks-trust");
+  expect(missingMsg).toContain("hook approval");
   expect(missingMsg).toContain("PATH");
 
   mkdirSync(join(root, ".jspace", "state"), { recursive: true });
@@ -1392,7 +1400,7 @@ test("briefing missing/old -> briefing.stale; recent -> none (issue #13)", () =>
   const oldReport = doctorWorkbench(root, stubDeps());
   expect(codes(oldReport)).toContain("briefing.stale");
   const oldMsg = messageOf(oldReport, "briefing.stale");
-  expect(oldMsg).toContain("/hooks-trust");
+  expect(oldMsg).toContain("hook approval");
   expect(oldMsg).toContain("PATH");
 
   writeFileSync(
@@ -1746,7 +1754,7 @@ test("manual and unverified global contexts are skipped without diagnostics", ()
     root,
     stubDeps({
       globalGovernanceHome: () => home,
-      harnessBinOnPath: (name) => name === "cursor" || name === "grok" || name === "opencode",
+      harnessBinOnPath: (name) => name === "cursor" || name === "opencode",
     }),
   );
   expect(governanceCodes(r)).toEqual([]);
@@ -1827,7 +1835,7 @@ test("missing thin-link v2 projection recorded in journal.links triggers skills.
   expect(codes(doctorWorkbench(root, stubDeps()))).toContain("skills.projection_drift");
 });
 
-test("issue #75: structural hook JSON check, per-harness briefing isolation, Grok [env] sub-table, and Pi MCP wiring", () => {
+test("issue #75: structural hook JSON check, per-harness briefing isolation, and Pi MCP wiring", () => {
   const wbSkillsDir = join(root, ".jspace", "skills");
   // 1. Invalid JSON hook config warns cleanly.
   mkdirSync(join(root, ".claude"), { recursive: true });
@@ -1835,23 +1843,19 @@ test("issue #75: structural hook JSON check, per-harness briefing isolation, Gro
   const badHook = doctorWorkbench(root, stubDeps());
   expect(codes(badHook)).toContain("harness.hook_invalid_json");
 
-  // 2. Claude receipt recent, Grok active + wired without receipt -> briefing.harness_stale.
+  // 2. Claude receipt recent, Pi active + wired without receipt -> briefing.harness_stale.
   writeFileSync(
     join(root, ".claude", "settings.json"),
     JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "jspace context session-start --harness claude" }] }] } }),
   );
-  mkdirSync(join(root, ".grok", "hooks"), { recursive: true });
-  writeFileSync(
-    join(root, ".grok", "hooks", "jspace.json"),
-    JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "jspace context session-start --harness grok" }] }] } }),
-  );
+  mkdirSync(join(root, ".pi"), { recursive: true });
   writeFileSync(
     join(root, ".jspace", "cron.json"),
     JSON.stringify({
       schema_version: 1,
       crons: [
         { id: "c1", schedule: "0 9 * * *", enabled: true, harness: "claude", prompt: "p" },
-        { id: "g1", schedule: "0 9 * * *", enabled: true, harness: "grok", prompt: "p" },
+        { id: "p1", schedule: "0 9 * * *", enabled: true, harness: "pi", prompt: "p" },
       ],
     }),
   );
@@ -1865,18 +1869,23 @@ test("issue #75: structural hook JSON check, per-harness briefing isolation, Gro
       harnesses: { claude: { last_verified_at: new Date().toISOString(), event: "session-start", count: 1 } },
     }),
   );
-  const isolated = doctorWorkbench(root, stubDeps());
+  const piExtDeps = stubDeps({
+    readHarnessConfig: (p) => (p.includes("extensions") && p.endsWith("index.ts") ? "// jspace context session-start --plain --harness pi\n" : null),
+  });
+  const isolated = doctorWorkbench(root, piExtDeps);
   expect(codes(isolated)).toContain("briefing.harness_stale");
 
-  // 3. Grok [mcp_servers.gbrain.env] sub-table + Pi mcp.json + GBRAIN_SURFACE check.
-  const grokSubTable = `[mcp_servers.gbrain]\ncommand = "gbrain"\n[mcp_servers.gbrain.env]\nGBRAIN_SKILLS_DIR = "${wbSkillsDir}"\nGBRAIN_SURFACE = "starter"\n`;
+  // 3. Claude wired with GBRAIN_SURFACE + Pi mcp.json missing GBRAIN_SURFACE.
+  const claudeWired = JSON.stringify({
+    mcpServers: { gbrain: { command: "gbrain", env: { GBRAIN_SKILLS_DIR: wbSkillsDir, GBRAIN_SURFACE: "starter" } } },
+  });
   const piMissingSurface = JSON.stringify({
     mcpServers: { gbrain: { command: "gbrain", env: { GBRAIN_SKILLS_DIR: wbSkillsDir } } },
   });
   const mcpDiag = doctorWorkbench(
     root,
     stubDeps({
-      readHarnessConfig: (p) => (p.includes("config.toml") ? grokSubTable : p.endsWith("mcp.json") ? piMissingSurface : null),
+      readHarnessConfig: (p) => (p.includes(".claude.json") ? claudeWired : p.endsWith("mcp.json") ? piMissingSurface : null),
     }),
   );
   expect(codes(mcpDiag)).not.toContain("gbrain.skillsdir_unwired");

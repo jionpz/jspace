@@ -9,9 +9,9 @@
 | 位置 | 所有权 | 升级行为 |
 |---|---|---|
 | 根 `AGENTS.md` | 块内 managed / 块外 user | 仅更新 `<!-- JSPACE:START -->…<!-- JSPACE:END -->` 块内（备份可回滚），块外永不动 |
-| `CLAUDE.md` / `README.md` / `.gitignore`、`.claude/settings.json`、`.grok/hooks/jspace.json`、`.cursor/hooks.json`、`.opencode/plugins/jspace.ts`、`.jspace/skills/` 与 `.claude/.grok/.opencode/.agents/skills/` 软链投影 | seed (模板) | 未修改随升级刷新；本地改动保留为 `skip`（投影链接自动校准） |
+| `CLAUDE.md` / `README.md` / `.gitignore`、`.claude/settings.json`、`.cursor/hooks.json`、`.opencode/plugins/jspace.ts`、`.jspace/skills/` 与 `.claude/.opencode/.agents/skills/` 软链投影 | seed (模板) | 未修改随升级刷新；本地改动保留为 `skip`（投影链接自动校准） |
 | `.jspace/hub.json`、`.jspace/cron.json` | user (数据) | 永不覆盖；schema 演进走安全迁移 |
-| `.jspace/{marker.json,local.json,logs,state}`、自建 `skills/`、`workspace/` | machine / user | 不进模板覆盖范围 |
+| `.jspace/{marker.json,local.json,logs,state}`、自建 `.agents/skills/<name>/`（根 `skills/<name>` 可选兼容软链）、`workspace/` | machine / user | 不进模板覆盖范围 |
 
 ## 快速上手与常用命令
 
@@ -25,4 +25,4 @@ jspace project filehub init <root> --register  # 初始化并注册外部重资�
 ```
 
 1. 机器级全局 skill（`harness-config` / `jspace-adopt`）同步到 `~/.agents/skills/`：`jspace workspace skills install`。
-2. 首次接入 AI 客户端见 `.jspace/skills/jspace-use/SKILL.md`；将选定 harness 接入当前工作台 gbrain：`jspace workspace harness wire --harness <claude|grok|opencode|cursor|pi> --dir .`。
+2. 首次接入 AI 客户端见 `.jspace/skills/jspace-use/SKILL.md`；将选定 harness 接入当前工作台 gbrain：`jspace workspace harness wire --harness <claude|opencode|cursor|pi> --dir .`。

@@ -133,27 +133,7 @@ test("harness wire claude: no-claude-json status -> errors (not stdout lines) + 
   expect(r.lines).toHaveLength(0); // error text never on stdout
 });
 
-test("harness wire grok: write failure -> errors + exit 1, not a silent warning", () => {
-  const deps: HarnessWireDeps = {
-    readFile: () => "[mcp_servers.gbrain]\ncommand = 'gbrain'\n",
-    writeFile: () => {
-      throw new Error("EACCES: permission denied");
-    },
-    backup: () => ({ ok: true, path: null }),
-    homedir: () => tmp,
-    resolveWorkbenchSkillsDir: (root) => join(root, ".jspace", "skills"),
-    ensureResolverFile: () => true,
-    resolveGbrainBin: () => "/usr/local/bin/gbrain",
-    dryRun: false,
-  };
-  const r = runHarnessWire(ctx(), "grok", { deps });
-  expect(r.exitCode).toBe(1);
-  expect(r.errors?.[0]).toContain("harness wire grok: EACCES");
-  expect(r.warnings ?? []).toHaveLength(0);
-  expect(r.lines).toHaveLength(0);
-});
-
-test("harness wire grok: missing config status -> errors (not stdout lines) + exit 1", () => {
+test("harness wire grok (retired): unsupported -> errors + exit 1", () => {
   const deps: HarnessWireDeps = {
     readFile: () => null,
     writeFile: () => {
@@ -168,7 +148,7 @@ test("harness wire grok: missing config status -> errors (not stdout lines) + ex
   };
   const r = runHarnessWire(ctx(), "grok", { deps });
   expect(r.exitCode).toBe(1);
-  expect(r.errors?.length).toBeGreaterThan(0);
+  expect(r.errors?.[0]).toContain("unsupported harness: grok");
   expect(r.lines).toHaveLength(0);
 });
 

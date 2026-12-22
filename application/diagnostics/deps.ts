@@ -60,7 +60,7 @@ export interface SkillsDeps {
 }
 
 export interface GbrainDeps {
-  /** Raw text of a harness's machine config (~/.claude.json / ~/.grok/config.toml),
+  /** Raw text of a harness's machine config (~/.claude.json / ~/.config/opencode/opencode.json),
    *  or null when missing. Used by the multi-harness gbrain wiring check
    *  (issue #8 #16). */
   readHarnessConfig?: (path: string) => string | null;

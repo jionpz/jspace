@@ -18,8 +18,8 @@ Skip routing for ordinary conversation or an explicit other workflow entry, whil
 
 - **CLI (`cli/`, `core/`, `application/`, `adapters/`)**：四层架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（`bun run cli/main.ts` 运行，`bun run build` 产出 `bin/jspace`）。核心命令：`init` / `status` / `brief` / `add` / `remember` / `project` / `cron` / `doctor` / `workspace`（`diff`/`upgrade`/`update`/`harness`/`skills`）+ `context`。
 - **工作台模板 (`templates/`)**：去个人化种子模板；工作台 `AGENTS.md` 通过 `<!-- JSPACE:START -->…<!-- JSPACE:END -->` 受管块嵌入，入口在根（`AGENTS.md`/`README.md`/.gitignore/hook seed），其余官方资产在 `.jspace/`。
-- **官方技能 (`skills/`，manifest 合计 7 个)**：5 个 workbench 技能——`jspace-use` / `asset-ingest` / `memory-recall` / `memory-writeback` / `weekly-review`（含 `report`/`consolidate`/`retro` 入口），物化至工作台 `.jspace/skills/` 并软链到 `.claude/skills/` `.grok/skills/` `.opencode/skills/` `.agents/skills/`；2 个 `scope: global` 机器级技能——`harness-config` 与 `jspace-adopt`（安装至 `~/.agents/skills/`）。**作用域不可互换**：upgrade/install 会清理用户级 workbench 残留并保护用户自建目录。
-- **Harness 接线 (`adapters/harness/capabilities.yaml`)**：支持 Claude Code / Grok Build / OpenCode / Pi / Cursor（会话 + MCP 接线）+ Codex（headless cron）。**改接线只改 `capabilities.yaml` 与对应 seed**，不散改 adapter。
+- **官方技能 (`skills/`，manifest 合计 7 个)**：5 个 workbench 技能——`jspace-use` / `asset-ingest` / `memory-recall` / `memory-writeback` / `weekly-review`（含 `report`/`consolidate`/`retro` 入口），物化至工作台 `.jspace/skills/` 并软链到 `.claude/skills/` `.opencode/skills/` `.agents/skills/`（用户自建 skill 真身放 `.agents/skills/<name>/`，根 `skills/<name>` 可选兼容软链，`workspace skills migrate|prune` 负责迁移与清理）；2 个 `scope: global` 机器级技能——`harness-config` 与 `jspace-adopt`（安装至 `~/.agents/skills/`）。**作用域不可互换**：upgrade/install 会清理用户级 workbench 残留并保护用户自建目录。
+- **Harness 接线 (`adapters/harness/capabilities.yaml`)**：支持 Claude Code / OpenCode / Pi / Cursor（会话 + MCP 接线）+ Codex（headless cron）；Grok Build 已退役。**改接线只改 `capabilities.yaml` 与对应 seed**，不散改 adapter。
 - **非目标与数据边界**：不自研常驻运行时、通用聊天客户端或记忆数据库；`gbrain` 外部依赖不封装（embedding/chat 走在线 provider 时注意敏感资料脱敏或用 `embed_skip: true`）；registry 绝对路径属本机真理，跨机通过 `local.bindings` + git/网盘分层同步。
 
 ## Modes & Language

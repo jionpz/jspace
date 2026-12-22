@@ -7,6 +7,8 @@ import { harnessStatusCommand } from "../../application/harness/status.ts";
 import { loadCapabilities, wireHarnessNames } from "../../adapters/harness/registry.ts";
 import { resolveHarnessBin, isExecutableFile } from "../../adapters/harness/bin.ts";
 import { writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
+import { reEnableHarnessProjections } from "../../application/workspace/skill-maintenance.ts";
+import { BUNDLE_MANIFEST } from "../manifest.generated.ts";
 import { SKILLS_MANIFEST } from "../skills.generated.ts";
 import { b, s } from "./helpers.ts";
 
@@ -62,6 +64,12 @@ export function runHarnessWire(ctx: CmdContext, harness: string, opts: RunHarnes
   if (!r.ok) return { lines: [], errors: [`${label}: ${r.reason}`], exitCode: 1 };
 
   const lines: string[] = [];
+  if (!ctx.dryRun) {
+    const reEnabled = reEnableHarnessProjections(ctx.root, harness, BUNDLE_MANIFEST.bundle_version);
+    if (reEnabled.changed) {
+      lines.push(`jspace: ok: re-enabled ${harness} skill projection(s): ${reEnabled.reEnabled.join(", ")}`);
+    }
+  }
   if (r.status === "already-wired") lines.push(`jspace: ok: ${harness} gbrain already wired → ${r.skillsDir}`);
   else if (ctx.dryRun) {
     lines.push(`jspace: (dry-run) would wire ${harness} gbrain → ${r.skillsDir}`);
@@ -88,6 +96,12 @@ function initHandler(ctx: CmdContext, args: Record<string, unknown>): CmdResult 
   const official = SKILLS_MANIFEST.workbench.map((x) => x.name);
   const projections = [...new Set([...(cap?.workbench_projection ?? []), ...caps.shared_workbench_projection])];
   const lines: string[] = [], missing: string[] = [];
+  if (!ctx.dryRun) {
+    const reEnabled = reEnableHarnessProjections(ctx.root, harness, BUNDLE_MANIFEST.bundle_version);
+    if (reEnabled.changed) {
+      lines.push(`jspace: ok: re-enabled ${harness} skill projection(s): ${reEnabled.reEnabled.join(", ")}`);
+    }
+  }
   for (const dir of projections) for (const name of official) {
     const rel = `${dir}/${name}`;
     if (existsSync(join(ctx.root, rel))) lines.push(`ok: ${rel}`);
@@ -100,6 +114,7 @@ function initHandler(ctx: CmdContext, args: Record<string, unknown>): CmdResult 
 
 function validateHarness(v: string): string | null {
   if (WIRE_HARNESSES.includes(v)) return null;
+  if (v === "grok") return `unsupported harness for harness wire: grok (Grok Build is retired; supported: ${WIRE_HARNESSES.join(", ")})`;
   if (v === "codex") return `unsupported harness for harness wire: ${v} (supported: ${WIRE_HARNESSES.join(", ")}; codex has no JSpace-managed MCP config — see skills/jspace-use/references/harnesses.md)`;
   return `unsupported harness for harness wire: ${v} (supported: ${WIRE_HARNESSES.join(", ")})`;
 }
@@ -108,7 +123,7 @@ const harnessOption = (): OptionSpec => ({ name: "--harness", takesValue: true, 
 
 export const harnessSpec: CommandSpec = {
   name: "harness", summary: "initialize/wire a session harness's gbrain MCP + skill routing",
-  description: "Per-harness init + wire (Trellis init --<platform> equivalent). Five session harnesses: claude/grok/opencode/cursor/pi. Machine-level configs are merged + backed up, never rewritten.",
+  description: "Per-harness init + wire (Trellis init --<platform> equivalent). Four session harnesses: claude/opencode/cursor/pi. Machine-level configs are merged + backed up, never rewritten.",
   features: { dir: true },
   children: [
     { name: "init", summary: "ensure the harness's skill projections exist in the workbench (read-only; gap → workspace upgrade)", features: { dir: true, dryRun: true }, options: [harnessOption()], handler: (ctx, args) => initHandler(ctx, args as Record<string, unknown>) },

@@ -86,15 +86,14 @@ test("skill-target argv carries the run-mode notice; prose prompts stay untouche
   expect(prose.lines[1]).not.toContain("source:cron");
 });
 
-test("harnessOverride routes the argv to the override harness (grok probe seam)", async () => {
-  // `jspace cron run <cron> --harness grok`: the cron defines claude,
-  // the override forces grok's argv shape without editing cron.json. Dry-run so
-  // no real grok spawn — this pins the "argv 组装" CI seam for a new harness.
-  const res = await cronRun(root, { cronId: "weekly", timeoutSec: 10, force: false, dryRun: true, harnessOverride: "grok" }, deps());
+test("harnessOverride routes the argv to the override harness (codex probe seam)", async () => {
+  // `jspace cron run <cron> --harness codex`: the cron defines claude,
+  // the override forces codex's argv shape without editing cron.json.
+  const res = await cronRun(root, { cronId: "weekly", timeoutSec: 10, force: false, dryRun: true, harnessOverride: "codex" }, deps());
   expect(res.lines[1]).toContain("$ ");
   expect(res.lines[1]).toContain(fakeHarness); // bin still resolves to the injected fake
-  expect(res.lines[1]).toContain("--allow");
-  expect(res.lines[1]).toContain("Bash(*)");
+  expect(res.lines[1]).toContain("exec");
+  expect(res.lines[1]).toContain("--skip-git-repo-check");
   // absent override keeps the cron's own harness (claude argv shape)
   const claudeRes = await run({ cronId: "weekly", dryRun: true });
   expect(claudeRes.lines[1]).toContain("--allowedTools");
