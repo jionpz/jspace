@@ -1,12 +1,14 @@
 // application/workspace/skill-maintenance.ts — workbench user-skill migration
 // (root `skills/<name>` -> canonical `.agents/skills/<name>` + compat symlink)
 // and retired/stale harness skill projection cleanup.
+import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   realpathSync,
   renameSync,
@@ -16,6 +18,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
+  harnessNames,
   perHarnessProjectionMap,
   RETIRED_HARNESS_NAMES,
   RETIRED_HARNESS_SEED_RELS,
@@ -25,7 +28,7 @@ import {
 } from "../../adapters/harness/registry.ts";
 import { CONFIG_DIR } from "../../core/contracts/files.ts";
 import type { MaterializedLinkEntry } from "../../core/contracts/materialized.ts";
-import { diffDirs } from "../diagnostics/checks/shared.ts";
+import { fail } from "../../core/shared/errors.ts";
 import { skillRoot } from "../fs.ts";
 import { RETIRED_SKILL_NAMES } from "../skills/retired.ts";
 import {
@@ -123,11 +126,48 @@ function topVisibleEntries(dir: string): string[] {
     .sort();
 }
 
-function dirsIdentical(a: string, b: string): boolean {
-  const ea = topVisibleEntries(a);
-  const eb = topVisibleEntries(b);
-  if (ea.length !== eb.length || ea.some((v, i) => v !== eb[i])) return false;
-  return diffDirs(a, b).length === 0;
+/** Strict byte-for-byte directory comparison INCLUDING dotfiles, empty subdirs,
+ *  and symlink targets. Returns false on any unreadable or special entry so
+ *  destructive duplicate collapse can never silently drop hidden/unique files. */
+function snapshotDirStrict(base: string): Map<string, string> | null {
+  const out = new Map<string, string>();
+  const walk = (dir: string, rel: string): boolean => {
+    let entries: string[];
+    try { entries = readdirSync(dir).sort(); } catch { return false; }
+    for (const name of entries) {
+      const abs = join(dir, name);
+      const r = rel ? `${rel}/${name}` : name;
+      const lst = lstatOrNull(abs);
+      if (!lst) return false;
+      if (lst.isSymbolicLink()) {
+        try { out.set(r, `link:${readlinkSync(abs)}`); } catch { return false; }
+      } else if (lst.isDirectory()) {
+        out.set(r, "dir");
+        if (!walk(abs, r)) return false;
+      } else if (lst.isFile()) {
+        try {
+          const sha = createHash("sha256").update(readFileSync(abs)).digest("hex");
+          out.set(r, `file:${sha}`);
+        } catch {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+  return walk(base, "") ? out : null;
+}
+
+function dirsIdenticalStrict(a: string, b: string): boolean {
+  const sa = snapshotDirStrict(a);
+  const sb = snapshotDirStrict(b);
+  if (!sa || !sb || sa.size !== sb.size) return false;
+  for (const [k, v] of sa) {
+    if (sb.get(k) !== v) return false;
+  }
+  return true;
 }
 
 function moveDirectory(src: string, dst: string): void {
@@ -202,7 +242,7 @@ function isSafeRemovableProjectionEntry(
   if (entries.length === 0) return { safe: true };
   if (officialSet.has(name)) {
     const ssot = skillRoot(root, name);
-    if (existsSync(ssot) && dirsIdentical(ssot, entryAbs)) return { safe: true };
+    if (existsSync(ssot) && dirsIdenticalStrict(ssot, entryAbs)) return { safe: true };
   }
   const proof = proveRetiredEntry(entryAbs);
   if (proof.safe) return { safe: true };
@@ -275,7 +315,10 @@ export function migrateRootUserSkills(
         }
       }
       if (!existsSync(rootEntry)) {
-        conflicts.push({ name, reason: "dangling symlink (run 'jspace workspace skills prune' to clean internal links)" });
+        const hint = isInternalDanglingSymlink(rootEntry, root)
+          ? "dangling internal symlink (run 'jspace workspace skills prune' to clean internal links)"
+          : "external dangling symlink (left untouched)";
+        conflicts.push({ name, reason: hint });
         continue;
       }
       let target = "";
@@ -301,7 +344,7 @@ export function migrateRootUserSkills(
       continue;
     }
 
-    if (!destLst.isSymbolicLink() && destLst.isDirectory() && dirsIdentical(rootEntry, destEntry)) {
+    if (!destLst.isSymbolicLink() && destLst.isDirectory() && dirsIdenticalStrict(rootEntry, destEntry)) {
       if (!dryRun) {
         rmSync(rootEntry, { recursive: true, force: true });
         createCompatSymlink(rootEntry, relTarget, destEntry);
@@ -427,6 +470,7 @@ export function pruneSkillProjections(
 
   // Class 2: explicit `--harness <name>` retirement + optional acknowledgement of deleted dirs.
   const harnessMap = perHarnessProjectionMap();
+  const knownActiveHarnesses = new Set<string>(harnessNames());
   const retiredNames = new Set<string>(RETIRED_HARNESS_NAMES);
   const sharedSet = new Set(sharedWorkbenchProjectionDirs());
   const explicitlyRetiredDirs = new Set<string>();
@@ -437,6 +481,9 @@ export function pruneSkillProjections(
     if (retiredNames.has(h)) {
       notes.push(`harness "${h}" is already retired; cleaned any leftover projection entries`);
       continue;
+    }
+    if (!knownActiveHarnesses.has(h)) {
+      fail(`unsupported harness "${h}" for projection prune (supported: ${[...knownActiveHarnesses, ...retiredNames].sort().join(", ")})`);
     }
     const dirs = harnessMap[h];
     if (!dirs || dirs.length === 0) {

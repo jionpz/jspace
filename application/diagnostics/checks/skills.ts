@@ -146,7 +146,9 @@ export function checkSkills(root: string, deps: SkillsDeps): RegistryDiagnostic[
       if (!lst.isDirectory()) continue;
       if (legacySet.has(name)) {
         diags.push({ severity: "warning", code: "skills.legacy_root_copy", path: `skills.${name}`, message: `legacy official skill copy in skills/${name}; official skills live in .jspace/skills/` });
-      } else if (!globalSet.has(name)) {
+      } else if (globalSet.has(name)) {
+        diags.push({ severity: "warning", code: "skills.global_in_workbench", path: `skills.${name}`, message: `global skill copy in skills/${name}; machine-global skills live in ~/.agents/skills/` });
+      } else {
         diags.push({
           severity: "warning",
           code: "skills.root_user_unmigrated",

@@ -325,3 +325,48 @@ test("workspace skills migrate returns exitCode 1 when a conflict exists", async
   expect(r.exitCode).toBe(1);
   expect((r.data as { conflicts: Array<{ name: string }> }).conflicts.map((c) => c.name)).toEqual(["dup"]);
 });
+
+test("migrateRootUserSkills never drops unique top-level or nested dotfiles on duplicate collapse", () => {
+  // Top-level dotfile only in root skills/
+  mkdirSync(join(wb, "skills", "dot-dup"), { recursive: true });
+  writeFileSync(join(wb, "skills", "dot-dup", "SKILL.md"), "same\n");
+  writeFileSync(join(wb, "skills", "dot-dup", ".secret"), "ONLY_IN_ROOT\n");
+  mkdirSync(join(wb, ".agents", "skills", "dot-dup"), { recursive: true });
+  writeFileSync(join(wb, ".agents", "skills", "dot-dup", "SKILL.md"), "same\n");
+
+  // Nested dotfile only in root skills/
+  mkdirSync(join(wb, "skills", "dot-nested", "sub"), { recursive: true });
+  writeFileSync(join(wb, "skills", "dot-nested", "SKILL.md"), "same\n");
+  writeFileSync(join(wb, "skills", "dot-nested", "sub", ".env"), "SECRET=1\n");
+  mkdirSync(join(wb, ".agents", "skills", "dot-nested", "sub"), { recursive: true });
+  writeFileSync(join(wb, ".agents", "skills", "dot-nested", "SKILL.md"), "same\n");
+
+  const res = migrateRootUserSkills(wb, { officialSkillNames: OFFICIAL, globalSkillNames: GLOBAL, dryRun: false });
+  expect(res.collapsed).toEqual([]);
+  expect(res.conflicts.map((c) => c.name).sort()).toEqual(["dot-dup", "dot-nested"]);
+  expect(lstatSync(join(wb, "skills", "dot-dup")).isSymbolicLink()).toBe(false);
+  expect(readFileSync(join(wb, "skills", "dot-dup", ".secret"), "utf-8")).toBe("ONLY_IN_ROOT\n");
+  expect(lstatSync(join(wb, "skills", "dot-nested")).isSymbolicLink()).toBe(false);
+  expect(readFileSync(join(wb, "skills", "dot-nested", "sub", ".env"), "utf-8")).toBe("SECRET=1\n");
+});
+
+test("workspace skills prune rejects unknown --harness names loudly", async () => {
+  await expect(
+    runCli(wb, ["workspace", "skills", "prune", "--harness", "bogus", "--dir", wb, "--json"]),
+  ).rejects.toThrow(/unsupported harness "bogus"/);
+});
+
+test("prune preserves custom dotfile inside retired .grok/skills/<official>/ dir", () => {
+  mkdirSync(join(wb, ".grok", "skills", "jspace-use"), { recursive: true });
+  cpSyncDir(join(wb, ".jspace", "skills", "jspace-use"), join(wb, ".grok", "skills", "jspace-use"));
+  writeFileSync(join(wb, ".grok", "skills", "jspace-use", ".local-note"), "keep me\n");
+
+  const pruned = pruneSkillProjections(wb, { officialSkillNames: OFFICIAL, dryRun: false });
+  expect(pruned.preserved.some((p) => p.rel === ".grok/skills/jspace-use")).toBe(true);
+  expect(readFileSync(join(wb, ".grok", "skills", "jspace-use", ".local-note"), "utf-8")).toBe("keep me\n");
+});
+
+function cpSyncDir(src: string, dst: string): void {
+  const { cpSync } = require("node:fs") as typeof import("node:fs");
+  cpSync(src, dst, { recursive: true });
+}
