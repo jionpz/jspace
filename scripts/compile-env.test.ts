@@ -4,6 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const DEFAULTS = ["--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig"];
+
+function rmTreeWithRetry(dir: string): void {
+  const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code;
+      if (attempt >= 15 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw e;
+      Atomics.wait(waitBuf, 0, 0, 100);
+    }
+  }
+}
+
 test("official CLI builds opt out of repository-local runtime dotenv and bunfig", () => {
   const root = join(import.meta.dir, "..");
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
@@ -31,5 +46,5 @@ test("compiled launch from a repository does not import that repository's dotenv
     const probe = Bun.spawnSync([bin], { cwd, env });
     expect(probe.exitCode).toBe(0);
     expect(probe.stdout.toString().trim()).toBe("not-read");
-  } finally { rmSync(box, { recursive: true, force: true }); }
+  } finally { rmTreeWithRetry(box); }
 }, 30000);

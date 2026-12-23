@@ -416,3 +416,31 @@ test("project filehub concept add/list, refresh, and add context flags wire thro
   expect(parsedApply.args.backupDir).toBe("~/bak");
   expect(parsedApply.args.requireVerifiedBackup).toBe(true);
 });
+
+test("workspace skills install accepts --dir and works without --dir in isolated HOME dry-run", () => {
+  const box = mkdtempSync(join(tmpdir(), "jspace-skills-install-dir-"));
+  try {
+    const fakeHome = join(box, "home");
+    const nonWb = join(box, "plain");
+    mkdirSync(fakeHome, { recursive: true });
+    mkdirSync(nonWb, { recursive: true });
+    const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+    const mainPath = join(import.meta.dir, "main.ts");
+
+    const withDir = Bun.spawnSync([process.execPath, "run", mainPath, "workspace", "skills", "install", "--dir", wb, "--dry-run"], {
+      cwd: nonWb,
+      env,
+    });
+    expect(withDir.exitCode).toBe(0);
+    expect(withDir.stderr.toString()).not.toContain("unrecognized arguments");
+
+    const withoutDir = Bun.spawnSync([process.execPath, "run", mainPath, "workspace", "skills", "install", "--dry-run"], {
+      cwd: nonWb,
+      env,
+    });
+    expect(withoutDir.exitCode).toBe(0);
+    expect(existsSync(join(fakeHome, ".agents", "skills"))).toBe(false);
+  } finally {
+    rmSync(box, { recursive: true, force: true });
+  }
+});

@@ -1,7 +1,8 @@
 // application/workspace/workspace.ts — `jspace workspace diff|upgrade` use cases.
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readMarker, writeBytesAtomic, writeMarkerAtomic } from "../../adapters/fs/workbench-state.ts";
+import { workbenchProjectionDirs } from "../../adapters/harness/registry.ts";
 import type { DistributionManifestV1 } from "../../core/contracts/distribution.ts";
 import { CONFIG_DIR } from "../../core/contracts/files.ts";
 import { portabilityIssues } from "../../core/contracts/paths.ts";
@@ -108,30 +109,79 @@ function loadValidatedRollbackJournal(root: string, id: string): UpgradeJournalV
   return d.value;
 }
 
+function safeLstat(p: string) {
+  try { return lstatSync(p); } catch { return null; }
+}
+
 function runRollback(root: string, id: string, dryRun: boolean, deps: UpgradeDeps): CmdResult {
   const journal = loadValidatedRollbackJournal(root, id), backupDir = join(root, CONFIG_DIR, "state", "upgrades", id);
   if (dryRun) {
     const changes = journal.plan.map((s) => {
       if (s.action === "migrate-forward" || (s.rel === MATERIALIZED_FILE && s.action === "migrate")) return `[forward-only] ${s.rel}`;
-      if (existsSync(join(backupDir, "before", s.rel))) return `[restore] ${s.rel}`;
+      if (safeLstat(join(backupDir, "before", s.rel))) return `[restore] ${s.rel}`;
       return s.action === "create" ? `[remove] ${s.rel}` : `[leave] ${s.rel} (no backup recorded)`;
     });
     return { lines: [`jspace: dry-run: would roll back workspace upgrade ${id} (${changes.length} item(s)):`, ...changes, `jspace: dry-run: no files, journals, locks, or marker state were changed`] };
   }
+  const priorLinks = new Set(Object.keys(readMaterializedJournal(root)?.links ?? {}));
+  const projDirs = workbenchProjectionDirs();
+  const isProjectionRel = (rel: string): boolean =>
+    priorLinks.has(rel) || projDirs.some((d) => rel.startsWith(`${d}/`));
+  const restoredNonManifestFiles = new Set<string>();
+  const dropLinkRels = new Set<string>();
   for (const step of journal.plan) {
     if (step.action === "migrate-forward" || (step.rel === MATERIALIZED_FILE && step.action === "migrate")) continue;
     const before = join(backupDir, "before", step.rel);
-    if (existsSync(before)) {
-      if (lstatSync(before).isDirectory()) {
-        const dest = join(root, step.rel);
+    const beforeStat = safeLstat(before);
+    if (beforeStat) {
+      const dest = join(root, step.rel);
+      if (beforeStat.isSymbolicLink()) {
+        const target = readlinkSync(before);
+        const targetAbs = resolve(dirname(dest), target);
+        const isDirTarget = safeLstat(targetAbs)?.isDirectory() === true;
         rmSync(dest, { recursive: true, force: true });
-        cpSync(before, dest, { recursive: true });
+        mkdirSync(dirname(dest), { recursive: true });
+        try {
+          if (isDirTarget) symlinkSync(target, dest, "dir");
+          else symlinkSync(target, dest);
+        } catch (err) {
+          if (process.platform === "win32" && isDirTarget) {
+            symlinkSync(targetAbs, dest, "junction");
+          } else {
+            throw err;
+          }
+        }
+        dropLinkRels.add(step.rel);
+      } else if (beforeStat.isDirectory()) {
+        rmSync(dest, { recursive: true, force: true });
+        mkdirSync(dirname(dest), { recursive: true });
+        cpSync(before, dest, { recursive: true, verbatimSymlinks: true });
+        dropLinkRels.add(step.rel);
       } else {
-        deps.writeFile(join(root, step.rel), readFileSync(before, "utf-8"));
+        if (safeLstat(dest)?.isDirectory() || safeLstat(dest)?.isSymbolicLink()) {
+          rmSync(dest, { recursive: true, force: true });
+        }
+        mkdirSync(dirname(dest), { recursive: true });
+        deps.writeFile(dest, readFileSync(before, "utf-8"));
+        if (isProjectionRel(step.rel)) {
+          dropLinkRels.add(step.rel);
+        } else {
+          restoredNonManifestFiles.add(step.rel);
+        }
       }
-    } else if (step.action === "create") try { unlinkSync(join(root, step.rel)); } catch { /* best-effort */ }
+    } else if (step.action === "create") {
+      const targetAbs = join(root, step.rel);
+      try { unlinkSync(targetAbs); } catch { /* best-effort */ }
+      pruneEmptyParents(dirname(targetAbs), root);
+    }
   }
-  writeUpdatedMaterializedJournal(root, deps.manifest, new Set(journal.plan.map((s) => s.rel)), journal.from_version);
+  writeUpdatedMaterializedJournal(
+    root,
+    deps.manifest,
+    new Set(journal.plan.map((s) => s.rel)),
+    journal.from_version,
+    { restoredNonManifestFiles, dropLinkRels },
+  );
   setTemplateVersion(root, journal.from_version);
   writeUpgradeJournal(root, id, { ...journal, status: "rolled_back" });
   return { lines: [`jspace: ok: rolled back workspace upgrade ${id}`] };
@@ -210,10 +260,24 @@ function workspaceUpgradeImpl(root: string, opts: UpgradeOptions, deps: UpgradeD
   if (!plan.length && !hubMigration && !projActionable.length && !retiredPlan.changed) {
     // Fresh clone without materialized.json: seed baseline hashes for bundle-matching
     // no-op files + active links so the next release can three-way diff them.
+    const hasConflict = entries.some((e) => e.action === "conflict");
+    const canConverge = !hasConflict && !projPreserved.length && !retiredPlan.preserved.length;
     if (priorJournal === null && entries.some((e) => e.action === "no-op")) {
       writeUpdatedMaterializedJournal(root, deps.manifest, new Set());
       const curLinks = applyProjectionLinks(root, { ...projOpts, sweepResidue: false }).links;
       if (Object.keys(curLinks).length > 0) writeJournalLinks(root, deps.manifest.bundle_version, curLinks);
+    } else if (
+      canConverge &&
+      priorJournal !== null &&
+      priorJournal.asset_version !== deps.manifest.bundle_version
+    ) {
+      writeUpdatedMaterializedJournal(root, deps.manifest, new Set(), deps.manifest.bundle_version);
+    }
+    if (canConverge) {
+      const m = readMarker(root);
+      if (m.status === "ok" && m.value.template_version !== deps.manifest.bundle_version) {
+        setTemplateVersion(root, deps.manifest.bundle_version);
+      }
     }
     const warnings = [
       ...projPreserved.map((o) => `preserved divergent user directory ${o.rel} (use --accept-conflicts to replace with dir link)`),

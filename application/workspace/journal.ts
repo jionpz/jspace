@@ -107,6 +107,17 @@ export function writeActualMaterializedJournal(
   writeJournal(root, manifest.bundle_version, files, links);
 }
 
+export interface JournalUpdateOptions {
+  /** Non-manifest regular files restored onto disk during `--rollback`
+   *  (e.g. a retired seed/managed file that forward upgrade deleted via
+   *  `remove`). Recording their restored on-disk sha256 back into `files`
+   *  preserves ownership tracking so a subsequent `workspace upgrade`
+   *  cleanly removes them instead of leaving orphans. */
+  restoredNonManifestFiles?: ReadonlySet<string>;
+  /** Projection link rels reverted back to directories by `--rollback`. */
+  dropLinkRels?: ReadonlySet<string>;
+}
+
 /** Write an updated journal after an upgrade/rollback. Only files the upgrade
  *  actually wrote (create/update/migrate), or files matching the current bundle
  *  hash with no prior record (no-op fresh-clone baseline seeding), record/refresh
@@ -120,6 +131,7 @@ export function writeUpdatedMaterializedJournal(
   manifest: DistributionManifestV1,
   appliedRels: ReadonlySet<string>,
   assetVersion: string = manifest.bundle_version,
+  opts?: JournalUpdateOptions,
 ): void {
   const prior = readMaterializedJournal(root);
   const files: Record<string, { sha256: string }> = {};
@@ -151,7 +163,18 @@ export function writeUpdatedMaterializedJournal(
       files[rel] = rec;
     }
   }
-  writeJournal(root, assetVersion, files, prior?.links ?? {}, prior?.disabled_projections);
+  if (opts?.restoredNonManifestFiles) {
+    for (const rel of opts.restoredNonManifestFiles) {
+      if (knownManifestRels.has(rel)) continue;
+      const content = safeReadFile(join(root, rel));
+      if (content !== null) files[rel] = { sha256: sha256Of(content) };
+    }
+  }
+  const nextLinks: Record<string, MaterializedLinkEntry> = { ...(prior?.links ?? {}) };
+  if (opts?.dropLinkRels) {
+    for (const rel of opts.dropLinkRels) delete nextLinks[rel];
+  }
+  writeJournal(root, assetVersion, files, nextLinks, prior?.disabled_projections);
 }
 
 /** Replace only the journal's links section (thin-link engine apply). Files,
