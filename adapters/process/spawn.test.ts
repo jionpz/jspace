@@ -79,15 +79,13 @@ test("cronSpawnEnv whitelists harness/gbrain vars and withholds other secrets", 
   }
 });
 
-test("cronSpawnEnv for grok allows GROK_/XAI_ only, not ANTHROPIC_", () => {
+test("cronSpawnEnv for opencode allows OPENCODE_ only, not ANTHROPIC_", () => {
   const saved = { ...process.env };
   try {
     process.env.ANTHROPIC_API_KEY = "sk-claude";
-    process.env.GROK_API_KEY = "sk-grok";
-    process.env.XAI_API_KEY = "sk-xai";
-    const env = cronSpawnEnv("linux", "grok");
-    expect(env.GROK_API_KEY).toBe("sk-grok");
-    expect(env.XAI_API_KEY).toBe("sk-xai");
+    process.env.OPENCODE_API_KEY = "sk-opencode";
+    const env = cronSpawnEnv("linux", "opencode");
+    expect(env.OPENCODE_API_KEY).toBe("sk-opencode");
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
   } finally {
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];

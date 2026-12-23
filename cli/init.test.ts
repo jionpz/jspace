@@ -78,23 +78,16 @@ test("init creates portable marker v1 and machine-local v1", () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("init materializes the Grok hook file and the .grok/.opencode skill projections", () => {
-  const root = mkdtempSync(join(tmpdir(), "jspace-init-grok-"));
+test("init does not materialize retired .grok and creates .opencode/.claude/.agents skill projections", () => {
+  const root = mkdtempSync(join(tmpdir(), "jspace-init-proj-"));
   init(root);
 
-  // .grok hooks file (Grok Build session hooks, seed-owned, materialized by init)
-  const hookPath = join(root, ".grok", "hooks", "jspace.json");
-  expect(isFile(hookPath)).toBe(true);
-  const hook = JSON.parse(readFileSync(hookPath, "utf-8"));
-  expect(hook.hooks.SessionStart[0].hooks[0].command).toContain("jspace context session-start");
-  expect(hook.hooks.UserPromptSubmit[0].hooks[0].command).toContain("jspace context turn");
-  expect(hook.hooks.PreCompact[0].hooks[0].command).toContain("jspace context pre-compact");
-  expect(hook.hooks.SessionEnd[0].hooks[0].command).toContain("jspace context session-end");
+  expect(existsSync(join(root, ".grok"))).toBe(false);
 
   // skill projections derive from capabilities.yaml workbench_projection
   // and MUST be directory symlinks to `.jspace/skills/<name>` (issue #39).
   // existsSync(SKILL.md) stays green on a copy fallback — lstat the dir.
-  for (const proj of [".grok/skills", ".opencode/skills", ".claude/skills", ".agents/skills"]) {
+  for (const proj of [".opencode/skills", ".claude/skills", ".agents/skills"]) {
     const skillDir = join(root, proj, "jspace-use");
     expect(existsSync(join(skillDir, "SKILL.md"))).toBe(true);
     expect(lstatSync(skillDir).isSymbolicLink()).toBe(true);

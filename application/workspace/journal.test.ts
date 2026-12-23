@@ -173,7 +173,7 @@ test("upgrade dry-run previews projection ops on a thin-linked workbench: nothin
     writeFile: (_p: string, _c: string) => {},
   };
   writeFile(join(root, ".jspace/skills/jspace-use/SKILL.md"), content);
-  for (const proj of [".agents/skills", ".claude/skills", ".grok/skills", ".opencode/skills"]) {
+  for (const proj of [".agents/skills", ".claude/skills", ".opencode/skills"]) {
     mkdirSync(join(root, proj), { recursive: true });
     symlinkSync(join(root, ".jspace/skills/jspace-use"), join(root, proj, "jspace-use"), "dir");
   }

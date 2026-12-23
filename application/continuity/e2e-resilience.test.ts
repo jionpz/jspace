@@ -319,8 +319,8 @@ test("Scenario A + D: 2 non-JSpace projects, 5 handoffs across CLI/IDE/BOT, per-
   );
   expect(existsSync(join(repoBeta, ".jspace"))).toBe(false);
 
-  // Handoff 4 (grok CLI): check superseded decision stays filtered & active decision carries rationale
-  touchBriefing(wb, new Date(), { harness: "grok", event: "session-start", channel: "hook" });
+  // Handoff 4 (cursor IDE): check superseded decision stays filtered & active decision carries rationale
+  touchBriefing(wb, new Date(), { harness: "cursor", event: "session-start", channel: "cursor" });
   const briefAlpha = await projectBrief(wb, { project: "alpha", task: "task-alpha-1", json: true }, { gbrain: gb.deps });
   const alphaData = briefAlpha.data as {
     recentNotes: Array<{ slug: string; epistemicStatus?: string; rationale?: string }>;
@@ -338,7 +338,7 @@ test("Scenario A + D: 2 non-JSpace projects, 5 handoffs across CLI/IDE/BOT, per-
   expect((briefBeta.data as { assets: unknown[] }).assets.length).toBe(1);
   const trustRows = evaluateHarnessTrust(wb, { homedir: () => wb });
   expect(trustRows.find((r) => r.name === "claude")?.trust_state).toBe("runtime_verified");
-  expect(trustRows.find((r) => r.name === "grok")?.trust_state).toBe("runtime_verified");
+  expect(trustRows.find((r) => r.name === "cursor")?.trust_state).toBe("runtime_verified");
   expect(trustRows.find((r) => r.name === "opencode")?.trust_state).toBe("config_written_unverified");
   expect(trustRows.find((r) => r.name === "remote_bot")?.trust_state).toBe("manual_handoff");
 

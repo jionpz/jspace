@@ -56,13 +56,12 @@ describe("harness wire — dispatch", () => {
     const cursor = describeCapability("cursor");
     expect(cursor[0]).toContain("IDE-only");
     expect(cursor[0]).toContain("NOT a cron harness");
-    const grok = describeCapability("grok");
-    expect(grok[0]).toContain("cron harness=grok");
+    const opencode = describeCapability("opencode");
+    expect(opencode[0]).toContain("cron harness=opencode");
   });
 
   test("declared mcp writer selects a strategy; unknown writer fails loud", () => {
     expect(getCapability("claude").mcp_config?.writer).toBe("existing-server-env-json");
-    expect(getCapability("grok").mcp_config?.writer).toBe("existing-server-env-toml");
     expect(getCapability("cursor").mcp_config?.writer).toBe("merge-json-server");
     expect(getCapability("opencode").mcp_config?.writer).toBe("merge-opencode-local");
 
@@ -485,71 +484,12 @@ describe("harness wire — claude (reuses application/gbrain/wiring.ts)", () => 
   });
 });
 
-describe("harness wire — grok (reuses application/gbrain/grok-wiring.ts)", () => {
-  const GROK_TOML = join(HOME, ".grok", "config.toml");
-
-  test("dry-run: existing [mcp_servers.gbrain] without env → wired", () => {
-    const toml = "[mcp_servers.gbrain]\ncommand = \"gbrain\"\nargs = [\"serve\"]\n";
-    const { deps, writes } = makeCtx({ files: { [GROK_TOML]: toml }, dryRun: true });
-    const r = wireHarness("grok", deps, ROOT);
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.status).toBe("wired");
-    expect(writes.length).toBe(0);
-  });
-
-  test("already-wired grok → already-wired", () => {
-    // TOML basic strings escape backslashes; on Windows a raw path would be an
-    // invalid escape, so the fixture must use the same JSON encoding the writer does.
-    const toml = `[mcp_servers.gbrain]\ncommand = "gbrain"\nenv = { GBRAIN_SKILLS_DIR = ${JSON.stringify(WB_SKILLS)}, GBRAIN_SURFACE = "starter" }\n`;
-    const { deps, writes } = makeCtx({ files: { [GROK_TOML]: toml }, dryRun: true });
-    const r = wireHarness("grok", deps, ROOT);
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.status).toBe("already-wired");
-    expect(writes.length).toBe(0);
-  });
-
-  test("skills-dir-only grok config → rewires and adds surface", () => {
-    const toml = `[mcp_servers.gbrain]\ncommand = "gbrain"\nenv = { GBRAIN_SKILLS_DIR = ${JSON.stringify(WB_SKILLS)} }\n`;
-    const { deps } = makeCtx({ files: { [GROK_TOML]: toml }, dryRun: true });
-    const r = wireHarness("grok", deps, ROOT);
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.status).toBe("wired");
-  });
-
-  test("multiline grok env → invalid-config with manual fix (not false already-wired)", () => {
-    const toml = "[mcp_servers.gbrain]\nenv = {\n  OTHER = \"keep\"\n}\n";
-    const { deps } = makeCtx({ files: { [GROK_TOML]: toml }, dryRun: true });
-    const r = wireHarness("grok", deps, ROOT);
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
-      expect(r.status).toBe("invalid-config");
-      expect(r.reason).toContain("GBRAIN_SURFACE");
-    }
-  });
-
-  test("backup failure → backup-failed outcome, no write, bytes unchanged (legacy writer path)", () => {
-    const toml = "[mcp_servers.gbrain]\ncommand = \"gbrain\"\nargs = [\"serve\"]\n";
-    const ctx = makeCtx({ files: { [GROK_TOML]: toml } });
-    ctx.deps.backup = () => ({ ok: false, reason: "EACCES: backup denied" });
-    const r = wireHarness("grok", ctx.deps, ROOT);
-    expect(r.ok).toBe(false);
-    if (!r.ok) {
-      expect(r.status).toBe("backup-failed");
-      expect(r.reason).toContain(GROK_TOML);
-      expect(r.reason).toContain("EACCES");
-    }
-    expect(ctx.writes).toHaveLength(0);
-    expect(ctx.files.get(GROK_TOML)).toBe(toml);
-  });
-
-  test("missing grok config → missing-config", () => {
+describe("harness wire — retired grok", () => {
+  test("retired grok harness returns unsupported", () => {
     const { deps } = makeCtx();
     const r = wireHarness("grok", deps, ROOT);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.status).toBe("missing-config");
+    if (!r.ok) expect(r.status).toBe("unsupported");
   });
 });
 

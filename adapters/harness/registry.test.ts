@@ -20,7 +20,7 @@ import type { HarnessCapabilitiesFile } from "./types.ts";
 
 test("capabilities file has the full support set (5 session + codex compat)", () => {
   const caps = loadCapabilities();
-  expect(harnessNames().sort()).toEqual(["claude", "codex", "cursor", "grok", "opencode", "pi"]);
+  expect(harnessNames().sort()).toEqual(["claude", "codex", "cursor", "opencode", "pi"]);
   expect(caps.schema_version).toBe(1);
   expect(caps.shared_workbench_projection).toContain(".agents/skills");
   expect(caps.global_governance.source).toBe("~/.agents/AGENTS.md");
@@ -67,8 +67,9 @@ test("every capability is structurally valid", () => {
 });
 
 test("cron harness set excludes cursor (no headless) and matches the contract enum", () => {
-  expect(cronHarnessNames().sort()).toEqual(["claude", "codex", "grok", "opencode", "pi"]);
+  expect(cronHarnessNames().sort()).toEqual(["claude", "codex", "opencode", "pi"]);
   expect(cronHarnessNames()).not.toContain("cursor");
+  expect(cronHarnessNames()).not.toContain("grok");
 });
 
 test("fixture capabilities drive wire/cron sets without code edits", () => {
@@ -90,15 +91,15 @@ test("fixture capabilities drive wire/cron sets without code edits", () => {
   expect(cronHarnessNamesFrom(caps)).not.toContain("fixture-wire");
   // The doc set is the full capability key set — every harness is a formal,
   // documented entry (no compatibility-only exemption).
-  expect(harnessNames()).toEqual(["claude", "grok", "opencode", "cursor", "pi", "codex"]);
+  expect(harnessNames()).toEqual(["claude", "opencode", "cursor", "pi", "codex"]);
 });
 
 test("workbench projection dirs union per-harness + shared, no duplicates", () => {
   const dirs = workbenchProjectionDirs();
   expect(dirs).toContain(".claude/skills");
   expect(dirs).toContain(".agents/skills");
-  expect(dirs).toContain(".grok/skills"); // P2 projection already declared
   expect(dirs).toContain(".opencode/skills"); // P3 projection already declared
+  expect(dirs).not.toContain(".grok/skills"); // Grok Build retired
   expect(new Set(dirs).size).toBe(dirs.length);
 });
 
@@ -117,14 +118,14 @@ test("every adapter resolves and owns the declared capability", () => {
 
 test("headless-capable harnesses assemble argv through their adapter", () => {
   // spot-check one capability-driven shape end-to-end (registry -> adapter -> argv)
-  expect(getAdapter("grok").headlessArgv("x", "darwin", "/bin/grok")).toEqual([
-    "/bin/grok",
+  expect(getAdapter("claude").headlessArgv("x", "darwin", "/bin/claude")).toEqual([
+    "/bin/claude",
     "-p",
     "x",
     "--output-format",
-    "json",
-    "--allow",
-    "Bash(*)",
+    "text",
+    "--allowedTools",
+    "Bash,Read,Write,Edit,mcp__gbrain__*",
   ]);
 });
 

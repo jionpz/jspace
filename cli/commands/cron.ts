@@ -26,7 +26,7 @@ const cronAddSpec: CommandSpec = {
     { name: "--schedule", takesValue: true, required: true, help: 'restricted 5-field cron expression (e.g. "0 21 * * *"; single values or *; no lists/ranges/steps)' },
     { name: "--harness", takesValue: true, required: true, help: `harness to run: ${CRON_HARNESSES.join(" | ")}` },
     { name: "--prompt", takesValue: true, required: true, help: "instruction for the headless harness" },
-    { name: "--tools", takesValue: true, help: "override harness default tools (claude/grok only)" },
+    { name: "--tools", takesValue: true, help: "override harness default tools (claude only)" },
     { name: "--model", takesValue: true, help: "pin the headless model for this cron" },
     { name: "--disabled", takesValue: false, help: "add the cron disabled" },
     { name: "--timeout", takesValue: true, metavar: "SECONDS", validate: (v) => (Number.isInteger(Number(v)) && Number(v) > 0 ? null : "argument --timeout: invalid number"), help: "execution budget in seconds (default: 1800)" },

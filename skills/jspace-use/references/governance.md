@@ -13,8 +13,8 @@
 
 ## §3 Skill 治理
 
-- 官方技能物化在 `.jspace/skills/` 并软链投影到 `.agents/skills/`、`.claude/skills/`、`.grok/skills/`、`.opencode/skills/`，勿手工编辑。
-- 用户自建专属技能放工作台根 `skills/`（创建前必须征询确认），仅当同套工作流跨会话反复复用 3 次以上时提议；机器级技能（`harness-config`、`jspace-adopt`）只装在 `~/.agents/skills/`。
+- 官方技能物化在 `.jspace/skills/` 并软链投影到 `.agents/skills/`、`.claude/skills/`、`.opencode/skills/`，勿手工编辑。
+- 用户自建专属技能真身放 `.agents/skills/<name>/`（创建前必须征询确认），工作台根 `skills/<name>` 可选保留指向 `../.agents/skills/<name>` 的兼容软链；历史根 `skills/<name>` 真目录用 `jspace workspace skills migrate`（或 `jspace doctor --fix`）迁移，退役/失效投影用 `jspace workspace skills prune` 清理。仅当同套工作流跨会话反复复用 3 次以上时提议；机器级技能（`harness-config`、`jspace-adopt`）只装在 `~/.agents/skills/`。
 
 ## §4 Cron 与无头运维门槛
 

@@ -11,12 +11,11 @@
 //   session.idle     → surface cron failures as a visible no-reply message
 //                      (jspace cron failures; exit != 0 → inject detail). NO auto
 //                      flush of staged writes — idle must not be more aggressive
-//                      than Claude/Grok (issue #7 P1.7): write-back AND staged
+//                      than Claude (issue #7 P1.7): write-back AND staged
 //                      flush stay user-triggered (D3, no auto write)
 //   experimental.session.compacting
 //                    → jspace context session-start --plain pushed into the
-//                      compaction context (Grok-native memory_flush equivalent;
-//                      injects context only, never writes gbrain)
+//                      compaction context (injects context only, never writes gbrain)
 //
 // All spawns are guarded (8s timeout + stdin ignored + exit-code check) and
 // failures are silent — a hook must never block the session.
@@ -72,7 +71,7 @@ export interface EventDeps {
    *  runner's timeout so it can't stall the event loop indefinitely). */
   injectSessionStart: (sessionID: string) => Promise<void>;
   /** session.idle → surface cron failures as a visible reminder (no auto flush
-   *  of staged writes — P1.7: idle must not be more aggressive than Claude/Grok,
+   *  of staged writes — P1.7: idle must not be more aggressive than Claude,
    *  staged writes stay user-triggered). */
   checkCron: (sessionID: string) => Promise<void>;
 }

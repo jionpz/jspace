@@ -35,11 +35,11 @@ test.skipIf(process.platform === "win32")("schedulerPath: harness + gbrain dirs 
     resolver({
       claude: "/Users/u/.local/bin/claude",
       codex: "/Users/u/.nvm/versions/node/v24.14.1/bin/codex",
-      // grok/opencode/pi unresolved -> dropped
+      // pi unresolved -> dropped
       opencode: "/opt/homebrew/bin/opencode",
       gbrain: "/Users/u/.bun/bin/gbrain",
     }),
-    ["claude", "codex", "grok", "opencode", "pi", "gbrain", "gbrain"],
+    ["claude", "codex", "opencode", "pi", "gbrain", "gbrain"],
     NO_SHEBANG,
   );
   expect(path.split(":")).toEqual([

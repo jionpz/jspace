@@ -73,7 +73,7 @@ function proveRetiredDir(dir: string): Proof {
   return visit(dir);
 }
 
-function proveRetiredEntry(entryAbs: string): Proof {
+export function proveRetiredEntry(entryAbs: string): Proof {
   let lst;
   try { lst = lstatSync(entryAbs); } catch (e) { return { safe: false, reason: `entry unreadable: ${(e as Error).message}` }; }
   if (lst.isSymbolicLink()) {

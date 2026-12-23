@@ -1,6 +1,6 @@
 // application/skills/install.ts — materialize the official workbench skills into
 // the user-level `~/.agents/skills/` directory. This is the multi-harness uniform
-// location (Claude/Grok/Pi/OpenCode all read user-level paths; `~` expands per
+// location (Claude/Pi/OpenCode/Cursor all read user-level paths; `~` expands per
 // machine, so it is machine-agnostic and does not depend on any harness-specific
 // variable). Mirrors harness-config's `rsync --ignore-existing` semantics:
 // fill gaps, never overwrite a local edit (default "fill" mode). An explicit

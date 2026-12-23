@@ -15,10 +15,12 @@ import { readEnvelope, readEnvelopes } from "../pending/envelope.ts";
 import { reconcileIngestBySlug } from "../ingest/use-cases.ts";
 import { resolveFilehubRoot } from "../registry/filehub-lookup.ts";
 import { planProjectionLinks } from "../workspace/projections.ts";
+import { effectiveSkillProjections } from "../workspace/journal.ts";
+import { migrateRootUserSkills, pruneSkillProjections } from "../workspace/skill-maintenance.ts";
 
 export interface FixActionRecord {
   target: string;
-  kind: "filehub_nav" | "filehub_owner_nav" | "skill_links" | "global_skills" | "pending_replay";
+  kind: "filehub_nav" | "filehub_owner_nav" | "skill_links" | "retired_projections" | "root_skills_migrate" | "global_skills" | "pending_replay";
   status: "fixed" | "would_fix" | "unchanged" | "skipped" | "failed";
   detail: string;
 }
@@ -26,6 +28,7 @@ export interface FixActionRecord {
 export interface DoctorFixDeps {
   gbrain: () => GbrainDeps;
   skillNames: () => string[];
+  globalSkillNames?: () => string[];
   projectionDirs: () => readonly string[];
   syncGlobalSkills?: (dryRun: boolean) => { lines: string[]; warnings?: string[]; errors?: string[]; exitCode?: number };
 }
@@ -73,8 +76,10 @@ export async function repairWorkbench(
   }
 
   // 2. Repair workbench skill directory symlinks without clobbering user-modified copies.
+  //    Respect disabled per-harness projections recorded in materialized.json.
   const skillNames = deps.skillNames();
-  const projectionDirs = deps.projectionDirs();
+  const activeSet = new Set(effectiveSkillProjections(root));
+  const projectionDirs = deps.projectionDirs().filter((d) => activeSet.has(d));
   const ops = planProjectionLinks(root, { skillNames, projectionDirs });
   let repairedLinks = 0;
   let wouldRepairLinks = 0;
@@ -143,6 +148,55 @@ export async function repairWorkbench(
       kind: "skill_links",
       status: "unchanged",
       detail: "skill projections already current",
+    });
+  }
+
+  // 2b. Prune retired harness projections (e.g. .grok/skills) and internal dangling symlinks.
+  const pruned = pruneSkillProjections(root, { officialSkillNames: skillNames, dryRun });
+  for (const p of pruned.preserved) warnings.push(`fix: preserved ${p.rel} (${p.reason})`);
+  if (pruned.changed) {
+    const count = pruned.removedEntries.length + pruned.removedDangling.length;
+    actions.push({
+      target: "skills/projections",
+      kind: "retired_projections",
+      status: dryRun ? "would_fix" : "fixed",
+      detail: dryRun
+        ? `would prune ${count} retired/dangling item(s) and ${pruned.cleanedJournalKeys.length} stale journal key(s)`
+        : `pruned ${count} retired/dangling item(s) and ${pruned.cleanedJournalKeys.length} stale journal key(s)`,
+    });
+  } else if (pruned.preserved.length > 0) {
+    actions.push({
+      target: "skills/projections",
+      kind: "retired_projections",
+      status: "skipped",
+      detail: `preserved ${pruned.preserved.length} custom or external entry/entries`,
+    });
+  }
+
+  // 2c. Migrate conflict-free user skills from root `skills/<name>` -> `.agents/skills/<name>`.
+  const mig = migrateRootUserSkills(root, {
+    officialSkillNames: skillNames,
+    globalSkillNames: deps.globalSkillNames?.() ?? [],
+    dryRun,
+  });
+  for (const c of mig.conflicts) warnings.push(`fix: skipped skills/${c.name}: ${c.reason}`);
+  for (const s of mig.skippedOfficial) warnings.push(`fix: skipped reserved skills/${s} (official/global/retired)`);
+  const migCount = mig.migrated.length + mig.collapsed.length;
+  if (migCount > 0) {
+    actions.push({
+      target: "skills",
+      kind: "root_skills_migrate",
+      status: dryRun ? "would_fix" : "fixed",
+      detail: dryRun
+        ? `would migrate ${mig.migrated.length} and symlink-collapse ${mig.collapsed.length} user skill(s)`
+        : `migrated ${mig.migrated.length} and symlink-collapsed ${mig.collapsed.length} user skill(s)`,
+    });
+  } else if (mig.conflicts.length > 0 || mig.skippedOfficial.length > 0) {
+    actions.push({
+      target: "skills",
+      kind: "root_skills_migrate",
+      status: "skipped",
+      detail: `skipped ${mig.conflicts.length} conflict(s) and ${mig.skippedOfficial.length} reserved dir(s)`,
     });
   }
 

@@ -46,18 +46,17 @@ export interface GlobalGovernance {
 export type McpBinding = { native: true } | { via: string };
 
 /** Where a harness keeps its gbrain MCP server config (issue #8 #16 — single
- *  source for `harness wire` and doctor's wiring check; all five
+ *  source for `harness wire` and doctor's wiring check; all four
  *  session harnesses have a real wire today). `env_key` overrides the env field
  *  name inside the server object (default "env"; opencode's local-server shape
  *  uses "environment"). `path` may start with `~` (expanded per home dir). */
 export type McpWriter =
   | "existing-server-env-json"
-  | "existing-server-env-toml"
   | "merge-json-server"
   | "merge-opencode-local";
 
 export type McpConfig =
-  | { path: string; format: "json" | "toml"; server_key: string; env_key?: string; writer: McpWriter }
+  | { path: string; format: "json"; server_key: string; env_key?: string; writer: McpWriter }
   | null;
 
 export type NativeMemory = "none" | "full";

@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import type { DecodeResult } from "./diagnostics.ts";
 import { decodeCrons, type CronsFile } from "./cron.ts";
 
-const TEST_HARNESSES = ["claude", "codex", "grok", "opencode", "pi"] as const;
+const TEST_HARNESSES = ["claude", "codex", "opencode", "pi"] as const;
 const decode = (input: unknown) => decodeCrons(input, TEST_HARNESSES);
 
 function promptCron(): CronsFile {
@@ -251,14 +251,18 @@ test("valid schedule still decodes (no false cron.schedule.invalid)", () => {
   expect(result.ok).toBe(true);
 });
 
-test("headless-capable harness enum accepts grok/opencode/pi, rejects cursor", () => {
-  for (const harness of ["grok", "opencode", "pi"]) {
+test("headless-capable harness enum accepts opencode/pi, rejects cursor and retired grok", () => {
+  for (const harness of ["opencode", "pi"]) {
     const input = { schema_version: 1, crons: [{ id: "x", schedule: "0 9 * * *", harness, prompt: "p", enabled: true }] };
     expect(decode(input).ok).toBe(true);
   }
   // cursor is an IDE-only session harness (no headless CLI) -> never a cron harness
   expectIssue(
     { schema_version: 1, crons: [{ id: "x", schedule: "0 9 * * *", harness: "cursor", prompt: "p", enabled: true }] },
+    "cron.harness.invalid",
+  );
+  expectIssue(
+    { schema_version: 1, crons: [{ id: "x", schedule: "0 9 * * *", harness: "grok", prompt: "p", enabled: true }] },
     "cron.harness.invalid",
   );
   expectIssue(

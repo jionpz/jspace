@@ -35,6 +35,7 @@ export interface MaterializedJournalV2 {
   applied_at: string;
   files: Record<string, { sha256: string }>;
   links: Record<string, MaterializedLinkEntry>;
+  disabled_projections?: string[];
 }
 
 const LINK_MODES: readonly string[] = ["link", "junction", "copy"];
@@ -53,7 +54,7 @@ export function decodeMaterializedJournal(input: unknown): DecodeResult<Material
     );
     return failure(issues.issues);
   }
-  const FIELDS = ["schema_version", "asset_version", "applied_at", "files", "links"] as const;
+  const FIELDS = ["schema_version", "asset_version", "applied_at", "files", "links", "disabled_projections"] as const;
   checkNoUnknownFields(input, FIELDS, "materialized", "materialized.unknown-field", issues);
   readVersion(issues, "materialized.version.unsupported", "materialized.version", input.schema_version, [2]);
   readRequiredString(input, "asset_version", "materialized", "materialized.asset_version.invalid", issues);
@@ -82,6 +83,22 @@ export function decodeMaterializedJournal(input: unknown): DecodeResult<Material
       }
     }
   }
+  let disabledProjections: string[] | undefined;
+  if (input.disabled_projections !== undefined) {
+    if (
+      !Array.isArray(input.disabled_projections) ||
+      input.disabled_projections.some((v) => typeof v !== "string" || v.trim().length === 0)
+    ) {
+      issues.add(
+        "materialized.disabled_projections.invalid",
+        "materialized.disabled_projections",
+        "disabled_projections must be an array of non-empty strings",
+      );
+    } else {
+      const normalized = [...new Set(input.disabled_projections.map((v) => v.trim()))].sort();
+      if (normalized.length > 0) disabledProjections = normalized;
+    }
+  }
   if (!issues.ok) return failure(issues.issues);
   const links: Record<string, MaterializedLinkEntry> = {};
   if (isRecord(input.links)) {
@@ -95,5 +112,6 @@ export function decodeMaterializedJournal(input: unknown): DecodeResult<Material
     applied_at: input.applied_at as string,
     files: input.files as Record<string, { sha256: string }>,
     links,
+    ...(disabledProjections ? { disabled_projections: disabledProjections } : {}),
   });
 }

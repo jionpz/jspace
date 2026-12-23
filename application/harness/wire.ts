@@ -3,7 +3,6 @@ import { mcpServerPath } from "../../adapters/harness/mcp-path.ts";
 import { join } from "node:path";
 import { getCapability, loadCapabilities, wireHarnessNames } from "../../adapters/harness/registry.ts";
 import type { GbrainMcpSurface, HarnessCapability, McpWriter } from "../../adapters/harness/types.ts";
-import { wireGrokSkillsDir } from "../gbrain/grok-wiring.ts";
 import { wireSkillsDir, type WireDeps } from "../gbrain/wiring.ts";
 
 export interface WirePlan { path: string; content: string; }
@@ -131,15 +130,6 @@ function wireClaudeBackend(cap: HarnessCapability, deps: HarnessWireDeps, root: 
   return { ok: true, status: r.status === "already-wired" ? "already-wired" : "wired", skillsDir: r.skillsDir ?? "", plans: [] };
 }
 
-function wireGrokBackend(_cap: HarnessCapability, deps: HarnessWireDeps, root: string, surface: GbrainMcpSurface): WireOutcome {
-  let r: ReturnType<typeof wireGrokSkillsDir>;
-  try {
-    r = wireGrokSkillsDir({ readFile: deps.readFile, writeFile: deps.writeFile, backup: (p) => legacyBackup(deps, p), homedir: deps.homedir, resolveWorkbenchSkillsDir: deps.resolveWorkbenchSkillsDir, ensureResolverFile: deps.ensureResolverFile, dryRun: deps.dryRun }, root, surface);
-  } catch (e) { if (e instanceof BackupFailedError) return { ok: false, status: "backup-failed", reason: e.message }; throw e; }
-  if (!r.ok) return { ok: false, status: r.status === "unsupported-env-shape" ? "invalid-config" : "missing-config", reason: r.reason };
-  return { ok: true, status: r.status, skillsDir: r.skillsDir ?? "", plans: [] };
-}
-
 const PI_EXTENSION_SOURCE = `// JSpace Pi session-start briefing extension (wire marker: jspace context session-start --plain)
 import { spawn } from "node:child_process";
 let pending = "";
@@ -191,7 +181,6 @@ export function wireSessionStart(harness: string, deps: HarnessWireDeps, root: s
 type WireWriter = (cap: HarnessCapability, deps: HarnessWireDeps, root: string, surface: GbrainMcpSurface) => WireOutcome;
 const WIRE_WRITERS: Record<McpWriter, WireWriter> = {
   "existing-server-env-json": wireClaudeBackend,
-  "existing-server-env-toml": wireGrokBackend,
   "merge-json-server": wireMcpListBackend,
   "merge-opencode-local": wireOpencodeBackend,
 };

@@ -7,7 +7,7 @@ import { cronEnabledHarnesses } from "./shared.ts";
 
 /** Harness support health for the ACTIVE harnesses (the cron.json harness values
  *  of this workbench). Active-only by design: a full matrix scan of every
- *  capability (grok/opencode/pi/cursor) would warn "not installed" for harnesses
+ *  capability (opencode/pi/cursor) would warn "not installed" for harnesses
  *  the user never selected — noise, not signal. */
 export function checkHarness(root: string, cron: HarnessCheckDeps): RegistryDiagnostic[] {
   const diags: RegistryDiagnostic[] = [];

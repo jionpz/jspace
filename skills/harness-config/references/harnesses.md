@@ -8,6 +8,6 @@
 | Codex | `~/.codex/AGENTS.md` | 检查同目录 `AGENTS.override.md` 是否遮蔽；只对明确的生效入口做获批的软链，不覆盖 override |
 | Pi | `~/.pi/agent/AGENTS.md` | 软链；自定义 agent 目录不再次拼接 `agent/` |
 | Cursor | manual | 人工核对 User Rules，项目目录规则不能证明全局生效 |
-| Grok Build、OpenCode | unverified | 当前没有可验证的统一入口契约；报告限制，不猜文件位置或写通用 import |
+| OpenCode | unverified | 当前没有可验证的统一入口契约；报告限制，不猜文件位置或写通用 import |
 
 非空个性规则、无法解析的链接或无软链权限均先保留现状。只有宿主明确支持才用导入语法；普通文本中提到一个路径不代表加载。撤销时仅恢复本次变更的指针，不删仍被其他宿主使用的共享源。

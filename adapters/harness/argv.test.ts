@@ -31,9 +31,6 @@ test("per-cron tools override replaces the capability default", () => {
     "Read,Write,Edit,mcp__gbrain__*",
   ]);
   expect(argv.some((a) => /Bash/i.test(a))).toBe(false); // write-only cron: no shell
-  const grok = harnessArgv("grok", "do it", "darwin", "/bin/grok", "Read,Write,Edit");
-  expect(grok).toContain("--allow");
-  expect(grok[grok.length - 1]).toBe("Read,Write,Edit");
 });
 
 test("codex and pi headless argv shapes are stable", () => {
@@ -74,16 +71,8 @@ test("absent model leaves the argv byte-identical to before (no empty flag)", ()
   expect(argv).toEqual(["/usr/bin/claude", "-p", "p", "--output-format", "text", "--allowedTools", "Bash,Read,Write,Edit,mcp__gbrain__*"]);
 });
 
-test("grok headless argv shape (capability-driven flags)", () => {
-  expect(harnessArgv("grok", "do it", "darwin", "/bin/grok")).toEqual([
-    "/bin/grok",
-    "-p",
-    "do it",
-    "--output-format",
-    "json",
-    "--allow",
-    "Bash(*)",
-  ]);
+test("retired grok harness fails loudly", () => {
+  expect(() => harnessArgv("grok", "do it", "darwin", "/bin/grok")).toThrow(/unsupported harness/);
 });
 
 test("opencode headless argv auto-approves tools only for cron", () => {
