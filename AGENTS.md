@@ -1,16 +1,4 @@
-<!-- BEGIN jstack:route -->
-
-## JStack workflow
-
-For code changes, reviews, debugging, or questions about this repository, load its `route` skill first (or read `.jstack/vendor/plugins/flow/skills/route/SKILL.md`), then use the installed `spec` and `pstack` skills directly. If `.jstack/vendor/` is missing, run `jstack hydrate`; without `jstack`, reproduce/inspect tests, make the minimal change, verify checks, and stop at PR-ready.
-
-Skip routing for ordinary conversation or an explicit other workflow entry, while always keeping the repo delivery boundary: verify on the real surface and never merge, enable auto-merge, or push to the default branch unless explicitly named in the current message.
-
-<!-- END jstack:route -->
-
 # JSpace - 工作台开发仓库
-
-首次克隆或新建 worktree 后，先在仓库根运行 `python3 scripts/hydrate-jstack.py`，再加载项目的 `route` 技能。详见 [开发环境](CONTRIBUTING.md#恢复项目工作流)。
 
 ## Core Positioning
 
@@ -28,7 +16,7 @@ Skip routing for ordinary conversation or an explicit other workflow entry, whil
 
 ## Development Workflow
 
-1. 工程任务先走 JStack `route`；改代码前读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+1. 仓库工作流自足；改代码前读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。个人端若已安装 JStack v5，可按需走 `route`；自动交付止步于 `PR-ready`（除非当前消息明确点名，绝不合并、开启 auto-merge 或直推默认分支）。
 2. 模板与技能是唯一生成物来源（改 `templates/` 与 `skills/`，勿反推已生成工作台）。
 3. 改动涉及 `templates/` / `skills/` / `capabilities.yaml` 后必跑 `bun run scripts/gen-assets.ts` 并一并提交 `*.generated.ts` / `manifest.json`（故意删减技能时先跑 `GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts` 再重跑普通模式）。
 4. 已上线分发遵循 schema 兼容与升级路径，不静默破坏用户数据；自建真实工作台升级用 `jspace workspace upgrade`，勿测试性删改 `/Users/jionpz/jspace-work`。
