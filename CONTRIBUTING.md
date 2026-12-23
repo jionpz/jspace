@@ -13,21 +13,9 @@ bun install --frozen-lockfile
 
 ### 恢复项目工作流
 
-首次克隆或新建 worktree 后，在打开 AI 客户端前，从开发仓根目录运行：
+本仓库采用自足工作流（不再维护项目级 `.jstack/` 锁、`scripts/hydrate-jstack.py` 或各端技能投影）。克隆后直接阅读 `AGENTS.md` 与 `docs/ARCHITECTURE.md` 即可开始开发。
 
-```sh
-python3 scripts/hydrate-jstack.py
-```
-
-需要 Git、Bash、Python 3.9+ 以及支持符号链接和执行权限的文件系统。Windows 请在 WSL 的 Linux 文件系统中克隆并运行。脚本每次运行都会从公开的 [JStack 仓库](https://github.com/jionpz/jstack) 拉取固定提交。
-
-脚本按 `.jstack/lock.json` 的 `jstack.commit` 检出对应版本的 JStack，运行 `jstack hydrate --repo .`（冷缓存时从该提交内置的 `plugins/` 构建只读 CAS 缓存并水合 `.jstack/vendor/`），随后用隔离临时 `HOME` 运行 `jstack doctor --repo .` 核验同一缓存与项目接线。各端项目插件的 `LOCK` 均显示 `ok` 且命令退出 0，表示恢复成功。
-
-本仓采用 v4 精选原生入口模式（`entry_mode: full`）：锁为 Claude Code 在 `.claude/skills/`、为 Pi / OMP / Cursor / Codex 在 `.agents/skills/` 下各软链 18 个高信噪比核心技能（`flow`、`pstack`、`spec`），不再安装每轮运行期 Hook 或 Pi/OMP 扩展；其余未常驻技能按需直接读取 `.jstack/vendor/plugins/<plugin>/skills/` 正文。[CI 逐端检查命令](.github/workflows/verify.yml)
-
-从仓库根打开客户端。首次出现项目信任提示时，审阅仓库指令后再确认。用 Pi 做非交互验证时，`pi --approve --mode rpc` 允许本次进程发现项目技能。发送一行 `{"type":"get_commands"}`，响应应列出 `skill:route`。
-
-恢复的 `.jstack/vendor/` 是只读本地副本。JStack 将其加入 Git 公共目录的 `info/exclude`。缓存默认位于 `${XDG_CACHE_HOME:-$HOME/.cache}/jstack/cas`，可通过 `JSTACK_CAS_DIR` 指定空目录复验。若本机安装的 `jstack` 版本与 `.jstack/lock.json` 锁定的提交不同，空缓存下直接运行 `jstack hydrate` 会因树摘要不匹配而拒绝覆盖；请使用上面的 `python3 scripts/hydrate-jstack.py` 按锁恢复。
+如需配合 [JStack v5](https://github.com/jionpz/jstack) 工作流，可按需在个人端安装对应插件（`jstack install --harness <harness>`，默认仅装 `flow`）。未安装个人插件时，直接按本文件与 `AGENTS.md` 的验证门禁推进并止步于 `PR-ready`。
 
 ## 开发验证（提交前）
 
@@ -77,7 +65,7 @@ GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts
 
 ## 工程工作流与任务
 
-恢复完成后，工程任务先调用 JStack `route`，按仓库级 `verify.command` 执行基础验证。
+本仓规则与验证门禁自足，可直接按上节命令完成检查；个人端若已安装 JStack v5，可先调用 `route` 协同推进。
 
 - 公开任务用 GitHub Issues，开发规则见[后端开发约定](docs/agents/conventions/backend/index.md)。
 - 本地临时任务笔记（如有）放在未跟踪目录，不进入版本库。

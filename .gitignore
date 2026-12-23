@@ -40,75 +40,6 @@ Thumbs.db
 .cursor/
 .dsh/
 
-# JStack project entries can be tracked alongside the local harness settings.
-!/.agents/
-/.agents/*
-!/.agents/agents/
-/.agents/agents/*
-!/.agents/agents/comment-sicko.md
-!/.agents/agents/poteto-agent.md
-!/.agents/skills/
-/.agents/skills/*
-!/.agents/skills/archive
-!/.agents/skills/blast-radius
-!/.agents/skills/domain-modeling
-!/.agents/skills/figure-it-out
-!/.agents/skills/grill-with-docs
-!/.agents/skills/grilling
-!/.agents/skills/handoff
-!/.agents/skills/how
-!/.agents/skills/interrogate
-!/.agents/skills/poteto-mode
-!/.agents/skills/route
-!/.agents/skills/setup-matt-pocock-skills
-!/.agents/skills/tdd
-!/.agents/skills/to-spec
-!/.agents/skills/to-tickets
-!/.agents/skills/verify
-!/.agents/skills/wayfinder
-!/.agents/skills/why
-!/.claude/
-/.claude/*
-!/.claude/agents/
-/.claude/agents/*
-!/.claude/agents/comment-sicko.md
-!/.claude/agents/poteto-agent.md
-!/.claude/rules/
-/.claude/rules/*
-!/.claude/rules/jstack-route.md
-!/.claude/skills/
-/.claude/skills/*
-!/.claude/skills/archive
-!/.claude/skills/blast-radius
-!/.claude/skills/domain-modeling
-!/.claude/skills/figure-it-out
-!/.claude/skills/grill-with-docs
-!/.claude/skills/grilling
-!/.claude/skills/handoff
-!/.claude/skills/how
-!/.claude/skills/interrogate
-!/.claude/skills/poteto-mode
-!/.claude/skills/route
-!/.claude/skills/setup-matt-pocock-skills
-!/.claude/skills/tdd
-!/.claude/skills/to-spec
-!/.claude/skills/to-tickets
-!/.claude/skills/verify
-!/.claude/skills/wayfinder
-!/.claude/skills/why
-!/.codex/
-/.codex/*
-!/.codex/agents/
-/.codex/agents/*
-!/.codex/agents/comment-sicko.toml
-!/.codex/agents/poteto-agent.toml
-!/.omp/
-/.omp/*
-!/.omp/agents/
-/.omp/agents/*
-!/.omp/agents/comment-sicko.md
-!/.omp/agents/poteto-agent.md
-
 # But the workbench template ships real assets under harness config dirs —
 # these are seed templates (hooks / plugins) and must be committed, not ignored
 # like the regenerable machine-level config above. A dropped exception here
@@ -131,10 +62,6 @@ Thumbs.db
 .cursor/*
 !.cursor/environment.json
 !.cursor/install.sh
-!/.cursor/agents/
-/.cursor/agents/*
-!/.cursor/agents/comment-sicko.md
-!/.cursor/agents/poteto-agent.md
 
 # Local migration data and legacy journals
 .trellis/tasks/
