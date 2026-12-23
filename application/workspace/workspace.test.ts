@@ -880,7 +880,7 @@ test("rollback restores relink symlink backups (live and dangling) and regular-f
     const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
     workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, managedDeps);
     expect(lstatSync(claudeSkill).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(claudeSkill)).toBe("../../.agents/other-skill");
+    expect(readlinkSync(claudeSkill).replace(/\\/g, "/")).toBe("../../.agents/other-skill");
     expect(readMaterializedJournal(root)?.links[".claude/skills/jspace-use"]).toBeUndefined();
     rmSync(root, { recursive: true, force: true });
   }
@@ -908,7 +908,7 @@ test("rollback restores relink symlink backups (live and dangling) and regular-f
     workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, upgradeDeps);
     const dest = join(root, ".claude", "skills", "jspace-use");
     expect(lstatSync(dest).isSymbolicLink()).toBe(true);
-    expect(readlinkSync(dest)).toBe("../../missing-target");
+    expect(readlinkSync(dest).replace(/\\/g, "/")).toBe("../../missing-target");
     expect(readMaterializedJournal(root)?.links[".claude/skills/jspace-use"]).toBeUndefined();
     rmSync(root, { recursive: true, force: true });
   }

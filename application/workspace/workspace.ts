@@ -137,9 +137,20 @@ function runRollback(root: string, id: string, dryRun: boolean, deps: UpgradeDep
       const dest = join(root, step.rel);
       if (beforeStat.isSymbolicLink()) {
         const target = readlinkSync(before);
+        const targetAbs = resolve(dirname(dest), target);
+        const isDirTarget = safeLstat(targetAbs)?.isDirectory() === true;
         rmSync(dest, { recursive: true, force: true });
         mkdirSync(dirname(dest), { recursive: true });
-        symlinkSync(target, dest);
+        try {
+          if (isDirTarget) symlinkSync(target, dest, "dir");
+          else symlinkSync(target, dest);
+        } catch (err) {
+          if (process.platform === "win32" && isDirTarget) {
+            symlinkSync(targetAbs, dest, "junction");
+          } else {
+            throw err;
+          }
+        }
         dropLinkRels.add(step.rel);
       } else if (beforeStat.isDirectory()) {
         rmSync(dest, { recursive: true, force: true });
