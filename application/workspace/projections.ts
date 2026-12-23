@@ -150,7 +150,7 @@ export function applyProjectionLinks(root: string, opts: ProjectionPlanOptions):
       if (opts.backupDir && existsSync(entryAbs)) {
         const bak = join(opts.backupDir, "before", op.rel);
         mkdirSync(dirname(bak), { recursive: true });
-        cpSync(entryAbs, bak, { recursive: true });
+        cpSync(entryAbs, bak, { recursive: true, verbatimSymlinks: true });
         backedUpRels.push(op.rel);
       }
       rmSync(entryAbs, { recursive: true, force: true });
@@ -171,7 +171,7 @@ export function applyProjectionLinks(root: string, opts: ProjectionPlanOptions):
             const rel = `${proj}/${name}`;
             const bak = join(opts.backupDir, "before", rel);
             mkdirSync(dirname(bak), { recursive: true });
-            cpSync(p, bak, { recursive: true });
+            cpSync(p, bak, { recursive: true, verbatimSymlinks: true });
             backedUpRels.push(rel);
           }
           rmSync(p, { recursive: true, force: true });

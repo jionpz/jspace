@@ -82,8 +82,22 @@ test("real CLI reads only its approved repository across the four hosts, never a
     }
     expect(readFileSync(trace, "utf8").trim().split("\n")).toEqual(expected);
     expect(existsSync(join(meta, "state", "briefing.json"))).toBe(false);
-  } finally { rmSync(base, { recursive: true, force: true }); }
+  } finally { rmTreeWithRetry(base); }
 }, 15_000);
+
+function rmTreeWithRetry(dir: string): void {
+  const waitBuf = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code;
+      if (attempt >= 15 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw e;
+      Atomics.wait(waitBuf, 0, 0, 100);
+    }
+  }
+}
 
 test("real CLI in an unrelated repository or CI emits no private context on every platform", () => {
   const base = mkdtempSync(join(tmpdir(), "jspace-external-skip-"));
@@ -100,5 +114,5 @@ test("real CLI in an unrelated repository or CI emits no private context on ever
       expect(out.stdout.toString()).toBe("");
       expect(out.stderr.toString()).toBe("");
     }
-  } finally { rmSync(base, { recursive: true, force: true }); }
+  } finally { rmTreeWithRetry(base); }
 });

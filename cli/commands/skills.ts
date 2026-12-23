@@ -113,7 +113,7 @@ export function installHandler(
 const installSpec: CommandSpec = {
   name: "install",
   summary: "materialize machine-global skills into ~/.agents/skills/ and prune workbench skills from it",
-  features: { dryRun: true },
+  features: { dir: true, dryRun: true },
   options: [
     { name: "--refresh", dest: "refresh", takesValue: false, help: "refresh changed machine-global files (hash-compare; default: fill gaps only, preserve local edits)" },
   ],

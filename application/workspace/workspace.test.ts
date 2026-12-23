@@ -8,6 +8,7 @@
 // G7); the new-name rels they pair with are `jspace-use`.
 import { expect, test } from "bun:test";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -16,10 +17,11 @@ import {
   readlinkSync,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { initWorkbench } from "./init.ts";
 import { workspaceDiff, workspaceUpgrade } from "./workspace.ts";
 import { readMarker, writeBytesAtomic } from "../../adapters/fs/workbench-state.ts";
@@ -675,4 +677,273 @@ test("dry-run excludes stale & unaccepted conflicts from actionable item count, 
   expect(lstatSync(divergentDir).isSymbolicLink()).toBe(false);
   expect(readFileSync(join(divergentDir, "SKILL.md"), "utf-8")).toBe("user custom skill copy\n");
   rmSync(root, { recursive: true, force: true });
+});
+
+test("retired file upgrade -> rollback -> re-upgrade removes retired file cleanly with zero orphan", () => {
+  const root = tmp();
+  initWorkbench(root, false, initDeps);
+  const retiredRel = ".grok/hooks/jspace.json";
+  const retiredContent = '{"hooks":{}}\n';
+  mkdirSync(join(root, ".grok", "hooks"), { recursive: true });
+  writeFileSync(join(root, retiredRel), retiredContent, "utf-8");
+  const curJournal = readMaterializedJournal(root)!;
+  writeBytesAtomic(
+    join(root, ".jspace", "state", "materialized.json"),
+    JSON.stringify({
+      ...curJournal,
+      asset_version: "2.3.1",
+      files: { ...curJournal.files, [retiredRel]: { sha256: sha256Of(retiredContent) } },
+    }, null, 2) + "\n",
+  );
+
+  // Forward upgrade removes the retired file and prunes empty .grok parents.
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(existsSync(join(root, ".grok"))).toBe(false);
+  expect(readMaterializedJournal(root)?.files[retiredRel]).toBeUndefined();
+
+  // Rollback restores both the file on disk AND its recorded baseline hash.
+  const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+  workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(readFileSync(join(root, retiredRel), "utf-8")).toBe(retiredContent);
+  expect(readMaterializedJournal(root)?.files[retiredRel]?.sha256).toBe(sha256Of(retiredContent));
+
+  // Re-upgrade removes the retired file cleanly with zero orphan left behind.
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(existsSync(join(root, ".grok"))).toBe(false);
+  expect(readMaterializedJournal(root)?.files[retiredRel]).toBeUndefined();
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("rollback restores backed-up retired projection dir after parent prune and drops stale link on divergent dir rollback", () => {
+  const root = tmp();
+  initWorkbench(root, false, initDeps);
+  // Seed a physical copy matching SSOT under retired .grok/skills/jspace-use
+  const ssotSkill = join(root, ".jspace", "skills", "jspace-use");
+  const grokSkill = join(root, ".grok", "skills", "jspace-use");
+  cpSync(ssotSkill, grokSkill, { recursive: true });
+  // Seed a divergent physical copy under active .claude/skills/jspace-use
+  const claudeSkill = join(root, ".claude", "skills", "jspace-use");
+  rmSync(claudeSkill, { recursive: true, force: true });
+  mkdirSync(claudeSkill, { recursive: true });
+  writeFileSync(join(claudeSkill, "SKILL.md"), "user custom skill copy\n");
+  // Trigger a managed upgrade so a journal is created alongside projection pruning.
+  writeFileSync(join(root, ".gitignore"), "old", "utf-8");
+  const fullUpgradeDeps: UpgradeDeps = {
+    ...upgradeDeps,
+    manifest: {
+      ...upgradeDeps.manifest,
+      bundle_version: "2.5.0",
+      files: upgradeDeps.manifest.files.map((f) =>
+        f.path === "templates/workbench/.gitignore"
+          ? { ...f, sha256: sha256Of("new"), ownership: "managed" as const }
+          : f,
+      ),
+    },
+    assets: { ...upgradeDeps.assets, "templates/workbench/.gitignore": "new" },
+  };
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: true }, fullUpgradeDeps);
+  expect(existsSync(join(root, ".grok"))).toBe(false);
+  expect(lstatSync(claudeSkill).isSymbolicLink()).toBe(true);
+  expect(readMaterializedJournal(root)?.links[".claude/skills/jspace-use"]).toBeDefined();
+
+  const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+  workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, fullUpgradeDeps);
+  // Restored .grok/skills/jspace-use even though parent .grok/skills and .grok were pruned.
+  expect(existsSync(join(grokSkill, "SKILL.md"))).toBe(true);
+  // Divergent .claude/skills/jspace-use restored as directory AND stale link entry dropped.
+  expect(lstatSync(claudeSkill).isSymbolicLink()).toBe(false);
+  expect(readFileSync(join(claudeSkill, "SKILL.md"), "utf-8")).toBe("user custom skill copy\n");
+  expect(readMaterializedJournal(root)?.links[".claude/skills/jspace-use"]).toBeUndefined();
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("rollback of create action prunes newly-created empty parent directories", () => {
+  const root = tmp();
+  markerOnlyWorkbench(root, "1.0.0");
+  const v2Deps = syntheticDeps([
+    { path: "templates/workbench/.custom-harness/hooks/jspace.json", content: "{}\n", ownership: "seed" },
+  ], "2.0.0");
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, v2Deps);
+  expect(existsSync(join(root, ".custom-harness", "hooks", "jspace.json"))).toBe(true);
+
+  const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+  workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, v2Deps);
+  expect(existsSync(join(root, ".custom-harness", "hooks", "jspace.json"))).toBe(false);
+  expect(existsSync(join(root, ".custom-harness", "hooks"))).toBe(false);
+  expect(existsSync(join(root, ".custom-harness"))).toBe(false);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("no-op workspace upgrade converges stale template_version and asset_version without creating a journal", () => {
+  const root = tmp();
+  initWorkbench(root, false, initDeps);
+  const markerPath = join(root, ".jspace", "marker.json");
+  const m = readMarker(root);
+  expect(m.status).toBe("ok");
+  if (m.status === "ok") {
+    writeBytesAtomic(markerPath, JSON.stringify({ ...m.value, template_version: "2.3.1-2-g6cc4b2c" }, null, 2) + "\n");
+  }
+  const j = readMaterializedJournal(root)!;
+  writeBytesAtomic(
+    join(root, ".jspace", "state", "materialized.json"),
+    JSON.stringify({ ...j, asset_version: "2.3.1-2-g6cc4b2c" }, null, 2) + "\n",
+  );
+
+  // --dry-run must remain strictly read-only.
+  workspaceUpgrade(root, { dryRun: true, acceptConflicts: false }, upgradeDeps);
+  const afterDry = readMarker(root);
+  expect(afterDry.status === "ok" && afterDry.value.template_version).toBe("2.3.1-2-g6cc4b2c");
+  expect(readMaterializedJournal(root)?.asset_version).toBe("2.3.1-2-g6cc4b2c");
+
+  // Divergent projection dir warning blocks bumping template_version.
+  const divergentDir = join(root, ".claude", "skills", "jspace-use");
+  rmSync(divergentDir, { recursive: true, force: true });
+  mkdirSync(divergentDir, { recursive: true });
+  writeFileSync(join(divergentDir, "SKILL.md"), "user custom skill copy\n");
+  const blocked = workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(blocked.warnings?.length).toBeGreaterThan(0);
+  const afterWarn = readMarker(root);
+  expect(afterWarn.status === "ok" && afterWarn.value.template_version).toBe("2.3.1-2-g6cc4b2c");
+  expect(readMaterializedJournal(root)?.asset_version).toBe("2.3.1-2-g6cc4b2c");
+
+  // Retired projection custom-file warning also blocks both template_version and asset_version bumps.
+  rmSync(divergentDir, { recursive: true, force: true });
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  const mReset = readMarker(root);
+  if (mReset.status === "ok") {
+    writeBytesAtomic(markerPath, JSON.stringify({ ...mReset.value, template_version: "2.3.1-2-g6cc4b2c" }, null, 2) + "\n");
+  }
+  const jReset = readMaterializedJournal(root)!;
+  writeBytesAtomic(
+    join(root, ".jspace", "state", "materialized.json"),
+    JSON.stringify({ ...jReset, asset_version: "2.3.1-2-g6cc4b2c" }, null, 2) + "\n",
+  );
+  mkdirSync(join(root, ".grok", "skills", "custom-user"), { recursive: true });
+  writeFileSync(join(root, ".grok", "skills", "custom-user", "SKILL.md"), "user custom\n");
+  const blockedRetired = workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(blockedRetired.warnings?.length).toBeGreaterThan(0);
+  const afterRetiredWarn = readMarker(root);
+  expect(afterRetiredWarn.status === "ok" && afterRetiredWarn.value.template_version).toBe("2.3.1-2-g6cc4b2c");
+  expect(readMaterializedJournal(root)?.asset_version).toBe("2.3.1-2-g6cc4b2c");
+  rmSync(join(root, ".grok"), { recursive: true, force: true });
+
+  // Restore clean projection symlink -> no-op upgrade converges both versions with zero upgrade journal.
+  rmSync(divergentDir, { recursive: true, force: true });
+  workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  const mRestored = readMarker(root);
+  if (mRestored.status === "ok") {
+    writeBytesAtomic(markerPath, JSON.stringify({ ...mRestored.value, template_version: "2.3.1-2-g6cc4b2c" }, null, 2) + "\n");
+  }
+  const j2 = readMaterializedJournal(root)!;
+  writeBytesAtomic(
+    join(root, ".jspace", "state", "materialized.json"),
+    JSON.stringify({ ...j2, asset_version: "2.3.1-2-g6cc4b2c" }, null, 2) + "\n",
+  );
+  const upDir = join(root, ".jspace", "state", "upgrades");
+  const beforeUpgrades = existsSync(upDir) ? readdirSync(upDir).length : 0;
+
+  const res = workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+  expect(res.lines.some((l) => l.includes("up to date"))).toBe(true);
+  const afterOk = readMarker(root);
+  expect(afterOk.status === "ok" && afterOk.value.template_version).toBe(BUNDLE_MANIFEST.bundle_version);
+  expect(readMaterializedJournal(root)?.asset_version).toBe(BUNDLE_MANIFEST.bundle_version);
+  expect(existsSync(upDir) ? readdirSync(upDir).length : 0).toBe(beforeUpgrades);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("rollback restores relink symlink backups (live and dangling) and regular-file projection remnants cleanly", () => {
+  // 1. Live symlink backup (relink)
+  {
+    const root = tmp();
+    initWorkbench(root, false, initDeps);
+    const otherTarget = join(root, ".agents", "other-skill");
+    mkdirSync(otherTarget, { recursive: true });
+    writeFileSync(join(otherTarget, "SKILL.md"), "other\n");
+    const claudeSkill = join(root, ".claude", "skills", "jspace-use");
+    rmSync(claudeSkill, { recursive: true, force: true });
+    symlinkSync("../../.agents/other-skill", claudeSkill);
+    writeFileSync(join(root, ".gitignore"), "old", "utf-8");
+    const managedDeps: UpgradeDeps = {
+      ...upgradeDeps,
+      manifest: {
+        ...upgradeDeps.manifest,
+        bundle_version: "2.5.0",
+        files: upgradeDeps.manifest.files.map((f) =>
+          f.path === "templates/workbench/.gitignore"
+            ? { ...f, sha256: sha256Of("new"), ownership: "managed" as const }
+            : f,
+        ),
+      },
+      assets: { ...upgradeDeps.assets, "templates/workbench/.gitignore": "new" },
+    };
+    workspaceUpgrade(root, { dryRun: false, acceptConflicts: true }, managedDeps);
+    const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+    workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, managedDeps);
+    expect(lstatSync(claudeSkill).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(claudeSkill)).toBe("../../.agents/other-skill");
+    expect(readMaterializedJournal(root)?.links[".claude/skills/jspace-use"]).toBeUndefined();
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // 2. Dangling symlink backup inside upgrades/<id>/before/
+  {
+    const root = tmp();
+    initWorkbench(root, false, initDeps);
+    const id = "22222222-3333-4444-8555-666666666666";
+    const upDir = join(root, ".jspace", "state", "upgrades", id);
+    const bak = join(upDir, "before", ".claude", "skills", "jspace-use");
+    mkdirSync(dirname(bak), { recursive: true });
+    symlinkSync("../../missing-target", bak);
+    writeFileSync(
+      join(upDir, "journal.json"),
+      JSON.stringify({
+        schema_version: 1,
+        id,
+        from_version: "2.3.1",
+        to_version: "2.4.0",
+        status: "applied",
+        plan: [{ action: "remove", rel: ".claude/skills/jspace-use" }],
+      }, null, 2) + "\n",
+    );
+    workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, upgradeDeps);
+    const dest = join(root, ".claude", "skills", "jspace-use");
+    expect(lstatSync(dest).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(dest)).toBe("../../missing-target");
+    expect(readMaterializedJournal(root)?.links[".claude/skills/jspace-use"]).toBeUndefined();
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // 3. Regular-file projection remnant (replace-remnant): restored as file, NOT recorded in journal.files, dropped from journal.links
+  {
+    const root = tmp();
+    initWorkbench(root, false, initDeps);
+    const claudeSkill = join(root, ".claude", "skills", "jspace-use");
+    rmSync(claudeSkill, { recursive: true, force: true });
+    writeFileSync(claudeSkill, "stray file\n");
+    writeFileSync(join(root, ".gitignore"), "old", "utf-8");
+    const managedDeps: UpgradeDeps = {
+      ...upgradeDeps,
+      manifest: {
+        ...upgradeDeps.manifest,
+        bundle_version: "2.5.0",
+        files: upgradeDeps.manifest.files.map((f) =>
+          f.path === "templates/workbench/.gitignore"
+            ? { ...f, sha256: sha256Of("new"), ownership: "managed" as const }
+            : f,
+        ),
+      },
+      assets: { ...upgradeDeps.assets, "templates/workbench/.gitignore": "new" },
+    };
+    workspaceUpgrade(root, { dryRun: false, acceptConflicts: true }, managedDeps);
+    const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+    workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, managedDeps);
+    expect(lstatSync(claudeSkill).isFile()).toBe(true);
+    expect(readFileSync(claudeSkill, "utf-8")).toBe("stray file\n");
+    expect(readMaterializedJournal(root)?.files[".claude/skills/jspace-use"]).toBeUndefined();
+    expect(readMaterializedJournal(root)?.links[".claude/skills/jspace-use"]).toBeUndefined();
+    const dryNext = workspaceUpgrade(root, { dryRun: true, acceptConflicts: false }, upgradeDeps);
+    expect(dryNext.lines.some((l) => l.includes("[remove] .claude/skills/jspace-use"))).toBe(false);
+    expect(dryNext.lines.some((l) => l.includes("[replace-remnant] .claude/skills/jspace-use"))).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
