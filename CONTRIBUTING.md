@@ -15,7 +15,7 @@ bun install --frozen-lockfile
 
 本仓库采用自足工作流（不再维护项目级 `.jstack/` 锁、`scripts/hydrate-jstack.py` 或各端技能投影）。克隆后直接阅读 `AGENTS.md` 与 `docs/ARCHITECTURE.md` 即可开始开发。
 
-如需配合 [JStack v5](https://github.com/jionpz/jstack) 工作流，可在其克隆目录按需为个人端安装对应插件（`./jstack install --harness <harness>`，默认仅装 `flow`；勿直接运行裸 `jstack`，以免命中 macOS/JDK 自带的 `/usr/bin/jstack`）。未安装个人插件时，直接按本文件与 `AGENTS.md` 的验证门禁推进并止步于 `PR-ready`。
+如需配合 [JStack v6](https://github.com/jionpz/jstack) 工作流，可在其克隆目录按需为个人端安装（`./jstack install --harness <claude-code|codex|pi|omp|cursor|opencode>` 或 `./jstack install --harness generic --dest <dir>`，日常同步用 `./jstack update`，体检用 `./jstack doctor`；勿直接运行裸 `jstack`，以免命中 macOS/JDK 自带的 `/usr/bin/jstack`；若从 v5 升级，请先在旧版 v5 克隆目录卸载 `flow,spec,pstack` 插件）。未安装个人插件时，直接按本文件与 `AGENTS.md` 的验证门禁推进并止步于 `PR-ready`。
 
 ## 开发验证（提交前）
 
@@ -48,6 +48,7 @@ bun run scripts/gen-assets.ts
 - `cli/manifest.generated.ts`
 - `cli/manifest.json`
 - `cli/skills.generated.ts`
+- `cli/global-skills.generated.ts`
 - `adapters/harness/capabilities.generated.ts`
 - `templates/workbench/AGENTS.md`（受管块由 gen-assets 渲染）
 
@@ -65,9 +66,9 @@ GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts
 
 ## 工程工作流与任务
 
-本仓规则与验证门禁自足，可直接按上节命令完成检查；个人端若已安装 JStack v5，可先调用 `route` 协同推进。
+本仓规则与验证门禁自足，可直接按上节命令完成检查；个人端若已安装 JStack v6，可先按 `route` 与同目录 `here.md` 加载对应 `pstack` / `matt` 方法文件协同推进，并可在目标业务仓库目录下运行 `<jstack-clone>/jstack stats` 查看只读周度返工与复核统计。
 
-- 公开任务用 GitHub Issues，开发规则见[后端开发约定](docs/agents/conventions/backend/index.md)。
+- 公开任务用 GitHub Issues，开发规则见[架构与分层约束](docs/ARCHITECTURE.md)。
 - 本地临时任务笔记（如有）放在未跟踪目录，不进入版本库。
 
 请勿把个人任务笔记或机器路径提交进仓库。
@@ -80,8 +81,8 @@ GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts
 
 ## Pull Request
 
-1. Fork 或分支开发，保持 `bunx tsc --noEmit` 与 `bun test` 绿。
-2. PR 描述说明动机、范围与验证方式。
+1. Fork 或分支开发，保持 `bunx tsc --noEmit`、`bun test` 与 `bun run scripts/verify-assets.ts` 绿。
+2. PR 描述说明动机、范围与验证方式，并按 `AGENTS.md` 单列 `验证版本：<40位SHA>` 与 `复核：<几> 轮，<结论>，<复核方>`（自验写 `复核：direct`）。
 3. 涉及用户可见行为或 schema 变更时，在 PR 中注明升级/迁移影响。
 
 ## License

@@ -22,7 +22,7 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "skills/jspace-use/references/governance.md", sha256: "a735398bfa016999869a49a59f6b4f50f87c596ad77b6b0ea255a8aed8c5be6e", ownership: "seed" },
   { path: "skills/jspace-use/references/harnesses.md", sha256: "8c59315d84052766694e68f37d05622ac870e1572a37d2d88a5829ee23704adb", ownership: "seed" },
   { path: "skills/jspace-use/references/headless-ops.md", sha256: "ce38a824a59eb49208a3eca3622addfa3650de8e818eaf78cb4739cb093e98d4", ownership: "seed" },
-  { path: "skills/jspace-use/references/jstack-bridge.md", sha256: "4b3ea6b60fc9608a4bf6acb955b51e312c41869a3be60bc45c7f2a46d244949a", ownership: "seed" },
+  { path: "skills/jspace-use/references/jstack-bridge.md", sha256: "7f2267e56a25b333280f412592cd7a3cafad1eff801506735a44b1e0747f2db3", ownership: "seed" },
   { path: "skills/jspace-use/references/registry.md", sha256: "3039d2c48461197492c302e13f56ecfcee334da92718700c4ad79564dac83d6d", ownership: "seed" },
   { path: "skills/jspace-use/references/usage-mileage-ledger-template.md", sha256: "8d50b9fe17e859a196a622265ef8ccc8f23d218d80dd08a823121e25008a27fb", ownership: "seed" },
   { path: "skills/jspace-use/references/usage-mileage.md", sha256: "5129ebf0aa251f2518cd89cf0cdd2342793b9f0190764389066e95c4a84f9d9c", ownership: "seed" },
