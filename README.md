@@ -66,4 +66,4 @@ jspace doctor --dir ~/jworkspace
 bunx tsc --noEmit && bun test && bun run scripts/verify-assets.ts && bun run build
 ```
 
-- 工程任务遵循 [AGENTS.md](./AGENTS.md) 与 [CONTRIBUTING.md](./CONTRIBUTING.md)（可选配合个人安装的 JStack 插件），安全与授权见 [SECURITY.md](./SECURITY.md)、[LICENSE](./LICENSE)。
+- 工程任务遵循 [AGENTS.md](./AGENTS.md) 与 [CONTRIBUTING.md](./CONTRIBUTING.md)（可选配合个人安装的 JStack v6 工作流插件），安全与授权见 [SECURITY.md](./SECURITY.md)、[LICENSE](./LICENSE)。

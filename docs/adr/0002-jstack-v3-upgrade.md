@@ -1,6 +1,6 @@
 # 升级开发仓 JStack 工作流至 v3.0.2（最小入口与单提交水合）
 
-> 状态：已被 JStack v5 自足仓库与个人按需插件模式取代（本仓不再维护 `.jstack/` 锁或 `scripts/hydrate-jstack.py`）。
+> 状态：已被 JStack v5+（现行 v6）自足仓库与个人端插件工作流取代（本仓不再维护 `.jstack/` 锁或 `scripts/hydrate-jstack.py`）。
 
 将本仓锁定的 JStack 从 `0.1.0`（`2c46438`）升级至 `v3.0.2`（`d7db23c`）。`v3.0.2` 已内置 `jstack hydrate`、`jstack doctor` 与构建好的 `plugins/` 产物，因此退役 [ADR-0001](./0001-jstack-workflow-delivery.md) 中的双提交 `CAS_TOOL` + `migrate-cas` 过渡桥接，由 `scripts/hydrate-jstack.py` 直接检出 `.jstack/lock.json` 锁定的单一提交完成冷缓存构建、只读水合与隔离体检。
 

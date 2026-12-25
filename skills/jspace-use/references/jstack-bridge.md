@@ -1,6 +1,6 @@
 # JSpace ↔ JStack — optional engineering bridge
 
-This reference describes a handoff, not an installer or an eighth default skill. Each target Git repository owns its self-contained `AGENTS.md`, tracker, and tests; developers may optionally install personal JStack plugins in their own harness.
+This reference describes a handoff, not an installer or an eighth default skill. Each target Git repository owns its self-contained `AGENTS.md`, tracker, and tests; developers may optionally install personal JStack v6 plugins in their own harness.
 
 ## When to use
 
@@ -10,7 +10,7 @@ Use for implementation, refactoring, repository CI repair, code reviews and othe
 
 1. Resolve the domain and resource in the workbench `.jspace/hub.json`; resolve its machine-local primary path using `.jspace/local.json`. Read the domain's README and the target repository's `AGENTS.md` before editing.
 2. Follow the repository's self-contained engineering rules and checks. Never install or run the engineering workflow in the workbench root.
-3. If personal JStack plugins (`flow` / `spec` / `pstack`) are installed in the user's harness, follow the `route` skill and its prescribed stages. Otherwise work directly from the repository's `AGENTS.md`, tracker, and tests and stop at `PR-ready` without fetching or installing a fallback globally.
+3. If personal JStack v6 plugins (`jstack` / `pstack` / `matt`) are installed in the user's harness, load `route` (`SKILL.md` → sibling `here.md` → the matching `<pstack>` or `<matt>` upstream method file) and follow its verification and delivery stages. Otherwise work directly from the repository's `AGENTS.md`, tracker, and tests and stop at `PR-ready` without fetching or installing a fallback globally.
 4. Use repository tracker and tests as sources of truth; report gate evidence, failures and review status. A skill being installed is not proof that runtime hooks enforced every gate.
-5. Return concrete artifacts (changes, test commands/results, branch, PR and CI evidence) to the workbench context. Do not merge or deploy unless the user explicitly authorized it.
-6. For lasting memory, use JSpace's `memory-writeback` as the **sole authoritative gbrain writer**. JStack's archive/review may propose facts and pointers; do not write a second independent set of memory pages.
+5. Return concrete artifacts (changes, test commands/results, verified commit SHA, review verdict, branch, PR and CI evidence) to the workbench context. Do not merge, enable auto-merge, push to the default branch, or deploy unless the user explicitly authorized it (or pre-authorized low-risk `self_merge` in their personal `here.md` within the repository's safety bounds).
+6. Keep repository-scoped terms, ADRs, and domain or UI rules that code and tests cannot answer inside the target repository per its workflow; for workbench-wide lasting memory, use JSpace's `memory-writeback` as the **sole authoritative gbrain writer** and do not write a second independent set of memory pages.
