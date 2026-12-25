@@ -34,6 +34,7 @@ import { JSPACE_BLOCK_START } from "./agents-block.ts";
 import { sha256Of } from "./manifest.ts";
 import { mutationLockPath } from "../lock.ts";
 import { readMaterializedJournal } from "./journal.ts";
+import { pruneSkillProjections } from "./skill-maintenance.ts";
 import type { UpgradeDeps } from "./workspace.ts";
 
 const initDeps = {
@@ -944,6 +945,150 @@ test("rollback restores relink symlink backups (live and dangling) and regular-f
     const dryNext = workspaceUpgrade(root, { dryRun: true, acceptConflicts: false }, upgradeDeps);
     expect(dryNext.lines.some((l) => l.includes("[remove] .claude/skills/jspace-use"))).toBe(false);
     expect(dryNext.lines.some((l) => l.includes("[replace-remnant] .claude/skills/jspace-use"))).toBe(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const HISTORICAL_JSTACK_BRIDGE = `---
+name: jspace-jstack
+description: "Work inside a registered software Git repository using its self-contained AGENTS.md and optional personal JStack plugins. Do not run full JStack in the JSpace workbench root."
+---
+
+# JSpace ↔ JStack — optional engineering bridge
+
+This reference describes a handoff, not an installer or an eighth default skill. Each target Git repository owns its self-contained \`AGENTS.md\`, tracker, and tests; developers may optionally install personal JStack plugins in their own harness.
+
+## When to use
+
+Use for implementation, refactoring, repository CI repair, code reviews and other software engineering tasks in a Git repository registered as a JSpace resource. Do not invoke JStack for unrelated research, inbox processing, reports, or asset filing.
+
+## Routing and safety
+
+1. Resolve the domain and resource in the workbench \`.jspace/hub.json\`; resolve its machine-local primary path using \`.jspace/local.json\`. Read the domain's README and the target repository's \`AGENTS.md\` before editing.
+2. Follow the repository's self-contained engineering rules and checks. Never install or run the engineering workflow in the workbench root.
+3. If personal JStack plugins (\`flow\` / \`spec\` / \`pstack\`) are installed in the user's harness, follow the \`route\` skill and its prescribed stages. Otherwise work directly from the repository's \`AGENTS.md\`, tracker, and tests and stop at \`PR-ready\` without fetching or installing a fallback globally.
+4. Use repository tracker and tests as sources of truth; report gate evidence, failures and review status. A skill being installed is not proof that runtime hooks enforced every gate.
+5. Return concrete artifacts (changes, test commands/results, branch, PR and CI evidence) to the workbench context. Do not merge or deploy unless the user explicitly authorized it.
+6. For lasting memory, use JSpace's \`memory-writeback\` as the **sole authoritative gbrain writer**. JStack's archive/review may propose facts and pointers; do not write a second independent set of memory pages.
+`;
+
+test("fresh init omits .jspace/integrations.json; upgrade preserves existing user file and retires legacy jspace-jstack bridge", () => {
+  expect(sha256Of(HISTORICAL_JSTACK_BRIDGE)).toBe(
+    "64bad4ee31165369f9e688c777c1fb24f8ade112d4f2e9b57c82288230d317f9",
+  );
+
+  // 1. Fresh init no longer emits .jspace/integrations.json
+  {
+    const root = tmp();
+    initWorkbench(root, false, initDeps);
+    expect(existsSync(join(root, ".jspace", "integrations.json"))).toBe(false);
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // 2. Existing .jspace/integrations.json (both unmodified and modified) is preserved byte-for-byte on upgrade
+  const defaultIntegrations =
+    JSON.stringify({ schema_version: 1, integrations: { jstack: { enabled: false } } }, null, 2) + "\n";
+  const modifiedIntegrations =
+    JSON.stringify({ schema_version: 1, integrations: { jstack: { enabled: true } } }, null, 2) + "\n";
+  for (const content of [defaultIntegrations, modifiedIntegrations]) {
+    const root = tmp();
+    initWorkbench(root, false, initDeps);
+    const integrationsPath = join(root, ".jspace", "integrations.json");
+    writeBytesAtomic(integrationsPath, content);
+    const prior = readMaterializedJournal(root)!;
+    writeBytesAtomic(
+      join(root, ".jspace", "state", "materialized.json"),
+      JSON.stringify(
+        {
+          ...prior,
+          files: {
+            ...prior.files,
+            ".jspace/integrations.json": { sha256: sha256Of(defaultIntegrations) },
+          },
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    const dry = workspaceUpgrade(root, { dryRun: true, acceptConflicts: false }, upgradeDeps);
+    expect(dry.lines.some((l) => l.includes("integrations.json"))).toBe(false);
+    workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+    expect(existsSync(integrationsPath)).toBe(true);
+    expect(readFileSync(integrationsPath, "utf-8")).toBe(content);
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // 3. Unmodified legacy .jspace/skills/jspace-jstack + projection symlinks: pruned on dry-run/upgrade and restored on rollback
+  {
+    const root = tmp();
+    initWorkbench(root, false, initDeps);
+    const ssotDir = join(root, ".jspace", "skills", "jspace-jstack");
+    const agentsLink = join(root, ".agents", "skills", "jspace-jstack");
+    const claudeLink = join(root, ".claude", "skills", "jspace-jstack");
+    mkdirSync(ssotDir, { recursive: true });
+    writeFileSync(join(ssotDir, "SKILL.md"), HISTORICAL_JSTACK_BRIDGE, "utf-8");
+    symlinkSync("../../.jspace/skills/jspace-jstack", agentsLink, "dir");
+    symlinkSync("../../.jspace/skills/jspace-jstack", claudeLink, "dir");
+
+    const officialSkillNames = [
+      "jspace-use",
+      "asset-ingest",
+      "memory-recall",
+      "memory-writeback",
+      "weekly-review",
+    ];
+    const pruneDry = pruneSkillProjections(root, { officialSkillNames, dryRun: true });
+    expect(pruneDry.removedEntries).toContain(".jspace/skills/jspace-jstack");
+    expect(pruneDry.removedDangling).toContain(".agents/skills/jspace-jstack");
+    expect(pruneDry.removedDangling).toContain(".claude/skills/jspace-jstack");
+    expect(existsSync(ssotDir)).toBe(true);
+    expect(lstatSync(agentsLink).isSymbolicLink()).toBe(true);
+    expect(lstatSync(claudeLink).isSymbolicLink()).toBe(true);
+
+    const upDry = workspaceUpgrade(root, { dryRun: true, acceptConflicts: false }, upgradeDeps);
+    expect(upDry.lines.some((l) => l.includes("[remove-retired] .jspace/skills/jspace-jstack"))).toBe(true);
+    expect(upDry.lines.some((l) => l.includes("[remove-dangling] .agents/skills/jspace-jstack"))).toBe(true);
+    expect(upDry.lines.some((l) => l.includes("[remove-dangling] .claude/skills/jspace-jstack"))).toBe(true);
+    expect(existsSync(ssotDir)).toBe(true);
+
+    workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+    expect(existsSync(ssotDir)).toBe(false);
+    expect(() => lstatSync(agentsLink)).toThrow();
+    expect(() => lstatSync(claudeLink)).toThrow();
+
+    const id = readdirSync(join(root, ".jspace", "state", "upgrades"))[0]!;
+    workspaceUpgrade(root, { rollbackId: id, dryRun: false, acceptConflicts: false }, upgradeDeps);
+    expect(readFileSync(join(ssotDir, "SKILL.md"), "utf-8")).toBe(HISTORICAL_JSTACK_BRIDGE);
+    expect(lstatSync(agentsLink).isSymbolicLink()).toBe(true);
+    expect(lstatSync(claudeLink).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(agentsLink).replace(/\\/g, "/")).toBe("../../.jspace/skills/jspace-jstack");
+    expect(readlinkSync(claudeLink).replace(/\\/g, "/")).toBe("../../.jspace/skills/jspace-jstack");
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // 4. User-modified .jspace/skills/jspace-jstack/SKILL.md is preserved untouched with warning
+  {
+    const root = tmp();
+    initWorkbench(root, false, initDeps);
+    const ssotDir = join(root, ".jspace", "skills", "jspace-jstack");
+    mkdirSync(ssotDir, { recursive: true });
+    const customBody = "# custom local bridge\n";
+    writeFileSync(join(ssotDir, "SKILL.md"), customBody, "utf-8");
+
+    const officialSkillNames = [
+      "jspace-use",
+      "asset-ingest",
+      "memory-recall",
+      "memory-writeback",
+      "weekly-review",
+    ];
+    const pruneDry = pruneSkillProjections(root, { officialSkillNames, dryRun: true });
+    expect(pruneDry.removedEntries).not.toContain(".jspace/skills/jspace-jstack");
+    expect(pruneDry.preserved.some((p) => p.rel === ".jspace/skills/jspace-jstack")).toBe(true);
+
+    const up = workspaceUpgrade(root, { dryRun: false, acceptConflicts: false }, upgradeDeps);
+    expect(up.warnings?.some((w) => w.includes(".jspace/skills/jspace-jstack"))).toBe(true);
+    expect(readFileSync(join(ssotDir, "SKILL.md"), "utf-8")).toBe(customBody);
     rmSync(root, { recursive: true, force: true });
   }
 });

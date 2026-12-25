@@ -249,3 +249,33 @@ test("recorded but no longer in bundle and missing on disk -> stale (nothing to 
   );
   expect(entries.some((e) => e.rel === "old-file.md" && e.action === "stale")).toBe(true);
 });
+
+test("retired user-tier .jspace/integrations.json -> skip (preserved) when present, omitted when deleted", () => {
+  const base = JSON.stringify({ schema_version: 1, integrations: { jstack: { enabled: false } } }, null, 2) + "\n";
+  const modified = JSON.stringify({ schema_version: 1, integrations: { jstack: { enabled: true } } }, null, 2) + "\n";
+
+  const unmodifiedEntries = diffBundle(
+    "/wb",
+    manifest,
+    deps({ ".jspace/integrations.json": base }, { ".jspace/integrations.json": { sha256: sha256Of(base) } }),
+  );
+  const unmodifiedHit = unmodifiedEntries.find((e) => e.rel === ".jspace/integrations.json");
+  expect(unmodifiedHit?.ownership).toBe("user");
+  expect(unmodifiedHit?.action).toBe("skip");
+
+  const modifiedEntries = diffBundle(
+    "/wb",
+    manifest,
+    deps({ ".jspace/integrations.json": modified }, { ".jspace/integrations.json": { sha256: sha256Of(base) } }),
+  );
+  const modifiedHit = modifiedEntries.find((e) => e.rel === ".jspace/integrations.json");
+  expect(modifiedHit?.ownership).toBe("user");
+  expect(modifiedHit?.action).toBe("skip");
+
+  const deletedEntries = diffBundle(
+    "/wb",
+    manifest,
+    deps({}, { ".jspace/integrations.json": { sha256: sha256Of(base) } }),
+  );
+  expect(deletedEntries.some((e) => e.rel === ".jspace/integrations.json")).toBe(false);
+});

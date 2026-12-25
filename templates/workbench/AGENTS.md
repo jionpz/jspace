@@ -16,7 +16,7 @@
 
 非平凡工作按最小匹配路由：
 - **域与资源**：先查 `.jspace/hub.json` 与 `workspace/<domain>/{README.md,domain.json}`。**初始无域**，仅跨会话复现时才新建；path 资源经 `.jspace/local.json` binding，每项恰好一个 `primary: true`。
-- **工程仓库**：当 `.jspace/skills/jspace-jstack/SKILL.md` 存在且目标为已注册 Git 仓库时，可按仓库自身工程规范推进；不把开发工作流强装进工作台根。
+- **工程仓库**：目标为已注册 Git 仓库时，进入该仓库目录按其自足规范（`AGENTS.md`）与测试推进（可选配合 `jspace context project-start` 或个人端安装的工程插件）；不把开发工作流强装进工作台根，长期记忆仍统一经 `memory-writeback` 写回。
 - **官方 vs 用户技能**：官方 skill 在 `.jspace/skills/`（`.agents/skills/`、`.claude/skills/`、`.opencode/skills/` 为只读投影软链，勿手改）；用户自建 skill 真身放 `.agents/skills/<name>/`（工作台根 `skills/<name>` 可保留指向 `../.agents/skills/<name>` 的兼容软链，旧根真目录用 `jspace workspace skills migrate` 迁移）；机器级 `harness-config` / `jspace-adopt` 在 `~/.agents/skills/`（`jspace workspace skills install` 同步）。
 - **只读起点**：`jspace status` 看工作台，`jspace brief [<id>] [--handoff]` 做交接，`jspace doctor --deep` 查故障。只查、只概括、只定位不授予写入权限；需要修复时再进入对应 Skill 的写入分支。
 

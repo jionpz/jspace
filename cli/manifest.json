@@ -28,18 +28,13 @@
       "ownership": "user"
     },
     {
-      "path": "templates/workbench/.jspace/integrations.json",
-      "sha256": "a16363713c8f9fc86bfb71a9abde97617d3b05251b3a78cf7f29248efe97ae49",
-      "ownership": "user"
-    },
-    {
       "path": "templates/workbench/.opencode/plugins/jspace.ts",
       "sha256": "62b6f03b0669cfe5283e43f9da32e044e5b4c4630e33a58fb6a1a669895c10ca",
       "ownership": "seed"
     },
     {
       "path": "templates/workbench/AGENTS.md",
-      "sha256": "024e23f0e87ed566058fcdbb402d900c548f4781fca058f3960e43fe660c308f",
+      "sha256": "ecd8d1f2a4775a0963e5e854bb937c2d7ba728e48f7900d68235eb82d0adb88f",
       "ownership": "seed"
     },
     {
@@ -94,7 +89,7 @@
     },
     {
       "path": "skills/jspace-use/references/jstack-bridge.md",
-      "sha256": "64bad4ee31165369f9e688c777c1fb24f8ade112d4f2e9b57c82288230d317f9",
+      "sha256": "4b3ea6b60fc9608a4bf6acb955b51e312c41869a3be60bc45c7f2a46d244949a",
       "ownership": "seed"
     },
     {

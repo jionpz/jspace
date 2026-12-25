@@ -1,8 +1,3 @@
----
-name: jspace-jstack
-description: "Work inside a registered software Git repository using its self-contained AGENTS.md and optional personal JStack plugins. Do not run full JStack in the JSpace workbench root."
----
-
 # JSpace ↔ JStack — optional engineering bridge
 
 This reference describes a handoff, not an installer or an eighth default skill. Each target Git repository owns its self-contained `AGENTS.md`, tracker, and tests; developers may optionally install personal JStack plugins in their own harness.
