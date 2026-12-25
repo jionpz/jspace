@@ -138,7 +138,10 @@ function runRollback(root: string, id: string, dryRun: boolean, deps: UpgradeDep
       if (beforeStat.isSymbolicLink()) {
         const target = readlinkSync(before);
         const targetAbs = resolve(dirname(dest), target);
-        const isDirTarget = safeLstat(targetAbs)?.isDirectory() === true;
+        const targetRel = relative(resolve(root), targetAbs);
+        const isDirTarget =
+          safeLstat(targetAbs)?.isDirectory() === true ||
+          (!targetRel.startsWith("..") && !isAbsolute(targetRel) && safeLstat(join(backupDir, "before", targetRel))?.isDirectory() === true);
         rmSync(dest, { recursive: true, force: true });
         mkdirSync(dirname(dest), { recursive: true });
         try {
@@ -341,13 +344,16 @@ function workspaceUpgradeImpl(root: string, opts: UpgradeOptions, deps: UpgradeD
       backupDir,
       bundleVersion: deps.manifest.bundle_version,
     });
-    if (prunedRetired.removedEntries.length > 0) {
-      for (const rel of prunedRetired.removedEntries) {
-        if (existsSync(join(backupDir, "before", rel))) {
+    const prunedAllRemoved = [...prunedRetired.removedEntries, ...prunedRetired.removedDangling];
+    if (prunedAllRemoved.length > 0) {
+      let pushed = false;
+      for (const rel of prunedAllRemoved) {
+        if (safeLstat(join(backupDir, "before", rel))) {
           journal.plan.push({ action: "remove", rel });
+          pushed = true;
         }
       }
-      writeUpgradeJournal(root, id, journal);
+      if (pushed) writeUpgradeJournal(root, id, journal);
     }
     setTemplateVersion(root, deps.manifest.bundle_version);
     writeUpgradeJournal(root, id, { ...journal, status: "applied" });

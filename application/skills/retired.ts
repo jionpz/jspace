@@ -5,6 +5,7 @@ export const RETIRED_SKILL_NAMES: readonly string[] = [
   "weekly-report",
   "memory-consolidate",
   "workbench-retro",
+  "jspace-jstack",
 ];
 
 export function retiredSet(officialNow: readonly string[]): Set<string> {

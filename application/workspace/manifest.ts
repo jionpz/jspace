@@ -157,7 +157,23 @@ export function diffBundle(root: string, manifest: DistributionManifestV1, deps:
   // modified one is preserved (stale, reported, never auto-deleted).
   for (const rel of Object.keys(deps.recorded)) {
     if (!manifest.files.some((f) => materializedRels(f.path).includes(rel))) {
+      const isRetiredUserFile =
+        !rel.startsWith(".jspace/skills/") && ownershipFor(`templates/workbench/${rel}`) === "user";
       const cur = deps.readFile(join(root, rel));
+      if (isRetiredUserFile) {
+        // Retired user-tier config under .jspace/ (e.g. .jspace/integrations.json):
+        // never auto-delete user data on upgrade, and respect manual deletion.
+        if (cur !== null) {
+          out.push({
+            rel,
+            ownership: "user",
+            action: "skip",
+            reason: "user: local content kept",
+            currentSha: sha256Of(cur),
+          });
+        }
+        continue;
+      }
       const unmodified = cur !== null && sha256Of(cur) === deps.recorded[rel]?.sha256;
       out.push({
         rel,

@@ -526,6 +526,35 @@ export function pruneSkillProjections(
     }
   }
 
+  // Class 2b: unrecorded retired official skill SSOT dirs under `.jspace/skills/<name>`.
+  const willRemoveSsotAbs = new Set<string>();
+  for (const name of RETIRED_SKILL_NAMES) {
+    if (officialSet.has(name)) continue;
+    const rel = `${CONFIG_DIR}/skills/${name}`;
+    const abs = join(root, rel);
+    if (!lstatOrNull(abs)) continue;
+    if (Object.keys(journal?.files ?? {}).some((r) => r === rel || r.startsWith(`${rel}/`))) continue;
+    const proof = proveRetiredEntry(abs);
+    if (!proof.safe) {
+      const reason = `contains custom or modified files (${proof.reason})`;
+      preserved.push({ rel, reason });
+      lines.push(`jspace: warning: preserved ${rel} (${reason})`);
+      continue;
+    }
+    willRemoveSsotAbs.add(resolve(abs));
+    if (!dryRun) {
+      backupEntryIfRequested(root, rel, opts.backupDir);
+      rmSync(abs, { recursive: true, force: true });
+      removedDirs.push(...pruneEmptyParents(dirname(abs), root));
+    }
+    removedEntries.push(rel);
+    lines.push(
+      dryRun
+        ? `jspace: (dry-run) would remove retired official skill ${rel}`
+        : `jspace: ok: removed retired official skill ${rel}`,
+    );
+  }
+
   // Class 3: dangling internal skill symlinks in root skills/, .agents/skills/, and active projections.
   const activeProjDirs = workbenchProjectionDirs().filter(
     (dir) => sharedSet.has(dir) || !nextDisabled.has(dir),
@@ -540,14 +569,38 @@ export function pruneSkillProjections(
       const rel = `${dirRel}/${name}`;
       const entryAbs = join(dirAbs, name);
       const lst = lstatOrNull(entryAbs);
-      if (!lst || !lst.isSymbolicLink() || existsSync(entryAbs)) continue;
+      if (!lst || !lst.isSymbolicLink()) continue;
+      let pointsToWillRemove = false;
+      if (dryRun && willRemoveSsotAbs.size > 0) {
+        try {
+          const resolvedTarget = resolve(dirname(entryAbs), readlinkSync(entryAbs));
+          pointsToWillRemove = [...willRemoveSsotAbs].some(
+            (base) => resolvedTarget === base || isWithin(resolvedTarget, base),
+          );
+        } catch {
+          pointsToWillRemove = false;
+        }
+      }
+      if (existsSync(entryAbs) && !pointsToWillRemove) continue;
       // Active projection dir + live official SSOT: leave for projection relink.
       if (isActiveOfficialProj && officialSet.has(name) && existsSync(skillRoot(root, name))) {
         continue;
       }
-      if (isInternalDanglingSymlink(entryAbs, root)) {
+      if (pointsToWillRemove || isInternalDanglingSymlink(entryAbs, root)) {
         // Windows junctions / directory symlinks throw EFAULT on `rmSync` without `recursive: true`.
-        if (!dryRun) rmSync(entryAbs, { recursive: true, force: true });
+        if (!dryRun) {
+          if (opts.backupDir) {
+            try {
+              const target = readlinkSync(entryAbs);
+              const bak = join(opts.backupDir, "before", rel);
+              mkdirSync(dirname(bak), { recursive: true });
+              symlinkSync(target, bak);
+            } catch {
+              /* best-effort symlink backup */
+            }
+          }
+          rmSync(entryAbs, { recursive: true, force: true });
+        }
         removedDangling.push(rel);
         if (nextLinks[rel] !== undefined) {
           delete nextLinks[rel];
