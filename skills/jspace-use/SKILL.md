@@ -31,7 +31,7 @@ triggers:
 
 按问题选读，不预载整套文档：
 
-- 定位与变更：`references/registry.md`、`references/governance.md`；已注册的工程仓库按需读 `references/jstack-bridge.md`。
+- 定位与变更：`references/registry.md`、`references/governance.md`；工作台非平凡日常任务提质按需读 `references/daily-playbook.md`；已注册的工程仓库按需读 `references/jstack-bridge.md`。
 - 宿主与记忆后端：`references/harnesses.md`、`references/gbrain.md`；调度故障：`references/headless-ops.md`。
 - 凭据入口：`references/access-routing.md`，只路由，不请求或读取密钥。
 - 仅验收 M7 时读 `references/usage-mileage.md`、`references/usage-mileage-ledger-template.md`。

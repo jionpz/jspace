@@ -4,7 +4,7 @@ This reference describes a handoff, not an installer or an eighth default skill.
 
 ## When to use
 
-Use for implementation, refactoring, repository CI repair, code reviews and other software engineering tasks in a Git repository registered as a JSpace resource. Do not invoke JStack for unrelated research, inbox processing, reports, or asset filing.
+Use this repository-level engineering handoff for implementation, refactoring, repository CI repair, code reviews, and PR delivery in a Git repository registered as a JSpace resource. Do not run this Git/PR engineering workflow for inbox processing, routine memory recall/writeback, scheduled weekly outputs, or asset filing; for non-trivial workbench daily tasks outside a target code repository (ambiguous scoping, service/cron troubleshooting, number verification, operational config blast-radius checks, adversarial plan review, prose polishing, or session handoff), use `references/daily-playbook.md` instead.
 
 ## Routing and safety
 
