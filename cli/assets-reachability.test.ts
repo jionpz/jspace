@@ -169,3 +169,12 @@ test("inbox batch log path is unified: skill writes, cron reads the same file (R
   expect(src).toContain("inbox-batch.md");
   expect(src).toContain(".jspace-logs");
 });
+
+test("daily-playbook reference is bundled, linked from workbench AGENTS.md, and de-personalized", () => {
+  const playbook = ASSETS["skills/jspace-use/references/daily-playbook.md"];
+  expect(playbook).toBeDefined();
+  expect(playbook).not.toContain("/Users/");
+  expect(ASSETS["templates/workbench/AGENTS.md"]).toContain(
+    ".jspace/skills/jspace-use/references/daily-playbook.md",
+  );
+});

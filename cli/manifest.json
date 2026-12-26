@@ -34,7 +34,7 @@
     },
     {
       "path": "templates/workbench/AGENTS.md",
-      "sha256": "ecd8d1f2a4775a0963e5e854bb937c2d7ba728e48f7900d68235eb82d0adb88f",
+      "sha256": "5cc98eab0a04f9bdb89e00f6ec15ec440605e524df85cc2cb39a86b3717f34d3",
       "ownership": "seed"
     },
     {
@@ -54,7 +54,7 @@
     },
     {
       "path": "skills/jspace-use/SKILL.md",
-      "sha256": "bfb0a4f96f1174d07ca17857e4c39fd74aebe72c4bfbddc682497b01264c9952",
+      "sha256": "5df3487f64c39aaf06e98b4a865d158da4bc8ea0e3bdfaadb7c53c61813191cb",
       "ownership": "seed"
     },
     {
@@ -65,6 +65,11 @@
     {
       "path": "skills/jspace-use/references/access-routing.md",
       "sha256": "b1fbbaaa98ee548c3992cf11c9f071e58b679c86408bcd1808b47c521eaa9fe5",
+      "ownership": "seed"
+    },
+    {
+      "path": "skills/jspace-use/references/daily-playbook.md",
+      "sha256": "f98cbb63930b37c5987368614f3582e0e2b1d00175ce4c06f914b21f9e8919f7",
       "ownership": "seed"
     },
     {
@@ -89,7 +94,7 @@
     },
     {
       "path": "skills/jspace-use/references/jstack-bridge.md",
-      "sha256": "26fb2c8cf5b4605f76e3e9a87426ea5c36120615d37f386998883c86555bdfb6",
+      "sha256": "341c07fa0e8b6a10227ff156a8f0217ec24486bfa66d16973b5f1b92b6e2b24c",
       "ownership": "seed"
     },
     {
