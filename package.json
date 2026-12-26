@@ -1,6 +1,6 @@
 {
   "name": "jspace",
-  "version": "2.4.7",
+  "version": "2.4.8",
   "description": "JSpace CLI - create and validate local workbenches (bun+TypeScript)",
   "private": true,
   "license": "MIT",
