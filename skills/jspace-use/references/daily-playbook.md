@@ -17,7 +17,7 @@
 
 ## 2. 可选关联个人端 JStack 上游剧本（跨平台、版本无关）
 
-若用户个人端已安装 JStack v7（兼容 v6），按顺序检查以下 `here.md`（记录宿主、对照表与 `<pstack>` / `<matt>` 路径；POSIX 下 `~` 为 `$HOME`，Windows 下对应 `%USERPROFILE%`，勿硬编码版本号），选用**第一个文件存在且其中 `<pstack>` 与 `<matt>` 目录真实可读**的条目：
+若用户个人端已安装 JStack v7（含 v7.1+，兼容 v6；切勿对工作台根目录执行 `jstack install --project`），按顺序检查以下 `here.md`（记录宿主、对照表与 `<pstack>` / `<matt>` 路径；POSIX 下 `~` 为 `$HOME`，Windows 下对应 `%USERPROFILE%`，勿硬编码版本号），选用**第一个文件存在且其中 `<pstack>` 与 `<matt>` 目录真实可读**的条目：
 
 1. 当前宿主已加载的 `route` 技能同目录下的 `here.md`
 2. `~/.claude/plugins/.jstack-marketplace/jstack/skills/route/here.md`
