@@ -17,7 +17,7 @@
 
 ## 2. 可选关联个人端 JStack 上游剧本（跨平台、版本无关）
 
-若用户个人端已安装 JStack v6，可按顺序探测第一个存在的 `here.md` 以读取 `<pstack>` 与 `<matt>` 的当前绝对路径（POSIX 下 `~` 为 `$HOME`，Windows 下对应 `%USERPROFILE%`；勿硬编码版本号）：
+若用户个人端已安装 JStack v7（兼容 v6），按顺序检查以下 `here.md`（记录宿主、对照表与 `<pstack>` / `<matt>` 路径；POSIX 下 `~` 为 `$HOME`，Windows 下对应 `%USERPROFILE%`，勿硬编码版本号），选用**第一个文件存在且其中 `<pstack>` 与 `<matt>` 目录真实可读**的条目：
 
 1. 当前宿主已加载的 `route` 技能同目录下的 `here.md`
 2. `~/.claude/plugins/.jstack-marketplace/jstack/skills/route/here.md`
@@ -27,19 +27,19 @@
 6. `~/.cursor/plugins/local/jstack/skills/route/here.md`
 7. `~/.omp/plugins/.jstack-marketplace/jstack/skills/route/here.md`
 
-> **未安装 JStack 时的确定性降级**：若本机未找到任何 `here.md` 或对应上游文件不存在，**不得报错阻断，也不得联网克隆或自动安装插件**；直接执行第 3 节表内的「内置必做检查」与「做完的标志」。
+> **未安装或路径失效时的确定性降级**：若某个 `here.md` 指向的上游目录已失效则继续检查下一项；若全部候选均不存在或对应上游文件缺失，**不得报错阻断，也不得联网克隆或自动安装插件**；直接执行第 3 节表内的「内置必做检查」与「做完的标志」。
 
 ## 3. 场景分流表（只执行匹配行）
 
 | 日常场景 | 内置必做检查（无论是否安装 JStack 均须执行） | 已装 JStack 时加读的上游剧本 | 做完的标志（全部满足方可结案） |
 |---|---|---|---|
-| **1. 想法模糊 / 多方案未定** | 先自行通过本地文件与只读命令查清环境事实（绝不把能自己查到的事实反问用户）；按决策依赖树只问当前轮会改变做法的分歧，每题给明确推荐项。 | `<matt>/skills/productivity/grilling/SKILL.md`（跨多域复杂事项读 `<matt>/skills/engineering/wayfinder/SKILL.md`） | 关键分歧已有用户确认的答案，未达成一致前零文件修改。 |
-| **2. 故障排查 / 查根因 / 答疑** | 只读追查日志、配置与实际产物，严格区分「实测观察到的事实」与「待验假设」；**同一问题连续两次尝试未解决时立即停手**，写下一句话共同前提并设计直接观测先证伪/证实该前提。 | `<pstack>/skills/poteto-mode/playbooks/investigation.md`；连败两次必加读 `<pstack>/skills/principle-attack-the-premise/SKILL.md` | 结论附真实命令输出或 `文件:行号` 出处；未证实项明确标注为假设。 |
+| **1. 想法模糊 / 多方案未定** | 先自行通过本地文件与只读命令查清环境事实（绝不把能自己查到的事实反问用户）；按决策依赖树只问当前轮会改变做法的分歧，每题给明确推荐项。 | `<matt>/skills/productivity/grilling/SKILL.md`（跨多域复杂事项读 `<matt>/skills/engineering/wayfinder/SKILL.md`，仅做梳理，跳过建分支与任务系统建单） | 关键分歧已有用户确认的答案，未达成一致前零文件修改。 |
+| **2. 故障排查 / 查根因 / 答疑** | 只读追查日志、配置与实际产物，严格区分「实测观察到的事实」与「待验假设」；**同一问题连续两次尝试未解决时立即停手**，写下一句话共同前提并设计直接观测先证伪/证实该前提。 | `<pstack>/skills/poteto-mode/playbooks/investigation.md`（或经 `<pstack>/skills/poteto-mode/SKILL.md` 进入只读 `Investigation` 剧本）；连败两次必加读 `<pstack>/skills/principle-attack-the-premise/SKILL.md` | 结论附真实命令输出或 `文件:行号` 出处；未证实项明确标注为假设。 |
 | **3. 数字 / 耗时 / 额度 / 统计核查** | 报关键数字前先写明统计口径与样本范围，逐一排查并排除混杂因素（缓存、跳过项、失败重试、口径漂移、噪声），指出限制该数字的真实瓶颈。 | `<pstack>/skills/principle-explain-the-number/SKILL.md` | 数字旁附带样本量/窗口、混杂排除证据与限制因素，不孤立报单次结果。 |
 | **4. 运维 / 服务 / 脚本 / 目录配置变更** | 动手前先找出决定本次变更安全的「那一个关键前提」，用只读探测、`--dry-run`、语法校验或下游调用方反查**实跑证实**（口头推断不算），并备好可执行的回退方式。 | `<pstack>/skills/blast-radius/SKILL.md` | 关键安全前提已实跑验证（或诚实标为未证实并停手询问），回退路径明确。 |
 | **5. 高影响方案 / 规则修订挑刺** | 单开 **1 个**独立只读子代理（无子代理宿主则单开一轮纯反例核查），任务是「用实跑探测或原件比对证明该方案/变更会出错」；剔除无实证的主观挑剔，只报告不顺手改文件。 | `<pstack>/skills/interrogate/SKILL.md` | 每个保留问题均附复现命令/原件出处及如何破坏目标；无实证问题已剔除。 |
 | **6. 重要报告 / 规则 / 方案成稿打磨** | 删净客套寒暄、空洞大词、模糊归因与重复铺垫；一句话只表达一件事；用真实命令、路径、配置键与数字替代抽象修辞。 | `<pstack>/skills/unslop/SKILL.md`（结构化长文档加读 `<pstack>/skills/technical-writing/SKILL.md`；任务需加深时读 `<pstack>/skills/sharpen/SKILL.md`） | 正文无模板套话与无出处断言，命令、路径和数字可复查。 |
-| **7. 长任务跨会话交接** | 若关联已注册项目，先运行 `jspace brief [<project>] [--task <task>] --handoff`；在系统临时目录（`$TMPDIR`、`/tmp` 或 `%TEMP%`）生成带时间戳的交接稿，引用已有原件路径而不重复抄录正文。 | `<matt>/skills/productivity/handoff/SKILL.md` | 交接稿标明「生成时刻状态可能已变，接手先重验」，且已脱敏全部密钥与个人敏感信息。 |
+| **7. 长任务跨会话交接** | 若关联已注册项目，先运行 `jspace brief [<project>] [--task <task>] --handoff` 并将导出 packet 单独保存（勿向同一 packet 文件追加自由文字以免破坏 `handoff_sha256` 校验）；在系统临时目录（`$TMPDIR`、`/tmp` 或 `%TEMP%`）生成带时间戳的交接稿，引用已有原件路径而不重复抄录正文。 | `<matt>/skills/productivity/handoff/SKILL.md` | 交接稿标明「生成时刻状态可能已变，接手先重验」，且已脱敏全部密钥与个人敏感信息。 |
 
 ## 4. 工作台日常适配与安全边界（优先级高于上游剧本默认假设）
 

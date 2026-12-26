@@ -15,7 +15,7 @@ bun install --frozen-lockfile
 
 本仓库采用自足工作流（不再维护项目级 `.jstack/` 锁、`scripts/hydrate-jstack.py` 或各端技能投影）。克隆后直接阅读 `AGENTS.md` 与 `docs/ARCHITECTURE.md` 即可开始开发。
 
-如需配合 [JStack v6](https://github.com/jionpz/jstack) 工作流，可在其克隆目录按需为个人端安装（`./jstack install --harness <claude-code|codex|pi|omp|cursor|opencode>` 或 `./jstack install --harness generic --dest <dir>`，日常同步用 `./jstack update`，体检用 `./jstack doctor`；勿直接运行裸 `jstack`，以免命中 macOS/JDK 自带的 `/usr/bin/jstack`；从 v5 升级请先在旧版 v5 克隆目录对用过的宿主执行 `./jstack uninstall --harness <claude-code|codex|pi|omp|cursor> --plugins flow,spec,pstack`；v6.0.3+ 仅自动跳过 `claude-code`/`omp`/`codex` 中未登记的 `flow`/`spec` 历史缓存目录与 Codex `config.toml` 孤儿条目，以及 Claude Code 中带合法 10–16 位时间戳 `.orphaned_at` 普通文件的卸载墓碑目录，残留 `{flow,spec}.json` 回执、`cursor`/`pi` 遗留 `flow`/`spec` 目录或未登记 `pstack` 缓存仍会阻断安装）。未安装个人插件时，直接按本文件与 `AGENTS.md` 的验证门禁推进并止步于 `PR-ready`。
+如需配合 [JStack v7](https://github.com/jionpz/jstack) 技能索引与上游技能插件，可在其克隆目录按需为个人端安装（`./jstack install --harness <claude-code|codex|pi|omp|cursor|opencode>` 或 `./jstack install --harness generic --dest <dir>`，日常同步或从 v6 升级用 `./jstack update` / `./jstack update v7.0.0`，回退旧版用 `./jstack update v6.0.3`，体检用 `./jstack doctor`；勿直接运行裸 `jstack`，以免命中 macOS/JDK 自带的 `/usr/bin/jstack`；v7 精简 `route` 为上游技能导航索引、`here.md` 仅记录宿主/对照表与 `<pstack>` / `<matt>` 路径，移除了 `jstack stats` 并停止写入全局模型规则，旧 `config.json` 中的模型档位、`matt` 与 `self_merge` 保留但不再生效，升级时仅清理回执、管理标记与 SHA-256 均匹配的旧版模型规则；从 v5 升级仍须先在旧版 v5 克隆目录对用过的宿主执行 `./jstack uninstall --harness <claude-code|codex|pi|omp|cursor> --plugins flow,spec,pstack`，v6.0.3+ 仅自动跳过 `claude-code`/`omp`/`codex` 中未登记的 `flow`/`spec` 历史缓存目录与 Codex `config.toml` 孤儿条目，以及 Claude Code 中带合法 10–16 位时间戳 `.orphaned_at` 普通文件的卸载墓碑目录，残留 `{flow,spec}.json` 回执、`cursor`/`pi` 遗留 `flow`/`spec` 目录或未登记 `pstack` 缓存仍会阻断安装）。未安装个人插件时，直接按本文件与 `AGENTS.md` 的验证门禁推进并止步于 `PR-ready`。
 
 ## 开发验证（提交前）
 
@@ -66,7 +66,7 @@ GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts
 
 ## 工程工作流与任务
 
-本仓规则与验证门禁自足，可直接按上节命令完成检查；个人端若已安装 JStack v6，可先按 `route` 与同目录 `here.md` 加载对应 `pstack` / `matt` 方法文件协同推进，并可在目标业务仓库目录下运行 `<jstack-clone>/jstack stats` 查看只读周度返工与复核统计。
+本仓规则与验证门禁自足，可直接按上节命令完成检查；个人端若已安装 JStack v7，可直接调用已知目标技能或按需通过 `route` 索引与同目录 `here.md` 定位 `pstack` / `matt` 上游技能协同推进，验收、复核与合并门禁以本仓 `AGENTS.md` 与 CI 为准。
 
 - 公开任务用 GitHub Issues，开发规则见[架构与分层约束](docs/ARCHITECTURE.md)。
 - 本地临时任务笔记（如有）放在未跟踪目录，不进入版本库。
