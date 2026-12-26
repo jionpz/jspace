@@ -5,7 +5,7 @@
 // this layer as almost entirely unexercised.
 // Run: bun test cli/handler-wiring.test.ts
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initWorkbench } from "../application/workspace/init.ts";
@@ -206,13 +206,60 @@ test("cron run uses --id only", () => {
 
 test("init --dir creates a real workbench (marker present)", () => {
   const target = mkdtempSync(join(tmpdir(), "jspace-init-dir-"));
-  const out = parse(["init", "--dir", target], ROOT);
-  if (out.kind !== "run") throw new Error("expected run");
-  const ctx: CmdContext = { root: target, json: false, dryRun: false, dir: target, cwd: "/" };
-  const res = (out.spec.handler as (c: CmdContext, a: Record<string, unknown>) => CmdResult)(ctx, out.args);
-  expect(res?.errors ?? []).toHaveLength(0);
-  expect(existsSync(join(target, ".jspace", "marker.json"))).toBe(true);
-  rmSync(target, { recursive: true, force: true });
+  try {
+    // --no-wire is mandatory in-process: without it initHandler writes to real
+    // homedir() harness configs and probes host PATH (causing slow Windows timeouts).
+    const out = parse(["init", "--dir", target, "--no-wire"], ROOT);
+    if (out.kind !== "run") throw new Error("expected run");
+    const ctx: CmdContext = { root: target, json: false, dryRun: false, dir: target, cwd: "/" };
+    const res = (out.spec.handler as (c: CmdContext, a: Record<string, unknown>) => CmdResult)(ctx, out.args);
+    expect(res?.errors ?? []).toHaveLength(0);
+    expect(existsSync(join(target, ".jspace", "marker.json"))).toBe(true);
+  } finally {
+    rmSync(target, { recursive: true, force: true });
+  }
+});
+
+test("init --dir --no-wire via CLI subprocess leaves HOME harness configs and global skills untouched", () => {
+  const box = mkdtempSync(join(tmpdir(), "jspace-init-no-wire-"));
+  try {
+    const fakeHome = join(box, "home");
+    const target = join(box, "wb");
+    const sentinels: Array<[string, string]> = [
+      [join(fakeHome, ".claude.json"), '{"sentinel":"claude"}\n'],
+      [join(fakeHome, ".cursor", "mcp.json"), '{"sentinel":"cursor"}\n'],
+      [join(fakeHome, ".config", "opencode", "opencode.json"), '{"sentinel":"opencode"}\n'],
+      [join(fakeHome, ".pi", "agent", "mcp.json"), '{"sentinel":"pi"}\n'],
+    ];
+    for (const [cfgPath, content] of sentinels) {
+      mkdirSync(join(cfgPath, ".."), { recursive: true });
+      writeFileSync(cfgPath, content);
+    }
+
+    const proc = Bun.spawnSync(
+      [process.execPath, "run", join(import.meta.dir, "main.ts"), "init", "--dir", target, "--no-wire"],
+      {
+        cwd: box,
+        env: {
+          ...process.env,
+          HOME: fakeHome,
+          USERPROFILE: fakeHome,
+          XDG_CONFIG_HOME: join(fakeHome, ".config"),
+        },
+      },
+    );
+    expect(proc.exitCode).toBe(0);
+    expect(existsSync(join(target, ".jspace", "marker.json"))).toBe(true);
+
+    for (const [cfgPath, expected] of sentinels) {
+      expect(readFileSync(cfgPath, "utf-8")).toBe(expected);
+      const dirEntries = readdirSync(join(cfgPath, ".."));
+      expect(dirEntries.filter((n) => n.includes(".jspace-bak-"))).toEqual([]);
+    }
+    expect(existsSync(join(fakeHome, ".agents", "skills"))).toBe(false);
+  } finally {
+    rmSync(box, { recursive: true, force: true });
+  }
 });
 
 test("project domain add --tag lands tags in hub (issue #8 #2)", () => {
