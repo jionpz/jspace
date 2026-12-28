@@ -28,7 +28,7 @@ triggers:
 
 ## 输入与前置
 
-确认目标工作台和要查或改的对象。现有工作台从根 `AGENTS.md`、`.jspace/hub.json` 和本机 `.jspace/local.json` 定位；多处匹配不猜。下文命令在目标工作台运行，或传 `--dir <wb>`。
+先确认可读范围。限定原件时只用指定材料，不查简报或索引。需要定位资源时按根 `AGENTS.md` 查 `.jspace/hub.json` 和本机 `.jspace/local.json`，多处匹配不猜。下文命令在目标工作台运行，或传 `--dir <wb>`。
 
 ## 权威引用
 
@@ -53,7 +53,8 @@ triggers:
 
 | 目标 | 从这里开始 | 停止条件或获批后的操作 |
 |---|---|---|
-| 待决清单、跨项目取舍 | `jspace status --attention --json`，先看 `coverage.status` 和 `coverage.projects`，按需核对相关项目简报和原件 | 分开待决、到点复查、冲突与未核实来源。给建议和条件，不代为承诺、变更任务或另建台账 |
+| 全工作台待决盘点 | 仅在允许读取全部活跃项目的已登记来源时用 `jspace status --attention --json`，先看 `coverage.status` 和 `coverage.projects` | 分开待决、到点复查、冲突与未核实来源。覆盖有缺口时不报清零 |
+| 限定项目或材料、跨项目取舍 | 只查范围内的承诺与原件，不执行全台盘点后再过滤。缺材料先说明缺口 | 列依据、延误代价与建议，不代为承诺、变更任务或另建台账 |
 | 复盘一次工作、评估自动化 | 核对实际输入、反复出现的步骤、失败回执与已有工具 | 只交改进建议和验证办法。保存长期教训、编写工具、启用调度分别看授权 |
 | 看现状、交接 | `jspace status --json` 或 `jspace brief <project> --json` | 任务接续加 `--task <id>`，带上未提交检查点和覆盖缺口；简报不替代项目任务记录。 |
 | 找域、项目或资源 | `jspace project domain list`、`jspace project list` 或 `jspace project resource list` | 按注册路径读域说明；缺绑定不改共享身份，缺域先提案。 |

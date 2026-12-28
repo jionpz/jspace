@@ -195,3 +195,14 @@ test("daily checks ship with JSpace and only the optional bridge knows upstream 
     .map(([key]) => key);
   expect(leaks).toEqual([]);
 });
+
+test("the unfiltered attention command is confined to the whole-workbench route", () => {
+  // Filtering the response would be too late: attention already opened every
+  // registered active project's source, including any outside the user's scope.
+  const owners = workbenchMds().flatMap(([key, body]) =>
+    body.split("\n")
+      .filter((line) => /\bjspace status\b.*--attention\b/.test(line))
+      .map((line) => [key, line.split("|")[1]?.trim()]),
+  );
+  expect(owners).toEqual([["skills/jspace-use/SKILL.md", "全工作台待决盘点"]]);
+});
