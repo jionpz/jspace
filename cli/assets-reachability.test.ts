@@ -196,13 +196,23 @@ test("daily checks ship with JSpace and only the optional bridge knows upstream 
   expect(leaks).toEqual([]);
 });
 
-test("the unfiltered attention command is confined to the whole-workbench route", () => {
-  // Filtering the response would be too late: attention already opened every
-  // registered active project's source, including any outside the user's scope.
-  const owners = workbenchMds().flatMap(([key, body]) =>
-    body.split("\n")
-      .filter((line) => /\bjspace status\b.*--attention\b/.test(line))
+test("intake keeps aggregate commands out of project-only routes", () => {
+  // Even brief <project> reads shared pending envelopes and lists knowledge
+  // before filtering. Verifying an existing packet does not collect a brief.
+  const entrypoints = [
+    "templates/workbench/AGENTS.md",
+    "skills/jspace-use/SKILL.md",
+    "skills/jspace-use/references/daily-playbook.md",
+    "skills/memory-recall/SKILL.md",
+  ];
+  const routes = entrypoints.flatMap((key) =>
+    ASSETS[key]!.split("\n")
+      .filter((line) => /`jspace (?:status\b|brief\b(?! --verify-handoff))/.test(line))
       .map((line) => [key, line.split("|")[1]?.trim()]),
   );
-  expect(owners).toEqual([["skills/jspace-use/SKILL.md", "全工作台待决盘点"]]);
+  expect(routes).toEqual([
+    ["skills/jspace-use/SKILL.md", "全工作台待决盘点"],
+    ["skills/jspace-use/SKILL.md", "全台健康"],
+    ["skills/jspace-use/SKILL.md", "共享来源获准的项目简报"],
+  ]);
 });
