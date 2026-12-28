@@ -1,11 +1,12 @@
 ---
 name: memory-recall
-description: "只读查证 JSpace 里的历史决定、当前结论、已存文件或原文数字，给出可复核出处。找已有周报用这里；生成新报告、纠错写回和归档不在这里做。"
+description: "只读查证 JSpace 里的历史决定和新证据、当前结论、已存文件、账表数字或合同条款，给出可复核出处。找已有周报用这里。生成正式周报、纠错写回和归档各有入口。"
 triggers:
   - "查项目记忆"
   - "找之前归档的文件"
   - "核对原件里的数字"
   - "查当时为什么这么决定"
+  - "复核旧决定的适用条件"
   - "找上次的周报"
   - "verify a past decision"
 ---
@@ -23,6 +24,7 @@ triggers:
 ## 权威引用
 
 - 现行链与派生页：`../jspace-use/references/gbrain.md` §4；证据冲突和跨项目复验示例：`references/discipline.md`。
+- 查到原文就足够时直接回答。还需解释差额、核对条款适用范围或评估新证据时，按 `../jspace-use/references/daily-playbook.md` 对应项补查。只读召回不运行实验、不代为重开决定。
 - 跨机路径缺失：`references/real-second-machine-protocol.md`；验收：`references/memory-acceptance.md`。
 
 ## 写集

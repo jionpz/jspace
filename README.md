@@ -53,6 +53,8 @@ jspace doctor --dir ~/jworkspace
 
 ## Harness 与 Skills 布局
 
+日常工作直接说目标，例如“今天哪些事等我拍板”或“核对两份账单，只解释差额”。工作台主动查证、给建议，草稿留在会话里。保存、分发和执行按各自授权处理。见[工作台分工与可选的 JStack 接入](./docs/integrations/jstack.md)。
+
 - **Harness 单一事实源**：`adapters/harness/capabilities.yaml` 驱动 **Claude Code / OpenCode / Pi / Cursor / Codex**（前四者支持会话 hook 与 `workspace harness wire`，Codex 兼容 headless cron；Grok Build 已退役）。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md)。
 - **Skills (`skills/`)**：5 个 workbench 技能（`jspace-use` / `asset-ingest` / `memory-recall` / `memory-writeback` / `weekly-review`）物化进工作台 `.jspace/skills/`；用户自建 skill 真身放 `.agents/skills/<name>/`（根 `skills/<name>` 可选兼容软链，`workspace skills migrate` 迁移、`workspace skills prune` 清理退役/失效投影）；2 个 `scope: global` 机器级技能（`harness-config` / `jspace-adopt`）同步到 `~/.agents/skills/`，manifest 合计 7 个。修改技能后用[路由与写入边界用例](./docs/skill-routing-evals.md)对照旧版，不把静态扫描当模型效果。
 

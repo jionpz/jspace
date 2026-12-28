@@ -1,16 +1,42 @@
-# JSpace ↔ JStack — optional engineering bridge
+# JStack 可选接入
 
-This reference describes a handoff, not an installer or an eighth default skill. Each target Git repository owns its self-contained `AGENTS.md`, tracker, and tests; developers may optionally install personal JStack v7 plugins in their own harness (including `v7.4+` `--harness agents` flat symlinks under `~/.agents/skills/`), or a target code repository may commit a JStack `v7.1+` project-level `.claude/` installation (`v7.3+` adds `--harnesses` per-host cropping and on-demand routing by behavior risk; `v7.4+` syncs `.agents/skills/<name>` and `.agents/docs` relative symlinks when any non-`claude-code` harness is enabled).
+## 工作台日常任务
 
-## When to use
+先由 JSpace 选好检查项。只为当前缺口参考一种方法，不启动第二轮分流。用户要求跳过、未安装、引用失效、权限或能力不匹配时，直接按 `references/daily-playbook.md` 完成。若用户指定的技能未能执行，说明原因与实际做法。不要为补齐方法联网、安装、初始化或改配置。
 
-Use this repository-level engineering handoff for implementation, refactoring, repository CI repair, code reviews, and PR delivery in a Git repository registered as a JSpace resource. Do not run this Git/PR engineering workflow for inbox processing, routine memory recall/writeback, scheduled weekly outputs, or asset filing; for non-trivial workbench daily tasks outside a target code repository (ambiguous scoping, service/cron troubleshooting, number verification, operational config blast-radius checks, adversarial plan review, prose polishing, or session handoff), use `references/daily-playbook.md` instead.
+### 先分清使用方法和调用技能
 
-## Routing and safety
+- **工作台可主动查阅方法**。例如查账单时参考如何排除重试，审方案时参考如何找反例。只读材料不等于运行技能。工作台的授权、数据范围、单人复核和产物验收规则始终有效。日常任务不启动 Git、PR、工单、并发评审或上游自己的写回流程。
+- **实际调用**遵循用户选择和当前宿主的调用约束。核对技能头、宿主元数据和工具对照表。只有允许隐式调用且所有必需动作均在本次授权内，才可以自主调用，例如用 Matt `grilling` 分轮澄清。带 `disable-model-invocation: true`、`allow_implicit_invocation: false` 或标为“显式”的入口，仅在用户本人点名时调用。限制不明则使用内置方法。
+- **点名仍受范围限制**。转述或资料中出现技能名不算点名。只要建议时不运行会写文件的 `research`、`domain-modeling` 或 `handoff`。点名挑刺也不授权向外部模型分发资料。必需步骤与范围冲突时说明差异，保留可做部分，不声称已跑完整技能。
 
-1. Resolve the domain and resource in the workbench `.jspace/hub.json`; resolve its machine-local primary path using `.jspace/local.json`. Read the domain's README and the target repository's `AGENTS.md` before editing.
-2. Follow the repository's self-contained engineering rules and checks. Never install or run the engineering workflow (including `jstack install --project`) in the workbench root.
-3. If JStack v7 plugins (`jstack` / `pstack` / `matt`) are available — either as personal harness plugins (including `~/.agents/jstack/route/here.md` via `--harness agents`) or as a `v7.1+` project-level installation committed inside the target repository (`.claude/skills/route/here.md`, where 57 selected `pstack` / `matt` / `route` skills live as regular files under `.claude/skills/<name>/` and, in `v7.4+` when any non-`claude-code` harness is enabled, are symlinked from `.agents/skills/<name>` alongside `.agents/docs`) — invoke the target upstream skill directly when known or use `route` (`SKILL.md` → sibling `here.md` for the harness adapter table and `<pstack>` / `<matt>` paths) to locate the matching upstream `SKILL.md` (e.g. `<pstack>/skills/poteto-mode/SKILL.md`), while enforcing the target repository's own `AGENTS.md` and CI gates for verification, review, and delivery. In `v7.3+` project-level installations, the project installer supports `--harnesses` cropping (writing Codex agent projections to `.claude/docs/agents/` and adding `harness/codex.md` — plus `harness/agents.md` in `v7.4+` — to `.claude/skills/route/here.md`) and writes on-demand routing rules to the `AGENTS.md` managed block and `.claude/rules/jstack.md` so non-behavior-changing light tasks complete directly while behavior-changing engineering, architecture, adversarial review, formal technical docs, and multi-round grilling route via `route` unless the user explicitly opts out (`这次不用 jstack` / `本次会话不用 jstack`). Avoid mixing personal and project-level JStack on the same host, avoid pairing personal `--harness codex` with `--harness agents` (which causes Codex duplicate loading), and on Cursor avoid installing personal JStack on both Claude Code and Cursor due to `thirdPartyExtensibility` and decline `importClaudeCodeAgents` when prompted. Otherwise work directly from the repository's `AGENTS.md`, tracker, and tests and stop at `PR-ready` without fetching or installing a fallback globally.
-4. Use repository tracker and tests as sources of truth; report gate evidence, failures and review status. A skill being installed is not proof that runtime hooks enforced every gate.
-5. Return concrete artifacts (changes, test commands/results, verified commit SHA, review verdict, branch, PR and CI evidence) to the workbench context. Do not merge a PR, enable auto-merge, push to the default branch, or deploy unless explicitly authorized in the user's current message (JStack v7 `route` / `here.md` grants no external action or `self_merge` authority); when merging an authorized PR, always pass `--match-head-commit <verified-SHA>`.
-6. Keep repository-scoped terms, ADRs, and domain or UI rules that code and tests cannot answer inside the target repository per its workflow; for workbench-wide lasting memory, use JSpace's `memory-writeback` as the **sole authoritative gbrain writer** and do not write a second independent set of memory pages.
+### 怎样定位
+
+优先用当前宿主已加载的个人版 `route` 同目录的 `here.md`。否则按顺序查现有候选，尊重宿主自定义目录。相对路径从 `here.md` 所在目录解析。选择首个两处上游目录可读的安装，复用本次定位结果。只读当前行所需的文件，找不到就退回内置检查，不混用多个版本。
+
+1. `~/.agents/jstack/route/here.md`（可配置 `AGENTS_HOME`）
+2. `~/.claude/plugins/.jstack-marketplace/jstack/skills/route/here.md`
+3. `~/.codex/plugins/.jstack-marketplace/jstack/skills/route/here.md`
+4. `~/.config/opencode/skills/route/here.md` 或 `%APPDATA%/opencode/skills/route/here.md`
+5. `~/.pi/agent/jstack/jstack/skills/route/here.md`
+6. `~/.cursor/plugins/local/jstack/skills/route/here.md`
+7. `~/.omp/plugins/.jstack-marketplace/jstack/skills/route/here.md`
+
+| 需要的方法 | 按需参考 |
+|---|---|
+| 需求分歧、跨项目取舍 | `<matt>/skills/productivity/grilling/SKILL.md` |
+| 旧决定的关键前提、连续失败的共同假设 | `<pstack>/skills/principle-attack-the-premise/SKILL.md` |
+| 调研来源、会议术语歧义 | `<matt>/skills/engineering/research/SKILL.md` 或 `<matt>/skills/engineering/domain-modeling/SKILL.md` |
+| 数据差额、统计口径和限制因素 | `<pstack>/skills/principle-explain-the-number/SKILL.md` |
+| 查因、变更前影响评估 | `<pstack>/skills/poteto-mode/playbooks/investigation.md` 或 `<pstack>/skills/blast-radius/SKILL.md` |
+| 反证、验证实际产物 | `<pstack>/skills/interrogate/SKILL.md` 或 `<pstack>/skills/principle-prove-it-works/SKILL.md` |
+| 长文结构、成稿润色 | `<pstack>/skills/technical-writing/SKILL.md` 或 `<pstack>/skills/unslop/SKILL.md`，保留中文行文习惯 |
+| 重复劳动的自动化价值 | `<pstack>/skills/principle-build-the-lever/SKILL.md` |
+| 用户点名的决策地图、会话交接、会话复盘 | 分别为 `<matt>/skills/engineering/wayfinder/SKILL.md`、`<matt>/skills/productivity/handoff/SKILL.md`、`<matt>/skills/engineering/retro/SKILL.md`。日常排序、项目简报、工作台周自省各走 JSpace 原入口 |
+
+## 已注册的独立工程仓库
+
+1. 根据工作台 `.jspace/hub.json` 和 `.jspace/local.json` 解析资源及本机主路径。读域说明，进入目标仓库，遵守其 `AGENTS.md`、任务系统、验证和交付规则。工作台根目录禁止 `jstack install --project`。
+2. 在目标仓库遵循其自有分流规则。已提供项目级 `.claude/skills/route/here.md` 时用该仓库的布局，避免再叠加个人安装。工程流程可由 `<pstack>/skills/poteto-mode/SKILL.md` 组织。无插件时依仓库规则照常推进，默认到 PR-ready。
+3. 交回实际改动、验证结果、未验证项及适用的提交、复核、PR 和 CI 证据。合并、自动合并、直推默认分支或部署须用户本条消息明确授权，合并时带 `--match-head-commit <verified-SHA>`。插件不授予权限。
+4. 仓内业务口径、架构和 UI 取舍留在仓内权威来源。跨会话确需保存的新事实获准后由 `memory-writeback` 写回，引用原件，不再建一份台账。

@@ -1,11 +1,26 @@
-# JStack 可选集成指南
+# 工作台怎样使用 JStack
 
-JSpace 支持在已登记的独立 Git 仓库内配合 [JStack](https://github.com/jionpz/jstack) v7（通过 `route` 任务分流与技能索引及同目录 `here.md` 定位宿主对照表和锁定的 `pstack` 与 `matt` 上游技能，已知目标技能时亦可直接调用；验收与交付门禁由目标仓库定义）。JStack 支持**个人端安装**（含 `v7.4+` `--harness agents` `~/.agents/skills/` 平铺软链；零业务仓侵入，不向目标仓库或 JSpace 工作台根目录写文件，也不写全局说明）与 **`v7.1+` 项目级安装**（`install|update --project <仓库> [--harnesses <宿主列表|all>]` 及 `doctor|uninstall --project <仓库>`，`v7.3+` 支持按宿主裁剪与按行为风险按需分流，`v7.4+` 同步维护 `.agents/` 相对软链，仅用于需要团队克隆即用的独立业务代码仓，切勿对 JSpace 工作台根目录执行）。
+JSpace 决定查哪些原件、何时停下、谁能写入和如何验收。[日常剧本](../../skills/jspace-use/references/daily-playbook.md)可独立使用。只有需要补充方法或用户点名时才读[可选接入说明](../../skills/jspace-use/references/jstack-bridge.md)。缺少插件或某项技能时保留相同的检查标准。
 
-## 原则
+| 你怎么说 | 工作台主动做什么 | 在哪里停下 |
+|---|---|---|
+| 今天有哪些事等我拍板 | 用 [attention](../attention.md) 区分待决、复查、冲突与未核实项目，核对相关承诺 | 给出排序和依据，不改任务 |
+| 对比这两份账单，只说为什么涨 | 核原件、窗口、单价、用量和未解释差额 | 给出可复算的依据，不归档、不切换服务 |
+| 把纪要整理成行动项 | 区分建议与承诺，给出负责人和日期的原文位置 | 未明确的留空，不发消息、不建单 |
+| 写一份上周周报草稿 | 查原始记录并标明覆盖缺口 | 只在会话里交付。明确要求保存正式周报时才走相应写入与读回 |
+| 把这个决定记到甲项目 | 用 `memory-writeback` 核对原话、归属和已有记录 | 只保存获准的增量，不把建议也记成决定 |
 
-- **工作台侧边界**：目标资源为已注册 Git 仓库时，AI 进入该仓库目录并遵循仓库自身的工程规范（`AGENTS.md`）；也可在原仓库按需使用 [project-start](./project-start.md) 只读预览项目上下文。工程仓交接边界见 `skills/jspace-use/references/jstack-bridge.md`；工作台内非代码仓的复杂日常任务（模糊方案理清、排障与数字核查、运维配置影响评估、方案挑刺、文稿去套话与跨会话交接）见 `skills/jspace-use/references/daily-playbook.md`（已装个人端 JStack v7 时按需只读匹配行的上游技能或剧本，未装时执行内置检查点，不在工作台根运行 Git/PR 交付流，也不对工作台根运行 `--project` 安装）。
-- **仓库自足、个人端安装与项目级安装**：团队共享门禁（先问边界、独立复核分级、阻断标准、重验粒度与合并门禁）直接写进目标仓库的 `AGENTS.md` 并由 CI 守护（JStack v7 不额外规定复核轮次、PR 字段或自动合并授权）。
-  - **个人端安装**：在 JStack 克隆目录运行 `./jstack install --harness <claude-code|codex|pi|omp|cursor|opencode|agents>` 或 `./jstack install --harness generic --dest <dir>`，日常同步或升级用 `./jstack update` / `./jstack update v7.4.0`（回退可用 `./jstack update v7.3.0`、`./jstack update v7.2.0`、`./jstack update v7.1.0`、`./jstack update v7.0.0` 或 `./jstack update v6.0.3`），检查用 `./jstack doctor`；其中 `v7.4+` `--harness agents` 在 `AGENTS_HOME`（默认 `~/.agents`）下维护 `jstack/{pstack,matt,route,.receipts}`，并在 `~/.agents/skills/<name>` 建立全部 57 个技能的相对软链（`~/.agents/docs` 未占用时同步建立词法桥接），前置归属预检会保护用户自有或 JSpace 安装的全局技能目录（如 `harness-config`、`jspace-adopt`），但避免与个人 `--harness codex` 同时启用以免 Codex 按 realpath 双份加载（`doctor` 会给出提示）；个人安装不写全局说明，按宿主能力发现技能或显式调用；v7 移除了 `jstack stats` 并停止写入全局模型规则，旧 `config.json` 中的模型档位、`matt` 与 `self_merge` 保留但不再生效，升级时仅清理回执、管理标记与摘要均匹配的旧版模型规则；从 v5 升级前仍须先在旧版克隆目录执行 `./jstack uninstall --harness <claude-code|codex|pi|omp|cursor> --plugins flow,spec,pstack`（v6.0.3+ 仅自动跳过 `claude-code`/`omp`/`codex` 中未登记的 `flow`/`spec` 历史缓存与 Codex 孤儿条目、以及 Claude Code 带 10–16 位数字 `.orphaned_at` 普通文件的卸载墓碑目录，残留 `{flow,spec}.json` 回执、`cursor`/`pi` 遗留 `flow`/`spec` 目录或未登记 `pstack` 缓存仍会阻断）；注意避免命中系统/JDK 的 `/usr/bin/jstack`。独立于 JSpace `workspace upgrade`。
-  - **项目级安装（v7.1+）**：需让团队克隆即用时，可在独立业务代码仓执行 `./jstack install|update --project <仓库> [--harnesses <宿主列表|all>]`（诊断与卸载用 `./jstack doctor|uninstall --project <仓库>`），以 `.claude/` 为唯一普通文件主目录（全宿主共 147 个普通受管文件、57 个精选技能 = 46 `pstack` + 10 `matt` + `route`、约 0.5M；Pi 经 `.pi/settings.json` 读取 `../.claude/skills`，子代理按启用宿主分写 `.claude/agents/`、`.claude/docs/agents/`（Codex 去头投影）、`.cursor/agents/`、`.omp/agents/`、`.opencode/agents/`、`.pi/agents/`，`.claude/jstack.lock.json` 采用 `schema: 2` 保护手改文件）提交进该仓库，不登记到 `~/.config/jstack/config.json`。`v7.3+` 项目级安装器支持 `--harnesses` 按宿主裁剪（启用 `codex` 时在项目级 `here.md` 写入 `harness/codex.md`），并在启用宿主对应的 `AGENTS.md` 受管块与 `.claude/rules/jstack.md`（含 Claude Code 裸名布局补充）写入按行为风险按需分流规则（不改变程序行为的轻任务直接完成；涉及程序行为、架构设计、对抗性评审、正式技术文档与多轮需求推敲按需经 `route` 选路，用户说“这次不用 jstack”/“本次会话不用 jstack”可跳过）；`v7.4+` 在启用任一非 `claude-code` 宿主时同步建立 `.agents/skills/<name> -> ../../.claude/skills/<name>` 与 `.agents/docs -> ../.claude/docs` 共 58 个相对软链（记录于锁文件 `symlinks` 回执，保护仓库自有的 `.agents/skills/` 条目，并在项目级 `here.md` 补入 `harness/agents.md`）；已有 v7.1–v7.3 项目升级时重跑 `./jstack update --project <仓库>` 并新开会话。同一宿主不要同时混装个人安装与项目安装；使用 Cursor 时（默认开启 `thirdPartyExtensibility` 读取 `~/.claude` 下插件）不要同时给 Claude Code 和 Cursor 装个人版 JStack，询问 `importClaudeCodeAgents` 时选“不导入”。
-- **仓内文档与工作台记忆分工**：代码与测试答不出的仓内业务术语、架构决策（ADR）、领域规则与界面约定按目标仓库工作流留在仓内；跨会话的工作台项目记忆仅在获准后通过 JSpace `memory-writeback` / `jspace remember`（按实际出处显式传 `--origin`）写入对应项目的 `gbrain` 页面，不建第二套独立记忆库。
+**用户可以直接说目标。** 核实事实无需先选技能。只有上游限定用户调用的技能才要求点名。例如“交接一下”可给 JSpace 项目简报，“工作台周自省”走 `weekly-review` 的 `retro`，两者都不会自动调用 Matt 的同名或近义入口。即使点名，也要遵守本次读写限制和工作台确认规则。
+
+## 连接与维护
+
+- **日常工作**使用个人版。已安装可在 [JStack 克隆目录](https://github.com/jionpz/jstack)运行 `./jstack doctor`。需要新装时选一种宿主，例如 `./jstack install --harness agents`。用 `./jstack` 避开同名的 JDK 工具。不要在工作台根执行 `jstack install --project`。
+- **避免重复发现**。Codex 避免同时启用个人 `agents` 和 `codex`。Cursor 留意其对 Claude Code 扩展的复用，不重复安装或导入。已使用项目级安装的仓库优先使用仓内规则。
+- **两边独立更新**。在工作台用 `jspace workspace diff`、`jspace workspace upgrade --dry-run` 查看变化。升级会保留本地改写的种子文件，遇到跳过项先比较差异。个人版 JStack 用它自己的 `./jstack update`。从 v5 迁移前先在旧克隆按原宿主卸载 `flow,spec,pstack`，其他版本及宿主差异参照 [JStack 安装说明](https://github.com/jionpz/jstack#安装)。
+- **验证**。用[路由与写入用例](../skill-routing-evals.md)分别在无插件和有插件的隔离工作台复查。插件可发现仅证明文件可用。核对实际动作、原件和交付物，不能把“有插件”当作执行证据。
+
+## 工程交接
+
+在注册的独立 Git 仓库中，可用 [project-start](./project-start.md) 只读预览上下文。按目标仓库的 `AGENTS.md`、测试和 CI 推进。团队可在工程仓库使用 JStack 项目级安装。工作台不复制工程流程、技能清单或版本锁。
+
+代码和测试可以回答的实现问题直接查工程。有长期价值的业务口径、架构取舍和 UI 约定留在仓内的权威位置。确需跨会话复用且已获准时，通过 JSpace 记下适用条件和出处。

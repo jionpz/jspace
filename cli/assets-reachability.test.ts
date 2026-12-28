@@ -170,7 +170,7 @@ test("inbox batch log path is unified: skill writes, cron reads the same file (R
   expect(src).toContain(".jspace-logs");
 });
 
-test("daily-playbook and jstack-bridge references are bundled, de-personalized, and aligned with JStack v7", () => {
+test("daily checks ship with JSpace and only the optional bridge knows upstream layouts", () => {
   const playbook = ASSETS["skills/jspace-use/references/daily-playbook.md"];
   const bridge = ASSETS["skills/jspace-use/references/jstack-bridge.md"];
   expect(playbook).toBeDefined();
@@ -183,4 +183,15 @@ test("daily-playbook and jstack-bridge references are bundled, de-personalized, 
   expect(ASSETS["templates/workbench/AGENTS.md"]).toContain(
     ".jspace/skills/jspace-use/references/daily-playbook.md",
   );
+  expect(ASSETS["skills/jspace-use/SKILL.md"]).toContain("references/daily-playbook.md");
+  expect(playbook).toContain("references/jstack-bridge.md");
+  expect(bridge).toContain("here.md");
+
+  // A workbench with no personal plugins must never need an upstream path
+  // to resolve a native entrypoint, a recurring job or a completion check.
+  const leaks = workbenchMds()
+    .filter(([key]) => key !== "skills/jspace-use/references/jstack-bridge.md")
+    .filter(([, body]) => /<(?:pstack|matt)>|\.jstack-marketplace\/|\/jstack\/route\/here\.md/.test(body))
+    .map(([key]) => key);
+  expect(leaks).toEqual([]);
 });
