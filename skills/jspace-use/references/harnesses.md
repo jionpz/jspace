@@ -20,7 +20,8 @@
    - 会话启始 hook 在宿主授权后调用 `jspace context session-start --harness <name>` 注入当前上下文并记录逐宿主运行回执（`.jspace/state/briefing.json`）。
    - 若宿主未授信或未执行 hook，`jspace workspace harness status` 显示 `config_written_unverified` / `untrusted_or_stale`（不同宿主的回执互相隔离，互不掩盖）。
 2. **无 hook 入口 / Remote Bot（`codex`, `remote_bot` 聊天机器人等 — `explicit_brief`）**：
-   - 按 `jspace-use` 核对读取和导出权限。限单项目或特定原件时直接交接范围内的摘要，不生成包。生成包会读取全台 pending 和 GBrain 的全局 knowledge 目录。已获准时运行 `jspace brief alpha --task release --handoff > handoff.md`（换成实际项目、任务和获准的新路径，无任务时省略 `--task release`，不要覆盖旧包）。
+   - 导出前按 `jspace-use` 的「简报读取范围」逐项核对共享来源和项目资料。只授权部分来源时，仅从获准材料给出会话摘要，不运行生成命令，不打开输出文件。
+   - 读取和导出均获准后，确认目标是新文件，再运行 `jspace brief alpha --task release --handoff > handoff.md`（换成实际项目、任务和获准的新路径，无任务时省略 `--task release`，不要覆盖旧包）。
    - 接手前校验：`jspace brief --verify-handoff handoff.md`。摘要一致只能证明完整性，需另核来源、待提交检查点与覆盖缺口。获准保存新事实时转 `memory-writeback`，不因交接自动写入。
 
 - **分级语义**（不在 best_effort/manual 路径虚报「自动」）：

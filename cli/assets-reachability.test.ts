@@ -9,6 +9,10 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
+import { PENDING_STATE_DIR } from "../application/pending/envelope.ts";
+import { HUB_FILE, LOCAL_FILE, MARKER_FILE } from "../core/contracts/files.ts";
+import { INBOX_BLOCKERS_STATE_REL } from "../core/contracts/inbox-blockers.ts";
+import { ENVELOPE_EXT } from "../core/contracts/pending.ts";
 import { ASSETS } from "./assets.generated.ts";
 import { GLOBAL_SKILLS } from "./global-skills.generated.ts";
 import { SKILLS_MANIFEST } from "./skills.generated.ts";
@@ -215,4 +219,21 @@ test("intake keeps aggregate commands out of project-only routes", () => {
     ["skills/jspace-use/SKILL.md", "全台健康"],
     ["skills/jspace-use/SKILL.md", "共享来源获准的项目简报"],
   ]);
+});
+
+test("brief and handoff share one complete read-scope checklist in the installed skill", () => {
+  const skill = ASSETS["skills/jspace-use/SKILL.md"]!;
+  const heading = "简报读取范围";
+  const checklist = skill.split("### " + heading + "\n")[1]?.split("\n##")[0];
+  expect(checklist).toBeDefined();
+  for (const source of [
+    HUB_FILE, LOCAL_FILE, MARKER_FILE, INBOX_BLOCKERS_STATE_REL,
+    PENDING_STATE_DIR.replaceAll("\\", "/") + "/*" + ENVELOPE_EXT,
+    "list_pages", "knowledge", "index.md",
+  ]) {
+    expect(checklist).toContain(source);
+  }
+  for (const ref of ["daily-playbook", "harnesses"]) {
+    expect(ASSETS[`skills/jspace-use/references/${ref}.md`]).toContain(heading);
+  }
 });

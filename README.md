@@ -28,7 +28,7 @@ jspace doctor --dir ~/jworkspace
 | `jspace init` | 一步初始化工作台（可选 `--filehub` / `--no-wire` / `--force` / `--dry-run`） |
 | `jspace status` | 一屏工作台看板：健康摘要、inbox 积压、pending 与 cron 状态 |
 | `jspace status --attention [--json]` | [哪些事在等我决定？](./docs/attention.md) 只读汇总活跃项目已登记的任务文档，分开列出待决事项、到点复查、冲突和未核实项目 |
-| `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--json`） |
+| `jspace brief` | 生成项目简报或导出交接包（`--task` / `--json` / `--handoff`）。生成前核对[共享来源与项目资料的读取范围](./skills/jspace-use/SKILL.md#简报读取范围)。仅用 `--verify-handoff` 校验已有包时不重新采集。 |
 | `jspace add <src> --to <owner>` | 资料入库：归档文件或包、验证索引与 GBrain 指针；也可复用已存在的原件 |
 | `jspace remember <kind> --body "<text>" --project <id> --origin <source>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 GBrain。每次显式选择 `user_said`、`tool_output` 或 `inferred`；来源不是写入授权。恢复时看实际 pending 回执。 |
 | `jspace memory-review --source <id> \| <queue\|answer\|reopen\|config\|report>` | 预览 Morning Note，或运行低注意力 Active Memory Review（发现/预算、回答写回与读回校验、指标报告） |
