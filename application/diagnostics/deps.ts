@@ -94,5 +94,13 @@ export interface GovernanceDeps {
   globalGovernanceHome?: () => string;
 }
 
+export interface JstackDeps {
+  officialSkillNames: () => string[];
+  globalSkillNames?: () => string[];
+  userSkillsRoot?: () => string;
+  /** Expanded user home for optional personal JStack health checks; omitted in hermetic tests. */
+  jstackHome?: () => string;
+}
+
 /** Combined cron-health injection surface for doctorWorkbench. */
-export interface CronHealthDeps extends CronsDeps, SkillsDeps, GbrainDeps, CursorSkillsDeps, HarnessCheckDeps, SessionHooksDeps, GovernanceDeps {}
+export interface CronHealthDeps extends CronsDeps, SkillsDeps, JstackDeps, GbrainDeps, CursorSkillsDeps, HarnessCheckDeps, SessionHooksDeps, GovernanceDeps {}

@@ -3,7 +3,7 @@
 import type { DistributionManifestV1 } from "../core/contracts/distribution.ts";
 export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   schema_version: 1,
-  bundle_version: "2.4.10",
+  bundle_version: "2.4.11",
   files: [
   { path: "templates/workbench/.claude/settings.json", sha256: "fbc1e990370bf64bec9150b90791343da35604457d1299fceb9a142947672ba1", ownership: "seed" },
   { path: "templates/workbench/.cursor/hooks.json", sha256: "d83742c4ac8d5c35f06ed8e7d7d4547fc5f7331f70b5669f29dbc2e8e969bba2", ownership: "seed" },
@@ -18,12 +18,12 @@ export const BUNDLE_MANIFEST: DistributionManifestV1 = {
   { path: "skills/jspace-use/SKILL.md", sha256: "5df3487f64c39aaf06e98b4a865d158da4bc8ea0e3bdfaadb7c53c61813191cb", ownership: "seed" },
   { path: "skills/jspace-use/agents/openai.yaml", sha256: "1b9eac16dc410163ce46c6d3135b983036172c1b62cfd51f89d3282d36bf7502", ownership: "seed" },
   { path: "skills/jspace-use/references/access-routing.md", sha256: "b1fbbaaa98ee548c3992cf11c9f071e58b679c86408bcd1808b47c521eaa9fe5", ownership: "seed" },
-  { path: "skills/jspace-use/references/daily-playbook.md", sha256: "aef9c0cf4e6f0c2fbd328afb7fbb73dfd89589754e2c75a3cd7cd780609d940e", ownership: "seed" },
+  { path: "skills/jspace-use/references/daily-playbook.md", sha256: "1c650a33db5c916237f74ba2480eeb0356f0c04de1cb43645ec0fbb121618f43", ownership: "seed" },
   { path: "skills/jspace-use/references/gbrain.md", sha256: "ade9f4bcb94c13aa5f282ad60f0c70dcd3f625f006c5b10bce04d9ee3e2607ef", ownership: "seed" },
   { path: "skills/jspace-use/references/governance.md", sha256: "a735398bfa016999869a49a59f6b4f50f87c596ad77b6b0ea255a8aed8c5be6e", ownership: "seed" },
   { path: "skills/jspace-use/references/harnesses.md", sha256: "8c59315d84052766694e68f37d05622ac870e1572a37d2d88a5829ee23704adb", ownership: "seed" },
   { path: "skills/jspace-use/references/headless-ops.md", sha256: "ce38a824a59eb49208a3eca3622addfa3650de8e818eaf78cb4739cb093e98d4", ownership: "seed" },
-  { path: "skills/jspace-use/references/jstack-bridge.md", sha256: "53944577006187d896c1a58fe18ebe582318a8f67b374cdaa642b6af879b8fc8", ownership: "seed" },
+  { path: "skills/jspace-use/references/jstack-bridge.md", sha256: "31710926bfd951e1a1642f224bf6aea97088c4c3ae7eff4841042ed6ee43a0f6", ownership: "seed" },
   { path: "skills/jspace-use/references/registry.md", sha256: "3039d2c48461197492c302e13f56ecfcee334da92718700c4ad79564dac83d6d", ownership: "seed" },
   { path: "skills/jspace-use/references/usage-mileage-ledger-template.md", sha256: "8d50b9fe17e859a196a622265ef8ccc8f23d218d80dd08a823121e25008a27fb", ownership: "seed" },
   { path: "skills/jspace-use/references/usage-mileage.md", sha256: "5129ebf0aa251f2518cd89cf0cdd2342793b9f0190764389066e95c4a84f9d9c", ownership: "seed" },
