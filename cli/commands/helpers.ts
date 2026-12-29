@@ -79,6 +79,7 @@ export const cronDeps = {
   readHarnessConfig: readFileOrNull,
   harnessBinOnPath: (name: string) => binaryOnPath(name, process.platform),
   globalGovernanceHome: () => homedir(),
+  jstackHome: () => homedir(),
   platform: process.platform,
 };
 
