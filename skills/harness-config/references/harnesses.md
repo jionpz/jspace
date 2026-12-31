@@ -8,6 +8,6 @@
 | Codex | `~/.codex/AGENTS.md` | 检查同目录 `AGENTS.override.md` 是否遮蔽；只对明确的生效入口做获批的软链，不覆盖 override |
 | Pi | `~/.pi/agent/AGENTS.md` | 软链；自定义 agent 目录不再次拼接 `agent/` |
 | Cursor | manual | 人工核对 User Rules，项目目录规则不能证明全局生效 |
-| OpenCode | unverified | 当前没有可验证的统一入口契约；报告限制，不猜文件位置或写通用 import |
+| OpenCode | unverified（V2 支持用户级 AGENTS.md） | OpenCode 2 支持配置目录（OPENCODE_CONFIG_DIR，默认经 XDG 解析至 ~/.config/opencode）下的 AGENTS.md 软链（缺失且未禁用 Claude 兼容时可回退 ~/.claude/CLAUDE.md，但回退文件中的 @ 引用不保证展开）；因版本、环境变量及同目录 opencode.json 与 opencode.jsonc 合并覆盖差异，JSpace 自动诊断仍标 unverified——获批建链前先备份并核查双配置文件冲突，无会话加载实证前标“运行未验证” |
 
 非空个性规则、无法解析的链接或无软链权限均先保留现状。只有宿主明确支持才用导入语法；普通文本中提到一个路径不代表加载。撤销时仅恢复本次变更的指针，不删仍被其他宿主使用的共享源。
