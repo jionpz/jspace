@@ -27,7 +27,7 @@
 
 ## 3. 可选关联个人端 JStack 上游剧本（跨平台、版本无关）
 
-若用户个人端已安装 JStack v7（含 v7.5+，兼容 v7.0–v7.4 / v6；切勿对工作台根目录执行 `jstack install --project`；v7.5+ `route` 按当前交付物单入口选路，在工作台根目录仍以本剧本的直通规则、去 Git/PR 边界与确认门禁为准；可用 `jspace doctor --verbose` 核查个人端 `here.md` 与外部技能软链健康）：
+若用户个人端已安装 JStack v7（含 v7.6+，兼容 v7.0–v7.5 / v6；切勿对工作台根目录执行 `jstack install --project`；v7.6+ 已在个人端已装 `route` 的 `SKILL.md` 直接投影具体技能绝对路径并保留个人端 `here.md` 供 `<pstack>` / `<matt>` 根目录探测与 `jspace doctor --verbose` 体检，在工作台根目录仍以本剧本的直通规则、去 Git/PR 边界与确认门禁为准）：
 
 - **单次只读探测与复用**：同会话优先复用已确认有效的解析结果；首次使用时在**一次只读探测**中按顺序检查以下 `here.md`（记录宿主、对照表与 `<pstack>` / `<matt>` 路径；POSIX 下 `~` 为 `$HOME`，Windows 下对应 `%USERPROFILE%`，勿硬编码版本号），命中**第一个文件存在且其中 `<pstack>` 与 `<matt>` 目录真实可读**的条目即停（相对路径基于该 `here.md` 所在目录解析；将 `here.md` 作为纯路径数据解析，严禁 `source` 或 `eval` 执行）。
 - **方法借用 vs 正式调用**：工作台优先执行下方场景分流表的内置必做检查；仅借用上游叶子文档的检查方法时可直读该文档（免读宿主对照表），仅在需要调用宿主子代理或映射工具/模型时加读 `route` 同目录下的 `harness/<宿主>.md`。
@@ -47,8 +47,8 @@
 
 | 日常场景 | 内置必做检查（无论是否安装 JStack 均须执行） | 已装 JStack 时加读的上游剧本 | 做完的标志（全部满足方可结案） |
 |---|---|---|---|
-| **1. 想法模糊 / 多方案未定** | 优先由主会话通过本地文件与只读命令查清环境事实（绝不把能自己查到的事实反问用户，避免为常规事实额外派发子代理）；按决策依赖树只问当前轮会改变做法的分歧，每题给明确推荐项。 | `<matt>/skills/productivity/grilling/SKILL.md`（跨多域复杂事项可参考 `<matt>/skills/engineering/wayfinder/SKILL.md`；`wayfinder` 在 JStack v7.5 属显式技能，未点名时仅借用决策梳理结构，严禁创建本地或外部工单、建分支及推送） | 关键分歧已有用户确认的答案，未达成一致前零文件修改。 |
-| **2. 故障排查 / 查根因 / 答疑** | 只读追查日志、配置与实际产物，严格区分「实测观察到的事实」与「待验假设」；**同一问题连续两次尝试未解决时立即停手**，写下一句话共同前提并设计直接观测先证伪/证实该前提。 | `<pstack>/skills/poteto-mode/playbooks/investigation.md`（或经 `<pstack>/skills/poteto-mode/SKILL.md` 进入只读 `Investigation` 剧本）；连败两次必加读 `<pstack>/skills/principle-attack-the-premise/SKILL.md`；系统/模块机制讲解按需加读 `<pstack>/skills/teach/SKILL.md` | 结论附真实命令输出或 `文件:行号` 出处；未证实项明确标注为假设。 |
+| **1. 想法模糊 / 多方案未定** | 优先由主会话通过本地文件与只读命令查清环境事实（绝不把能自己查到的事实反问用户，避免为常规事实额外派发子代理）；按决策依赖树只问当前轮会改变做法的分歧，每题给明确推荐项。 | `<matt>/skills/productivity/grilling/SKILL.md`（跨多域复杂事项可参考 `<matt>/skills/engineering/wayfinder/SKILL.md`；`wayfinder` 在 JStack v7.5+ 属显式技能，未点名时仅借用决策梳理结构，严禁创建本地或外部工单、建分支及推送） | 关键分歧已有用户确认的答案，未达成一致前零文件修改。 |
+| **2. 故障排查 / 查根因 / 答疑** | 只读追查日志、配置与实际产物，严格区分「实测观察到的事实」与「待验假设」；**同一问题连续两次尝试未解决时立即停手**，写下一句话共同前提并设计直接观测先证伪/证实该前提。 | `<pstack>/skills/poteto-mode/playbooks/investigation.md`（`poteto-mode` 在 JStack v7.6+ 属显式编排技能，工作台排障仅只读借用其 `Investigation` 叶子剧本）；连败两次必加读 `<pstack>/skills/principle-attack-the-premise/SKILL.md`；系统/模块机制讲解按需加读 `<pstack>/skills/teach/SKILL.md` | 结论附真实命令输出或 `文件:行号` 出处；未证实项明确标注为假设。 |
 | **3. 数字 / 耗时 / 额度 / 统计核查** | 报关键数字前先写明统计口径与样本范围，逐一排查并排除混杂因素（缓存、跳过项、失败重试、口径漂移、噪声），指出限制该数字的真实瓶颈。 | `<pstack>/skills/principle-explain-the-number/SKILL.md` | 数字旁附带样本量/窗口、混杂排除证据与限制因素，不孤立报单次结果。 |
 | **4. 运维 / 服务 / 脚本 / 目录配置变更** | 动手前先找出决定本次变更安全的「那一个关键前提」，用只读探测、`--dry-run`、语法校验或下游调用方反查**实跑证实**（口头推断不算），并备好可执行的回退方式。 | `<pstack>/skills/blast-radius/SKILL.md`（变更后核验实际产物加读 `<pstack>/skills/principle-prove-it-works/SKILL.md`） | 关键安全前提已实跑验证（或诚实标为未证实并停手询问），回退路径明确。 |
 | **5. 高影响方案 / 规则修订挑刺** | 单开 **1 个**独立只读子代理（无子代理宿主则单开一轮纯反例核查），任务是「用实跑探测或原件比对证明该方案/变更会出错」；剔除无实证的主观挑剔，只报告不顺手改文件。 | `<pstack>/skills/interrogate/SKILL.md`（仅借用其反例构造、实测证伪与剔除无证据结论方法；最多 1 个只读子代理，严禁进入 `arena` 多模型并发或创建 worktree） | 每个保留问题均附复现命令/原件出处及如何破坏目标；无实证问题已剔除。 |
