@@ -3,9 +3,18 @@ import skillsManifest from "../../skills-manifest.json";
 import type { WorkbenchState } from "./collect.ts";
 import type { ContextReadIssue } from "./project-states.ts";
 
-const MAX_STATE_DOMAINS = 5, MAX_CRON_LINES = 5, MAX_LIST_LINES = 12, MAX_CRON_ID = 48, MAX_START_BYTES = 4096;
+const MAX_STATE_DOMAINS = 5, MAX_CRON_LINES = 5, MAX_LIST_LINES = 12, MAX_CRON_ID = 48, MAX_PRODUCER_LEN = 48, MAX_PRODUCERS = 5, MAX_START_BYTES = 4096;
 const SKILL_LIST = skillsManifest.workbench.map((s) => s.name).join(" / ");
-const truncId = (id: string): string => sanitizeUntrustedContext(id.length > MAX_CRON_ID ? `${id.slice(0, MAX_CRON_ID)}…` : id);
+const truncLabel = (text: string, maxChars: number): string => {
+  const chars = Array.from(text);
+  return sanitizeUntrustedContext(chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}…` : text);
+};
+const truncId = (id: string): string => truncLabel(id, MAX_CRON_ID);
+const formatProducers = (producers: string[]): string => {
+  const shown = producers.slice(0, MAX_PRODUCERS).map((p) => truncLabel(p, MAX_PRODUCER_LEN));
+  if (producers.length > MAX_PRODUCERS) shown.push(`等 ${producers.length} 个`);
+  return shown.join(", ");
+};
 const incidentBanner = (s: WorkbenchState): string => (s.cronIncidents.length ? `⚠️ open incidents: ${s.cronIncidents.length}（jspace cron failures）` : "");
 
 const MAX_ROOT_DISPLAY_BYTES = 512;
@@ -16,11 +25,13 @@ export function sanitizeUntrustedContext(text: string): string {
 }
 
 function formatWorkbenchRoot(root: string): string {
-  const cleaned = sanitizeUntrustedContext(root.replace(/[\r\n]+/g, " ").trim());
-  if (!cleaned || Buffer.byteLength(cleaned, "utf-8") > MAX_ROOT_DISPLAY_BYTES) {
+  if (!root) return "（未提供工作台路径，请向上查找 .jspace/marker.json 定位根）";
+  if (/[\r\n]/.test(root)) return "（路径含换行符，请向上查找 .jspace/marker.json 定位根）";
+  const escaped = sanitizeUntrustedContext(root);
+  if (Buffer.byteLength(escaped, "utf-8") > MAX_ROOT_DISPLAY_BYTES) {
     return "（超长工作台路径，向上查找 .jspace/marker.json 定位根）";
   }
-  return cleaned;
+  return escaped;
 }
 
 function truncateUtf8(text: string, maxBytes: number): string {
@@ -160,7 +171,7 @@ function stateNotices(state: WorkbenchState): string[] {
   }
   if (state.hubBroken) lines.push("告警: hub.json 缺失或损坏（先跑 jspace doctor --dir .）");
   if (state.pendingCount > 0) {
-    const term = state.pendingTerminalCount ?? 0, retry = Math.max(0, state.pendingCount - term), prod = state.pendingProducers.length ? `（${state.pendingProducers.map(sanitizeUntrustedContext).join(", ")}）` : "";
+    const term = state.pendingTerminalCount ?? 0, retry = Math.max(0, state.pendingCount - term), prod = state.pendingProducers.length ? `（${formatProducers(state.pendingProducers)}）` : "";
     if (term > 0 && !retry) lines.push(`pending: ${term} 笔 gbrain 暂存写需人工修复（retryable=false，重试无效）${prod}`);
     else if (term > 0) lines.push(`pending: ${retry} 笔待落盘，${term} 笔需人工修复（retryable=false）${prod}`);
     else lines.push(`pending: ${state.pendingCount} 笔 gbrain 暂存写待落盘${prod}`);

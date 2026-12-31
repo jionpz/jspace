@@ -564,3 +564,42 @@ test("oversized or malicious root, cronId, failureClass, and pendingProducers pr
     expect(out).toContain("</next-action>");
   }
 });
+
+test("review regressions: oversized producers keep damage/terminal alerts and root path is never rewritten", () => {
+  for (const producer of ["<".repeat(850), "x".repeat(3400)]) {
+    const out = renderSessionStart(
+      {
+        ...empty,
+        pendingCount: 1,
+        pendingTerminalCount: 1,
+        pendingProducers: [producer],
+        pendingDamaged: 1,
+      },
+      "/wb",
+    );
+    expect(Buffer.byteLength(out, "utf-8")).toBeLessThanOrEqual(4096);
+    expect(out).toContain("告警: 1 份 pending 暂存损坏");
+    expect(out).toContain("需人工修复（retryable=false");
+  }
+
+  const trailingSpace = renderSessionStart(empty, "/wb ");
+  expect(trailingSpace).toContain("JSpace 工作台 /wb （");
+
+  const newlineRoot = renderSessionStart(empty, "/wb\nfoo");
+  expect(newlineRoot).not.toContain("/wb foo");
+  expect(newlineRoot).toContain(".jspace/marker.json");
+
+  const emptyRoot = renderSessionStart(empty, "");
+  expect(emptyRoot).toContain("未提供工作台路径");
+  expect(emptyRoot).toContain(".jspace/marker.json");
+
+  const manyProducers = renderSessionStart(
+    {
+      ...empty,
+      pendingCount: 7,
+      pendingProducers: Array.from({ length: 7 }, (_, i) => `p${i}`),
+    },
+    "/wb",
+  );
+  expect(manyProducers).toContain("p0, p1, p2, p3, p4, 等 7 个");
+});
