@@ -11,6 +11,7 @@ import { inspectWorkbench, INVALID_JSON, type InspectEnv } from "../../core/regi
 import { isFile } from "../fs.ts";
 import { checkInbox, checkInboxBlockers, checkFilehubContract, checkPending, checkIngest, checkDomains } from "./checks/inbox.ts";
 import { checkSkills } from "./checks/skills.ts";
+import { checkJstack } from "./checks/jstack.ts";
 import { checkCrons } from "./checks/crons.ts";
 import { checkGBrain, checkCursorSkills } from "./checks/gbrain.ts";
 import { checkHarness } from "./checks/harness.ts";
@@ -53,6 +54,7 @@ export function doctorWorkbench(root: string, cron: CronHealthDeps, verbose = fa
     ...checkPending(root),
     ...checkIngest(root),
     ...checkSkills(root, cron),
+    ...checkJstack(root, cron),
     ...checkDomains(root, reads.hub.status === "ok" ? reads.hub.value : null),
     ...checkGBrain(root, cron),
     ...checkCursorSkills(cron),

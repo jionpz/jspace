@@ -190,6 +190,8 @@ test("daily checks ship with JSpace and only the optional bridge knows upstream 
   expect(ASSETS["skills/jspace-use/SKILL.md"]).toContain("references/daily-playbook.md");
   expect(playbook).toContain("references/jstack-bridge.md");
   expect(bridge).toContain("here.md");
+  expect(bridge).toContain(".claude/skills/route/SKILL.md");
+  expect(bridge).not.toContain(".claude/skills/route/here.md");
 
   // A workbench with no personal plugins must never need an upstream path
   // to resolve a native entrypoint, a recurring job or a completion check.

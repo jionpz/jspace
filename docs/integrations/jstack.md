@@ -19,6 +19,7 @@ JSpace 决定查哪些原件、何时停下、谁能写入和如何验收。[日
 ## 连接与维护
 
 - **日常工作**使用个人版。已安装可在 [JStack 克隆目录](https://github.com/jionpz/jstack)运行 `./jstack doctor`。需要新装时选一种宿主，例如 `./jstack install --harness agents`。用 `./jstack` 避开同名的 JDK 工具。不要在工作台根执行 `jstack install --project`。
+- **工作台诊断**。在允许检查工作台和本机安装时，用 `jspace doctor --verbose` 查看可选接入状态。JStack v7.6 起可直接从已装的 `route/SKILL.md` 查专项技能路径。个人版保留 `here.md` 供诊断和定位上游目录。
 - **避免重复发现**。Codex 避免同时启用个人 `agents` 和 `codex`。Cursor 留意其对 Claude Code 扩展的复用，不重复安装或导入。已使用项目级安装的仓库优先使用仓内规则。
 - **两边独立更新**。在工作台用 `jspace workspace diff`、`jspace workspace upgrade --dry-run` 查看变化。升级会保留本地改写的种子文件，遇到跳过项先比较差异。个人版 JStack 用它自己的 `./jstack update`。从 v5 迁移前先在旧克隆按原宿主卸载 `flow,spec,pstack`，其他版本及宿主差异参照 [JStack 安装说明](https://github.com/jionpz/jstack#安装)。
 - **验证**。用[路由与写入用例](../skill-routing-evals.md)分别在无插件和有插件的隔离工作台复查。插件可发现仅证明文件可用。核对实际动作、原件和交付物，不能把“有插件”当作执行证据。
@@ -26,5 +27,7 @@ JSpace 决定查哪些原件、何时停下、谁能写入和如何验收。[日
 ## 工程交接
 
 在注册的独立 Git 仓库中，可用 [project-start](./project-start.md) 只读预览上下文。按目标仓库的 `AGENTS.md`、测试和 CI 推进。团队可在工程仓库使用 JStack 项目级安装。工作台不复制工程流程、技能清单或版本锁。
+
+日常修改、走读、排障和 PR 操作按仓库规则直接做。独立设计、评审或正式写作按需选一个专项入口，`poteto-mode` 等显式模式由用户点名。项目级 v7.6 起在 `.claude/skills/route/SKILL.md` 列出仓内路径，不再生成项目级 `here.md`。团队升级时在 JStack 克隆目录执行 `./jstack update --project <仓库>` 并新开会话。
 
 代码和测试可以回答的实现问题直接查工程。有长期价值的业务口径、架构取舍和 UI 约定留在仓内的权威位置。确需跨会话复用且已获准时，通过 JSpace 记下适用条件和出处。

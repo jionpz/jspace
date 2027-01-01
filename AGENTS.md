@@ -16,7 +16,7 @@
 
 ## Development Workflow
 
-1. 仓库工作流自足；改代码前读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。个人端若已安装 JStack v7，可按需直接调用目标 `pstack` / `matt` 技能，或通过 `route` 索引与同目录 `here.md`（记录宿主、工具对照表与 `<pstack>` / `<matt>` 路径）定位上游技能入口；本仓验收、复核与交付门禁以本文件与 CI 为准，自动交付默认止步于 `PR-ready`，合并边界见下方 `Review & Delivery Gates` 第 5 条。
+1. 仓库工作流自足；改代码前读 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。日常查询、走读、排障与工程修改直接按本仓规范执行；个人端若已安装 JStack v7，独立架构设计、机制带教、影响评估、评审挑刺、多轮推敲、正式文档或显式点名重型编排时可按需直接调用目标 `pstack` / `matt` 技能，或直接读取已装 `route` `SKILL.md` 中投影的目标技能路径（按需查同目录宿主对照表）；本仓验收、复核与交付门禁以本文件与 CI 为准，自动交付默认止步于 `PR-ready`，合并边界见下方 `Review & Delivery Gates` 第 5 条。
 2. 模板与技能是唯一生成物来源（改 `templates/` 与 `skills/`，勿反推已生成工作台）。
 3. 改动涉及 `templates/` / `skills/` / `capabilities.yaml` 后必跑 `bun run scripts/gen-assets.ts` 并一并提交 `*.generated.ts` / `manifest.json`（故意删减技能时先跑 `GEN_ASSETS_ALLOW_MISSING=1 bun run scripts/gen-assets.ts` 再重跑普通模式）。
 4. 已上线分发遵循 schema 兼容与升级路径，不静默破坏用户数据；自建真实工作台升级用 `jspace workspace upgrade`，勿测试性删改 `/Users/jionpz/jspace-work`。

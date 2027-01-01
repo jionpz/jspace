@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "bundle_version": "2.4.10",
+  "bundle_version": "2.4.13",
   "files": [
     {
       "path": "templates/workbench/.claude/settings.json",
@@ -69,7 +69,7 @@
     },
     {
       "path": "skills/jspace-use/references/daily-playbook.md",
-      "sha256": "a373ba8da33a210a503379bb35025d67f9a8b7e42fd40058f4f4b6524ae0cd39",
+      "sha256": "f3bb3c12a4d2d3bbed753a2e962e892a908fc174d69114d4253c31d2172bc2f5",
       "ownership": "seed"
     },
     {
@@ -94,7 +94,7 @@
     },
     {
       "path": "skills/jspace-use/references/jstack-bridge.md",
-      "sha256": "1f7335bc57693ed73ebb349fb7221108764f9ab28badc596d35073a97e75a8e0",
+      "sha256": "da08853e8ffd5d2b6338f676996c8da51be275cb8b57e8b73c3c62f7cc226830",
       "ownership": "seed"
     },
     {
