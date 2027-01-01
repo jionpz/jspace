@@ -1,12 +1,15 @@
 ---
 name: jspace-use
-description: "为一个 JSpace 工作台做首配、定位域和资源、生成项目交接简报，或排查接线、调度、升级和已明确选择的 1Password 凭据入口。查旧决定、存资料、写记忆、生成周产物各有专用入口；不接管机器全局规则。"
+description: "在 JSpace 查待决事项、比较跨项目取舍、评估重复工作、交接项目，或定位资源、配置工作台、排查接线与调度、路由已明确选择的凭据入口。查旧决定、归档、记忆写回和正式周产物有各自入口。"
 triggers:
   - "新建 JSpace 工作台"
   - "set up this JSpace workbench"
   - "diagnose JSpace cron"
   - "工作台怎么用"
   - "定位工作台资源"
+  - "今天哪些事等我拍板"
+  - "比较跨项目取舍"
+  - "评估工作流程自动化"
   - "生成项目交接简报"
   - "检查工作台 gbrain 接线"
   - "jspace doctor"
@@ -17,21 +20,31 @@ triggers:
   - "jspace secret local list"
 ---
 
-# jspace-use：一个工作台的入口与运维
+# jspace-use：工作安排、项目交接与工作台运维
 
 ## 触发 / 非目标
 
-用户要找的是**工作入口或工作台故障**，不是业务答案。例如“周报任务为什么没跑”查运行记录，不补写周报；“这个仓库在哪”解析注册表，不在工作台根启动开发。
+按交付物分流。“今天哪些事需要我决定”查待决来源，“周报任务为什么没跑”查运行记录，“这个仓库在哪”解析注册表。只需定位时不开展分析，查到问题不自动修复。交互中需综合判断时只读 `references/daily-playbook.md` 对应项。
 
 ## 输入与前置
 
-确认目标工作台和要查或改的对象。现有工作台从根 `AGENTS.md`、`.jspace/hub.json` 和本机 `.jspace/local.json` 定位；多处匹配不猜。下文命令在目标工作台运行，或传 `--dir <wb>`。
+先确认可读范围，按**实际读取**判断权限。限定项目或原件时优先执行下表第一行，适用于查询、比较、排障和交接。需要且获准查登记信息时按根 `AGENTS.md` 定位 `.jspace/hub.json` 和本机 `.jspace/local.json`。下文命令在目标工作台运行，或传 `--dir <wb>`。
+
+### 简报读取范围
+
+生成简报或交接包前，先用已有授权核对下列范围。项目名、任务名和输出格式都不隔离读取。不要先运行命令或打开未授权来源来检查范围。
+
+- **工作台登记**。工作台标识 `.jspace/marker.json`、全台登记 `.jspace/hub.json`、本机绑定 `.jspace/local.json` 和绑定路径的存在性检查。
+- **共享记录**。全台待处理记录 `.jspace/state/pending/*.APPLY.json`、收件箱阻塞快照 `.jspace/state/inbox-blockers.json`、GBrain 全局知识目录（`list_pages` 按 `knowledge` 标签枚举）。其中可能有其他项目的信息。
+- **目标项目资料**。项目状态、所选任务的检查点、近期决策、教训与记录正文，以及已绑定 FileHub 中该项目的 `index.md`。
+
+**任一所需来源未获准或范围不清时，只在会话里给摘要**，使用已有对话及获准直读的原件，列出尚缺的范围。不查共享目录、不生成简报或交接包、不创建输出文件。读取范围齐全后，写文件还需有导出授权和明确的新路径。仅校验已有包时直接验证获准文件，不重新采集。
 
 ## 权威引用
 
 按问题选读，不预载整套文档：
 
-- 定位与变更：`references/registry.md`、`references/governance.md`；工作台非平凡日常任务提质按需读 `references/daily-playbook.md`；已注册的工程仓库按需读 `references/jstack-bridge.md`。
+- 定位与变更见 `references/registry.md`、`references/governance.md`。工程交接与可选外部方法见 `references/jstack-bridge.md`。
 - 宿主与记忆后端：`references/harnesses.md`、`references/gbrain.md`；调度故障：`references/headless-ops.md`。
 - 凭据入口：`references/access-routing.md`，只路由，不请求或读取密钥。
 - 仅验收 M7 时读 `references/usage-mileage.md`、`references/usage-mileage-ledger-template.md`。
@@ -50,7 +63,12 @@ triggers:
 
 | 目标 | 从这里开始 | 停止条件或获批后的操作 |
 |---|---|---|
-| 看现状、交接 | `jspace status --json` 或 `jspace brief <project> --json` | 任务接续加 `--task <id>`，带上未提交检查点和覆盖缺口；简报不替代项目任务记录。 |
+| 限定项目或材料 | 直读指定原件或已知获准记录。跳过共享索引、全台状态、简报和交接包生成，不能先扫后筛 | 只给范围内的结论或交接摘要。缺原件时请用户指定来源。若必须导出校验包，说明额外读取范围，未获准前不运行 |
+| 全工作台待决盘点 | 允许读取全台登记、本机绑定和所有活跃项目的已登记来源时用 `jspace status --attention --json`，先看 `coverage.status` 和 `coverage.projects` | 分开待决、到点复查、冲突与未核实来源。覆盖有缺口时不报清零 |
+| 跨项目取舍 | 在获准来源内核实承诺、依赖和截止日 | 列依据、延误代价与建议，不代为承诺、变更任务或另建台账 |
+| 复盘一次工作、评估自动化 | 核对实际输入、反复出现的步骤、失败回执与已有工具 | 只交改进建议和验证办法。保存长期教训、编写工具、启用调度分别看授权 |
+| 全台健康 | 仅在获准全台诊断时用 `jspace status --json`，涉及登记、绑定、调度与事件、收件箱与阻塞快照、入库日志、待处理记录和工作台健康检查 | 报告总体健康和异常，不用来替代项目简报 |
+| 共享来源获准的项目简报 | 逐项满足「简报读取范围」后用 `jspace brief <project> --json`，任务接续加 `--task <id>` | 仅在另有导出授权时改用 `--handoff`。未获准导出时不写文件 |
 | 找域、项目或资源 | `jspace project domain list`、`jspace project list` 或 `jspace project resource list` | 按注册路径读域说明；缺绑定不改共享身份，缺域先提案。 |
 | 空目录首配 | `jspace init --dir <wb> --no-wire --dry-run` | 仅获准本地初始化就只去掉 `--dry-run`；去掉 `--no-wire` 会同步全局技能并尝试宿主接线。`--filehub <root>` 还会初始化并注册独立目录。 |
 | 工作台接线 | `jspace workspace harness status` | 仅对获批且支持的宿主用 `jspace workspace harness wire --harness <name>`；会改用户级 MCP 配置。Codex 用显式简报。 |
@@ -61,7 +79,7 @@ triggers:
 
 ## 完成证据
 
-定位要能打开对应入口；变更需读回实际目标，复跑相关检查。`doctor` 无阻断只证明所查配置；入库再从原件召回才是业务证据，未获授权不造样本。
+定位要能打开对应入口。变更需读回实际目标，复跑相关检查。交接包单独保存到获准的新路径，用 `jspace brief --verify-handoff <file>` 校验，接手仍需复查时效。`doctor` 无阻断只证明所查配置。入库再从原件召回才是业务证据，未获授权不造样本。
 
 ## 失败与恢复
 

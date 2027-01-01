@@ -9,6 +9,10 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
+import { PENDING_STATE_DIR } from "../application/pending/envelope.ts";
+import { HUB_FILE, LOCAL_FILE, MARKER_FILE } from "../core/contracts/files.ts";
+import { INBOX_BLOCKERS_STATE_REL } from "../core/contracts/inbox-blockers.ts";
+import { ENVELOPE_EXT } from "../core/contracts/pending.ts";
 import { ASSETS } from "./assets.generated.ts";
 import { GLOBAL_SKILLS } from "./global-skills.generated.ts";
 import { SKILLS_MANIFEST } from "./skills.generated.ts";
@@ -170,7 +174,7 @@ test("inbox batch log path is unified: skill writes, cron reads the same file (R
   expect(src).toContain(".jspace-logs");
 });
 
-test("daily-playbook and jstack-bridge references are bundled, de-personalized, and aligned with JStack v7", () => {
+test("daily checks ship with JSpace and only the optional bridge knows upstream layouts", () => {
   const playbook = ASSETS["skills/jspace-use/references/daily-playbook.md"];
   const bridge = ASSETS["skills/jspace-use/references/jstack-bridge.md"];
   expect(playbook).toBeDefined();
@@ -183,4 +187,55 @@ test("daily-playbook and jstack-bridge references are bundled, de-personalized, 
   expect(ASSETS["templates/workbench/AGENTS.md"]).toContain(
     ".jspace/skills/jspace-use/references/daily-playbook.md",
   );
+  expect(ASSETS["skills/jspace-use/SKILL.md"]).toContain("references/daily-playbook.md");
+  expect(playbook).toContain("references/jstack-bridge.md");
+  expect(bridge).toContain("here.md");
+  expect(bridge).toContain(".claude/skills/route/SKILL.md");
+  expect(bridge).not.toContain(".claude/skills/route/here.md");
+
+  // A workbench with no personal plugins must never need an upstream path
+  // to resolve a native entrypoint, a recurring job or a completion check.
+  const leaks = workbenchMds()
+    .filter(([key]) => key !== "skills/jspace-use/references/jstack-bridge.md")
+    .filter(([, body]) => /<(?:pstack|matt)>|\.jstack-marketplace\/|\/jstack\/route\/here\.md/.test(body))
+    .map(([key]) => key);
+  expect(leaks).toEqual([]);
+});
+
+test("intake keeps aggregate commands out of project-only routes", () => {
+  // Even brief <project> reads shared pending envelopes and lists knowledge
+  // before filtering. Verifying an existing packet does not collect a brief.
+  const entrypoints = [
+    "templates/workbench/AGENTS.md",
+    "skills/jspace-use/SKILL.md",
+    "skills/jspace-use/references/daily-playbook.md",
+    "skills/memory-recall/SKILL.md",
+  ];
+  const routes = entrypoints.flatMap((key) =>
+    ASSETS[key]!.split("\n")
+      .filter((line) => /`jspace (?:status\b|brief\b(?! --verify-handoff))/.test(line))
+      .map((line) => [key, line.split("|")[1]?.trim()]),
+  );
+  expect(routes).toEqual([
+    ["skills/jspace-use/SKILL.md", "全工作台待决盘点"],
+    ["skills/jspace-use/SKILL.md", "全台健康"],
+    ["skills/jspace-use/SKILL.md", "共享来源获准的项目简报"],
+  ]);
+});
+
+test("brief and handoff share one complete read-scope checklist in the installed skill", () => {
+  const skill = ASSETS["skills/jspace-use/SKILL.md"]!;
+  const heading = "简报读取范围";
+  const checklist = skill.split("### " + heading + "\n")[1]?.split("\n##")[0];
+  expect(checklist).toBeDefined();
+  for (const source of [
+    HUB_FILE, LOCAL_FILE, MARKER_FILE, INBOX_BLOCKERS_STATE_REL,
+    PENDING_STATE_DIR.replaceAll("\\", "/") + "/*" + ENVELOPE_EXT,
+    "list_pages", "knowledge", "index.md",
+  ]) {
+    expect(checklist).toContain(source);
+  }
+  for (const ref of ["daily-playbook", "harnesses"]) {
+    expect(ASSETS[`skills/jspace-use/references/${ref}.md`]).toContain(heading);
+  }
 });

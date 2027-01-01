@@ -28,7 +28,7 @@ jspace doctor --dir ~/jworkspace
 | `jspace init` | 一步初始化工作台（可选 `--filehub` / `--no-wire` / `--force` / `--dry-run`） |
 | `jspace status` | 一屏工作台看板：健康摘要、inbox 积压、pending 与 cron 状态 |
 | `jspace status --attention [--json]` | [哪些事在等我决定？](./docs/attention.md) 只读汇总活跃项目已登记的任务文档，分开列出待决事项、到点复查、冲突和未核实项目 |
-| `jspace brief` | 生成/输出当前工作台与聚焦项目上下文简报（支持 `--handoff` / `--verify-handoff` / `--task` / `--json`） |
+| `jspace brief` | 生成项目简报或导出交接包（`--task` / `--json` / `--handoff`）。生成前核对[共享来源与项目资料的读取范围](./skills/jspace-use/SKILL.md#简报读取范围)。仅用 `--verify-handoff` 校验已有包时不重新采集。 |
 | `jspace add <src> --to <owner>` | 资料入库：归档文件或包、验证索引与 GBrain 指针；也可复用已存在的原件 |
 | `jspace remember <kind> --body "<text>" --project <id> --origin <source>` | 快速写回 `state` / `decision` / `lesson` / `record` / `knowledge` / `profile` 到 GBrain。每次显式选择 `user_said`、`tool_output` 或 `inferred`；来源不是写入授权。恢复时看实际 pending 回执。 |
 | `jspace memory-review --source <id> \| <queue\|answer\|reopen\|config\|report>` | 预览 Morning Note，或运行低注意力 Active Memory Review（发现/预算、回答写回与读回校验、指标报告） |
@@ -52,6 +52,8 @@ jspace doctor --dir ~/jworkspace
 官方周任务按本地最后一个完整周验收，不以 harness 的退出码或回答为完成凭据。周报校验文件、索引与 GBrain 指针，巩固与自省核对目标周页面；产物缺失或覆盖不全可在 `jspace cron failures` 看到，并可在同日重跑。已有工作台先用 `jspace workspace upgrade --dry-run` 看模板变化；升级不覆盖用户的 `.jspace/cron.json`，纯文本自定义任务也不套用这组验收。
 
 ## Harness 与 Skills 布局
+
+日常工作直接说目标，例如“今天哪些事等我拍板”或“核对两份账单，只解释差额”。工作台主动查证、给建议，草稿留在会话里。保存、分发和执行按各自授权处理。见[工作台分工与可选的 JStack 接入](./docs/integrations/jstack.md)。
 
 - **Harness 单一事实源**：`adapters/harness/capabilities.yaml` 驱动 **Claude Code / OpenCode / Pi / Cursor / Codex**（前四者支持会话 hook 与 `workspace harness wire`，Codex 兼容 headless cron；Grok Build 已退役）。详情见 [docs/PLATFORMS.md](./docs/PLATFORMS.md)。
 - **Skills (`skills/`)**：5 个 workbench 技能（`jspace-use` / `asset-ingest` / `memory-recall` / `memory-writeback` / `weekly-review`）物化进工作台 `.jspace/skills/`；用户自建 skill 真身放 `.agents/skills/<name>/`（根 `skills/<name>` 可选兼容软链，`workspace skills migrate` 迁移、`workspace skills prune` 清理退役/失效投影）；2 个 `scope: global` 机器级技能（`harness-config` / `jspace-adopt`）同步到 `~/.agents/skills/`，manifest 合计 7 个。修改技能后用[路由与写入边界用例](./docs/skill-routing-evals.md)对照旧版，不把静态扫描当模型效果。
